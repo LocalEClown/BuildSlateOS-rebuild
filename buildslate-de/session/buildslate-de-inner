@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# BuildSlateDE v0.7.13 — Inner Desktop Session Runner
+# Executed INSIDE the running Wayland or X11 compositor once WAYLAND_DISPLAY / DISPLAY is live.
+
+CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/buildslate-de"
+mkdir -p "$CONFIG_ROOT" 2>/dev/null || true
+SESSION_LOG="$CONFIG_ROOT/session.log"
+
+log_msg() {
+  printf '[%s] [inner] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo now)" "$*" >> "$SESSION_LOG" 2>/dev/null || true
+}
+
+export PATH="/usr/local/bin:/usr/bin:/bin:${PATH:-}"
+
+# Locate BuildSlateDE installation directory
+APP_DIR="${BUILDSLATE_DE_HOME:-${COUCH_DE_HOME:-}}"
+if [[ -z "$APP_DIR" || ! -f "$APP_DIR/launcher.py" ]]; then
+  for candidate in \
+    "/opt/buildslate-de" \
+    "/opt/couch-de" \
+    "$HOME/.local/share/buildslate-de" \
+    "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)"; do
+    if [[ -n "$candidate" && -f "$candidate/launcher.py" ]]; then
+      APP_DIR="$candidate"
+      break
+    fi
+  done
+fi
+
+if [[ -z "$APP_DIR" || ! -f "$APP_DIR/launcher.py" ]]; then
+  log_msg "FATAL: launcher.py not found"
+  exit 1
+fi
+
+export BUILDSLATE_DE_HOME="$APP_DIR"
+export COUCH_DE_HOME="$APP_DIR"
+export BUILDSLATE_DE_SESSION="1"
+export COUCH_DE_SESSION="1"
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-BuildSlateDE}"
+export XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-buildslate-de}"
+export DESKTOP_SESSION="${DESKTOP_SESSION:-buildslate-de}"
+
+# Now that the compositor is live, configure client toolkit backends safely
+if [[ "${XDG_SESSION_TYPE:-wayland}" == "wayland" ]]; then
+  export QT_QPA_PLATFORM="wayland;xcb"
+  export GDK_BACKEND="wayland,x11"
+  export MOZ_ENABLE_WAYLAND="1"
+  export SDL_VIDEODRIVER="wayland,x11"
+  export ELECTRON_OZONE_PLATFORM_HINT="auto"
+else
+  export QT_QPA_PLATFORM="xcb"
+  export GDK_BACKEND="x11"
+  export SDL_VIDEODRIVER="x11"
+  export ELECTRON_OZONE_PLATFORM_HINT="x11"
+fi
+
+# Prevent WebKitGTK 4.1 / 6.0 DMA-BUF renderer crashes & blank screens on Fedora Wayland/X11/NVIDIA
+if [[ "${BUILDSLATE_DE_WEBKIT_DMABUF:-0}" != "1" ]]; then
+  export WEBKIT_DISABLE_DMABUF_RENDERER="1"
+fi
+
+# Wait briefly (up to 3s) for the Wayland socket to accept connections before starting GUI shell
+if [[ "${XDG_SESSION_TYPE:-wayland}" == "wayland" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if [[ -n "${WAYLAND_DISPLAY:-}" && -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+      break
+    fi
+    # Auto-discover wayland-0 / wayland-1 if compositor did not export WAYLAND_DISPLAY yet
+    if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+      for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
+        if [[ -S "$sock" ]]; then
+          export WAYLAND_DISPLAY="$(basename "$sock")"
+          break 2
+        fi
+      done
+    fi
+    sleep 0.2
+  done
+fi
+
+log_msg "Inner runner starting (APP_DIR=$APP_DIR, MODE=${XDG_SESSION_TYPE:-?}, COMP=${BUILDSLATE_DE_COMPOSITOR:-${COUCH_DE_COMPOSITOR:-?}}, WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-none}, DISPLAY=${DISPLAY:-none})"
+
+# Export live compositor display variables to systemd user manager & D-Bus (NON-BLOCKING)
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+  dbus-update-activation-environment --systemd \
+    DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
+    XDG_SESSION_TYPE DESKTOP_SESSION BUILDSLATE_DE_SESSION COUCH_DE_SESSION QT_QPA_PLATFORM \
+    GDK_BACKEND MOZ_ENABLE_WAYLAND >/dev/null 2>&1 &
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user import-environment \
+    DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
+    XDG_SESSION_TYPE DESKTOP_SESSION BUILDSLATE_DE_SESSION >/dev/null 2>&1 &
+  systemctl --user start --no-block pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 &
+  systemctl --user restart --no-block xdg-desktop-portal.service >/dev/null 2>&1 &
+fi
+
+start_bg() {
+  local bin="$1"
+  shift
+  if command -v "$bin" >/dev/null 2>&1 || [[ -x "$bin" ]]; then
+    if ! pgrep -u "${USER:-$(id -un)}" -x "$(basename "$bin")" >/dev/null 2>&1; then
+      "$bin" "$@" >> "$SESSION_LOG" 2>&1 &
+    fi
+  fi
+}
+
+# Polkit authentication agent for Flatpak / system elevation dialogs
+for polkit in \
+  /usr/libexec/polkit-kde-authentication-agent-1 \
+  /usr/lib/polkit-kde-authentication-agent-1 \
+  /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 \
+  /usr/libexec/lxqt-policykit-agent \
+  /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+  /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
+  /usr/libexec/polkit-gnome-authentication-agent-1 \
+  /usr/libexec/polkit-mate-authentication-agent-1; do
+  if [[ -x "$polkit" ]]; then
+    start_bg "$polkit"
+    break
+  fi
+done
+
+start_bg udiskie --smart-tray --automount
+start_bg ydotoold
+
+log_msg "Launching python3 $APP_DIR/launcher.py --session"
+python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
+RC=$?
+log_msg "launcher.py exited with code $RC"
+
+# If running under labwc, explicitly exit labwc when the shell exits so Log Out returns to SDDM cleanly
+if [[ "${BUILDSLATE_DE_COMPOSITOR:-${COUCH_DE_COMPOSITOR:-}}" == "labwc" ]] && command -v labwc >/dev/null 2>&1; then
+  labwc --exit >/dev/null 2>&1 || true
+fi
+
+exit "$RC"

@@ -1,0 +1,545 @@
+{
+  "version": 2,
+  "uiConfig": {
+    "version": 4,
+    "theme": "dark",
+    "accentColor": "#6ee7ff",
+    "highlightColor": "#a855f7",
+    "splashStyle": "shuffle",
+    "splashGreetingMode": "random",
+    "splashVideoPath": "",
+    "splashVideoData": "",
+    "splashVideoName": "",
+    "splashSoundEnabled": true,
+    "splashSoundPreset": "ps1",
+    "splashSoundEnabledJingles": [
+      "ps1",
+      "ps2",
+      "ps3",
+      "ps4",
+      "ps5",
+      "psp",
+      "gba",
+      "gamecube",
+      "dreamcast",
+      "xbox",
+      "xbox360",
+      "xboxseries",
+      "saturn",
+      "switch",
+      "wii",
+      "wiiu",
+      "n64",
+      "nds",
+      "3ds",
+      "genesis",
+      "snes",
+      "gameboy",
+      "neogeo",
+      "arcade",
+      "cyberpunk",
+      "dreamscape",
+      "crystal",
+      "sunrise",
+      "starlight",
+      "lofi",
+      "retro80s",
+      "zen"
+    ],
+    "splashSoundPath": "",
+    "splashSoundData": "",
+    "splashSoundName": "",
+    "editLock": false,
+    "developerMode": false,
+    "settingsStyle": "modern",
+    "uiScale": "auto",
+    "guideSide": "right",
+    "showDockEdit": false,
+    "showStorefrontDock": false,
+    "dockStorefronts": [],
+    "showStorefrontUninstalled": false,
+    "performanceHud": {
+      "enabled": true,
+      "mangohud": true,
+      "position": "top-left",
+      "level": "detailed"
+    },
+    "autoHideEmptyRows": true,
+    "showHeroMeta": false,
+    "cardOpenAnim": "zoom",
+    "cardAnimIntensity": 1,
+    "homeShelfAnim": "focused",
+    "playtimeOnCards": "focused",
+    "permanentThemeMute": false,
+    "holdAppToOpenCard": false,
+    "cardDetailsHeight": "tall",
+    "selectHoldExitMode": "all",
+    "hideFavoritesInRecent": false,
+    "favs": [],
+    "dockPinnedIds": [],
+    "topTabsHidden": [],
+    "topTabsOrder": [
+      "recent",
+      "games",
+      "apps",
+      "streaming",
+      "non_steam",
+      "emulators",
+      "steam",
+      "gog",
+      "epic",
+      "favorites"
+    ],
+    "customTabs": [],
+    "tabAssignments": {},
+    "recentLaunchedIds": [
+      "steam-1145360"
+    ],
+    "pinnedCardIds": [],
+    "mutedThemeIds": [],
+    "cardOrder": {},
+    "tabSort": {},
+    "layout": {
+      "marginTop": 72,
+      "marginLeft": 64,
+      "rowSpacing": 34,
+      "cardGap": 22,
+      "cardRadius": 14,
+      "cardBaseHeight": 262,
+      "scrollAlign": "center",
+      "maxVisibleCards": 0
+    },
+    "gamepad": {
+      "dpadEnabled": true,
+      "appInputBridge": true,
+      "backPaddleMode": "hold",
+      "cursorSpeed": 1,
+      "customized": true,
+      "oskCustomized": false,
+      "map": {
+        "confirm": 1,
+        "back": 2,
+        "dockShortcut": 0,
+        "grabAction": 3,
+        "prevTab": 4,
+        "nextTab": 5,
+        "lt": 6,
+        "rt": 7,
+        "select": 8,
+        "settings": 9,
+        "l3": 10,
+        "r3": 11,
+        "sortCards": 11,
+        "dpadUp": "hat:9:up",
+        "dpadDown": "hat:9:down",
+        "dpadLeft": "hat:9:left",
+        "dpadRight": "hat:9:right",
+        "guide": 12,
+        "backPaddleLeft": 17,
+        "backPaddleRight": 18
+      },
+      "oskMap": {
+        "shift": 10,
+        "backspace": 2,
+        "space": 3,
+        "enter": 9,
+        "clear": 8
+      }
+    },
+    "quickControls": {
+      "cols": 4,
+      "enabledIds": [
+        "mute",
+        "mouse_mode",
+        "wifi",
+        "bluetooth",
+        "surfshark",
+        "system_monitor",
+        "console",
+        "calculator",
+        "dolphin",
+        "pc_settings",
+        "osk",
+        "music",
+        "fps_hud",
+        "game_mode",
+        "night_light",
+        "stay_awake",
+        "mic_mute",
+        "airplane_mode",
+        "dnd",
+        "touchpad",
+        "brightness_down",
+        "brightness_up"
+      ],
+      "customTiles": [],
+      "v050Seeded": true,
+      "customized": false
+    },
+    "audioAppAliases": {},
+    "cards": {
+      "aspectRatio": "2:3",
+      "titlePlacement": "auto",
+      "focusScale": 1.1,
+      "focusBorderThickness": 3,
+      "focusBorderColor": "",
+      "focusGlow": 26,
+      "unfocusedDim": 0.52
+    },
+    "background": {
+      "mode": "dynamic",
+      "wallpaperPath": "",
+      "videoPath": "",
+      "enableGameVideo": true,
+      "blur": 0,
+      "dimmer": 48,
+      "brightness": 100,
+      "contrast": 100
+    },
+    "typography": {
+      "fontFamily": "system",
+      "customFontPath": "",
+      "customFontName": "",
+      "fontWeight": 600,
+      "dropShadow": true,
+      "glassBlur": 0,
+      "glassBlurCustomized": false
+    },
+    "widgets": {
+      "showClock": true,
+      "clock24h": false,
+      "showDate": true,
+      "showStatusIcons": true
+    },
+    "audio": {
+      "enableMusic": true,
+      "autoThemeMusic": true,
+      "musicVolume": 0.35,
+      "musicFadeInSeconds": 0.5,
+      "enableSfx": true,
+      "sfxVolume": 0.55,
+      "sfxPreset": "glass",
+      "sfxMovePath": "",
+      "sfxMoveData": "",
+      "sfxMoveName": "",
+      "sfxConfirmPath": "",
+      "sfxConfirmData": "",
+      "sfxConfirmName": "",
+      "sfxBackPath": "",
+      "sfxBackData": "",
+      "sfxBackName": ""
+    },
+    "rows": [
+      {
+        "id": "row-main",
+        "title": "Library",
+        "filter": "all_with_add",
+        "layout": "carousel",
+        "aspect": "inherit",
+        "cardScale": 1,
+        "visibleCards": 6,
+        "hideTitle": true,
+        "itemIds": [],
+        "builtin": true
+      }
+    ],
+    "hud": {
+      "topbar": {
+        "x": 0,
+        "y": 0,
+        "anchor": "top-left",
+        "fontSize": 15,
+        "visible": true
+      },
+      "clock": {
+        "x": 0,
+        "y": 0,
+        "anchor": "top-right",
+        "fontSize": 19,
+        "visible": true
+      },
+      "heroInfo": {
+        "x": 0,
+        "y": 0,
+        "anchor": "top-left",
+        "fontSize": 54,
+        "visible": true
+      },
+      "dock": {
+        "x": 0,
+        "y": 0,
+        "anchor": "bottom-center",
+        "fontSize": 13,
+        "visible": true
+      }
+    },
+    "steamSilentConfigConsent": "declined"
+  },
+  "addedGames": [],
+  "removedGameIds": [],
+  "hiddenIds": [],
+  "hiddenMeta": {},
+  "storefrontsState": {
+    "steam": {
+      "steamId": "",
+      "apiKey": "",
+      "connected": false,
+      "autoDetected": false,
+      "username": ""
+    },
+    "gog": {
+      "connected": false,
+      "username": "",
+      "email": ""
+    },
+    "epic": {
+      "connected": false,
+      "username": "",
+      "accountId": ""
+    },
+    "amazon": {
+      "connected": false,
+      "username": "",
+      "nileAvailable": true
+    },
+    "luna": {
+      "connected": true,
+      "username": "Amazon Luna Cloud",
+      "url": "https://luna.amazon.com",
+      "shortcuts": []
+    },
+    "psremote": {
+      "connected": false,
+      "username": "",
+      "installed": true,
+      "clientAvailable": true,
+      "clientDetected": true,
+      "consoles": []
+    },
+    "steamlink": {
+      "connected": true,
+      "username": "Steam Link",
+      "installed": true,
+      "clientAvailable": true,
+      "clientDetected": true,
+      "host": ""
+    },
+    "xboxgp": {
+      "connected": true,
+      "username": "Xbox Game Pass",
+      "url": "https://www.xbox.com/play",
+      "installed": true,
+      "greenlightAvailable": true,
+      "greenlightDetected": true,
+      "shortcuts": []
+    },
+    "catalog": []
+  },
+  "mediaOverrides": {
+    "steam-1145360": {
+      "logo": "/api/cached-media/logo-d1dbf6673c20ce35d22b.png",
+      "music": "/api/cached-media/music-0baf4f8c3ca3cda41fe8.mp4"
+    },
+    "steam-504230": {
+      "logo": "/api/cached-media/logo-511e7f0c8a454cf7bf12.png",
+      "music": "/api/cached-media/music-f68c9c4ae95c48251cfe.mp4"
+    },
+    "steam-367520": {
+      "logo": "/api/cached-media/logo-6b663152112d9076c3fb.png",
+      "music": "/api/cached-media/music-5fa3282465b2b3b1f9c1.mp4"
+    },
+    "shortcut-1495134320": {
+      "logo": "/api/cached-media/logo-91ebfe36133aff6d1504.png",
+      "music": "/api/cached-media/music-736b3bb7bd347ff11a24.m4a"
+    },
+    "shortcut-2147483649": {},
+    "es-de": {},
+    "app-youtube": {},
+    "app-twitch": {}
+  },
+  "titleOverrides": {},
+  "descriptionOverrides": {},
+  "typeOverrides": {},
+  "inputBridgeOverrides": {},
+  "protonToolOverrides": {},
+  "customPlaytime": {},
+  "metaCache": {
+    "app-twitch": {
+      "sgdbChecked": true,
+      "sgdbId": 5248358
+    },
+    "app-youtube": {
+      "sgdbChecked": true,
+      "sgdbId": 36663
+    },
+    "es-de": {
+      "sgdbChecked": true,
+      "sgdbId": 5323156
+    },
+    "shortcut-2147483649": {
+      "sgdbChecked": true,
+      "sgdbId": 86
+    },
+    "shortcut-1495134320": {
+      "sgdbChecked": true,
+      "sgdbId": 5449317
+    },
+    "steam-504230": {
+      "sgdbChecked": true,
+      "sgdbId": 13136
+    },
+    "steam-367520": {
+      "sgdbChecked": true,
+      "sgdbId": 7545
+    },
+    "steam-1145360": {
+      "sgdbChecked": true,
+      "sgdbId": 4997889,
+      "appid": 1145360,
+      "description": "Defy the god of the dead as you hack and slash out of the Underworld in this rogue-like dungeon crawler from the creators of Bastion, Transistor, and Pyre.",
+      "genres": [
+        "Action",
+        "Indie",
+        "RPG"
+      ],
+      "releaseDate": "Sep 17, 2020",
+      "developers": [
+        "Supergiant Games"
+      ],
+      "publishers": [
+        "Supergiant Games"
+      ],
+      "playingNow": 2770,
+      "infoChecked": true
+    }
+  },
+  "musicCache": {
+    "steam-1145360": {
+      "status": "ok",
+      "title": "Hades - v1.0 Launch Trailer",
+      "source": "Steam Store",
+      "url": "/api/cached-media/music-0baf4f8c3ca3cda41fe8.mp4",
+      "candidates": [
+        {
+          "title": "Hades - v1.0 Launch Trailer",
+          "url": "/api/cached-media/music-0baf4f8c3ca3cda41fe8.mp4",
+          "rawUrl": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256801252/movie480.mp4",
+          "source": "Steam Store",
+          "duration": 0
+        },
+        {
+          "title": "Hades - v1.0 Gameplay Showcase",
+          "url": "/api/theme/proxy?url=https%3A%2F%2Fshared.akamai.steamstatic.com%2Fstore_item_assets%2Fsteam%2Fapps%2F256801288%2Fmovie480.mp4",
+          "rawUrl": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256801288/movie480.mp4",
+          "source": "Steam Store",
+          "duration": 0
+        }
+      ]
+    },
+    "steam-504230": {
+      "status": "ok",
+      "title": "Launch",
+      "source": "Steam Store",
+      "url": "/api/cached-media/music-f68c9c4ae95c48251cfe.mp4",
+      "candidates": [
+        {
+          "title": "Launch",
+          "url": "/api/cached-media/music-f68c9c4ae95c48251cfe.mp4",
+          "rawUrl": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256706951/movie480.mp4",
+          "source": "Steam Store",
+          "duration": 0
+        }
+      ]
+    },
+    "steam-367520": {
+      "status": "ok",
+      "title": "Release Trailer",
+      "source": "Steam Store",
+      "url": "/api/cached-media/music-5fa3282465b2b3b1f9c1.mp4",
+      "candidates": [
+        {
+          "title": "Release Trailer",
+          "url": "/api/cached-media/music-5fa3282465b2b3b1f9c1.mp4",
+          "rawUrl": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256679401/movie480.mp4",
+          "source": "Steam Store",
+          "duration": 0
+        },
+        {
+          "title": "The Grimm Troupe Free Content Pack 02",
+          "url": "/api/theme/proxy?url=https%3A%2F%2Fshared.akamai.steamstatic.com%2Fstore_item_assets%2Fsteam%2Fapps%2F256695695%2Fmovie480.mp4",
+          "rawUrl": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256695695/movie480.mp4",
+          "source": "Steam Store",
+          "duration": 0
+        }
+      ]
+    },
+    "shortcut-1495134320": {
+      "status": "ok",
+      "title": "The Ride of the Witcher (feat. Percival Schuttenbach) [from The Witcher: Season 3] — The Witcher: Season 3 (Soundtrack from the Netflix Original Series) (Preview)",
+      "source": "OST Preview (30s)",
+      "url": "/api/cached-media/music-736b3bb7bd347ff11a24.m4a",
+      "candidates": [
+        {
+          "title": "The Ride of the Witcher (feat. Percival Schuttenbach) [from The Witcher: Season 3] — The Witcher: Season 3 (Soundtrack from the Netflix Original Series) (Preview)",
+          "url": "/api/cached-media/music-736b3bb7bd347ff11a24.m4a",
+          "rawUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/c7/2e/85/c72e8595-d956-95bb-fc29-2604efa47073/mzaf_17774384661050236022.plus.aac.p.m4a",
+          "source": "OST Preview (30s)",
+          "duration": 30
+        },
+        {
+          "title": "Burn Butcher Burn (from \"The Witcher: Season 2\" Soundtrack) — The Witcher: Season 2 (Soundtrack from the Netflix Original Series) (Preview)",
+          "url": "/api/theme/proxy?url=https%3A%2F%2Faudio-ssl.itunes.apple.com%2Fitunes-assets%2FAudioPreview221%2Fv4%2Fa9%2Fd5%2F0f%2Fa9d50fc5-e42e-d355-8648-2dbdfdad0d17%2Fmzaf_532705887912316803.plus.aac.p.m4a",
+          "rawUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/a9/d5/0f/a9d50fc5-e42e-d355-8648-2dbdfdad0d17/mzaf_532705887912316803.plus.aac.p.m4a",
+          "source": "OST Preview (30s)",
+          "duration": 30
+        },
+        {
+          "title": "Kaer Morhen — The Witcher 3: Wild Hunt (Original Game Soundtrack) (Preview)",
+          "url": "/api/theme/proxy?url=https%3A%2F%2Faudio-ssl.itunes.apple.com%2Fitunes-assets%2FAudioPreview221%2Fv4%2Faf%2F7d%2F0f%2Faf7d0f3b-73d1-a4ea-be62-71a0acce463f%2Fmzaf_18127349155731655138.plus.aac.p.m4a",
+          "rawUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/af/7d/0f/af7d0f3b-73d1-a4ea-be62-71a0acce463f/mzaf_18127349155731655138.plus.aac.p.m4a",
+          "source": "OST Preview (30s)",
+          "duration": 30
+        },
+        {
+          "title": "A Story You Won't Believe — The Witcher 3: Wild Hunt (Original Game Soundtrack) (Preview)",
+          "url": "/api/theme/proxy?url=https%3A%2F%2Faudio-ssl.itunes.apple.com%2Fitunes-assets%2FAudioPreview211%2Fv4%2F20%2F28%2F93%2F20289303-2e67-df3c-253e-bba75daba2f8%2Fmzaf_17783928332746447381.plus.aac.p.m4a",
+          "rawUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/20/28/93/20289303-2e67-df3c-253e-bba75daba2f8/mzaf_17783928332746447381.plus.aac.p.m4a",
+          "source": "OST Preview (30s)",
+          "duration": 30
+        }
+      ]
+    },
+    "shortcut-2147483649": {
+      "status": "ok",
+      "title": "No Shade in the Shadow of The Cross — Carrie & Lowell (Preview)",
+      "source": "OST Preview (30s)",
+      "url": "/api/theme/proxy?url=https%3A%2F%2Fcdnt-preview.dzcdn.net%2Fapi%2F1%2F1%2F5%2Fb%2F3%2F0%2F5b3a2ec1fe030500399387796633ad09.mp3%3Fhdnea%3Dexp%3D1796717003~acl%3D%2Fapi%2F1%2F1%2F5%2Fb%2F3%2F0%2F5b3a2ec1fe030500399387796633ad09.mp3*~data%3Duser_id%3D0%2Capplication_id%3D42~hmac%3D68c6793971a0af071ad663cbd8143e97a019649712e3d142e95e82156d56221a",
+      "candidates": [
+        {
+          "title": "No Shade in the Shadow of The Cross — Carrie & Lowell (Preview)",
+          "url": "/api/cached-media/music-890da6ff6a4449a84e6d.mp3",
+          "rawUrl": "https://cdnt-preview.dzcdn.net/api/1/1/5/b/3/0/5b3a2ec1fe030500399387796633ad09.mp3?hdnea=exp=1796717003~acl=/api/1/1/5/b/3/0/5b3a2ec1fe030500399387796633ad09.mp3*~data=user_id=0,application_id=42~hmac=68c6793971a0af071ad663cbd8143e97a019649712e3d142e95e82156d56221a",
+          "source": "OST Preview (30s)",
+          "duration": 30
+        },
+        {
+          "title": "shadow of the Colossus — Grünt #78 (Preview)",
+          "url": "/api/theme/proxy?url=https%3A%2F%2Fcdnt-preview.dzcdn.net%2Fapi%2F1%2F1%2Fa%2Fd%2F9%2F0%2Fad9e2d401db599dacf5d7faa846f1928.mp3%3Fhdnea%3Dexp%3D1796717003~acl%3D%2Fapi%2F1%2F1%2Fa%2Fd%2F9%2F0%2Fad9e2d401db599dacf5d7faa846f1928.mp3*~data%3Duser_id%3D0%2Capplication_id%3D42~hmac%3Dc6e40757b3270106bc4d84be999bde4f1f45f42b3412d0231457c2aa589fd9a3",
+          "rawUrl": "https://cdnt-preview.dzcdn.net/api/1/1/a/d/9/0/ad9e2d401db599dacf5d7faa846f1928.mp3?hdnea=exp=1796717003~acl=/api/1/1/a/d/9/0/ad9e2d401db599dacf5d7faa846f1928.mp3*~data=user_id=0,application_id=42~hmac=c6e40757b3270106bc4d84be999bde4f1f45f42b3412d0231457c2aa589fd9a3",
+          "source": "OST Preview (30s)",
+          "duration": 30
+        }
+      ]
+    }
+  },
+  "sourceUrlToFile": {
+    "https://cdn2.steamgriddb.com/logo/6d4e59d5963286dfe2e696258bb10d1c.png": "logo-6b663152112d9076c3fb.png",
+    "https://cdn2.steamgriddb.com/logo/923cac285a4b2e03d3d618857c250eee.png": "logo-d1dbf6673c20ce35d22b.png",
+    "https://cdn2.steamgriddb.com/logo/2eace51d8f796d04991c831a07059758.png": "logo-511e7f0c8a454cf7bf12.png",
+    "https://cdn2.steamgriddb.com/logo/be37636fec7514e291c13c1024c56a9b.png": "logo-91ebfe36133aff6d1504.png",
+    "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256801252/movie480.mp4": "music-0baf4f8c3ca3cda41fe8.mp4",
+    "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256706951/movie480.mp4": "music-f68c9c4ae95c48251cfe.mp4",
+    "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256679401/movie480.mp4": "music-5fa3282465b2b3b1f9c1.mp4",
+    "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/c7/2e/85/c72e8595-d956-95bb-fc29-2604efa47073/mzaf_17774384661050236022.plus.aac.p.m4a": "music-736b3bb7bd347ff11a24.m4a"
+  }
+}

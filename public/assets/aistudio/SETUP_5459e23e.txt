@@ -1,0 +1,68 @@
+LAUNCHER v0.1  -  setup (no terminal needed)
+
+INSTALL
+1. Right-click the downloaded launcher-linux-v0.1.tar.gz and choose "Extract here"
+   (Ark does this). You get a folder called launcher-linux.
+2. Open the folder and double-click "Install Launcher".
+   - If Plasma asks whether to trust or launch it, choose Launch / Execute.
+   - If nothing happens: right-click "install.py" > Open With > Other application,
+     type  python3  and press OK.
+3. A message says it is installed. You now have a "Launcher" icon on your desktop
+   and in the application menu. Double-click it to start. (You can delete the
+   extracted folder afterwards.)
+
+You need Firefox or Chromium installed (Firefox is on Fedora KDE by default) and Steam.
+
+WHAT IT SHOWS
+- Every installed Steam game.
+- Everything you added to Steam as a non-Steam game: GOG games running through
+  Proton, EmuDeck / ES-DE shortcuts, standalone emulators. Entries whose path
+  contains "gog" are tagged GOG; ones that look like emulators are tagged Emulator.
+- ES-DE if it is installed, plus YouTube and Twitch.
+- Games you add yourself (below).
+After changing things in Steam, open Settings > Rescan library.
+Steam starts quietly in the background so games can launch.
+
+ADD A GAME (EXEs and anything not in Steam)
+Scroll to the last card, "Add a game", and press A. (Also in Settings.)
+Browse with the D-pad: Home, /mnt, external drives. Choose a .exe, .sh, AppImage
+or program, name it, press A. It appears in the row and is remembered.
+- Windows .exe files run through umu-launcher (umu-run) if installed, otherwise
+  Wine. If neither is installed you get a message; or add the game to Steam and
+  use Proton, which is more reliable.
+- If the game is on a NAS, mount the NAS before starting the launcher.
+- Art: put a picture named grid.jpg (tall) or hero.jpg (wide) in the same folder
+  as the game and it shows up after Rescan.
+- Settings > Remove an added game removes it from the launcher only.
+
+CONTROLS
+Controller (8BitDo in XInput mode)   Keyboard
+D-pad / left stick: move              Arrow keys
+A: select / launch                    Enter
+B: back                               Esc
+Y: favourite (adds to the dock)       S
+Start: settings                       T
+Up from the cards: All / Games / Apps  Up arrow
+Down from the cards: the dock          Down arrow
+LB / RB: switch All / Games / Apps    Q / E
+Select: fullscreen on/off             F
+
+IF SOMETHING GOES WRONG
+Send me the file launcher.log. It is in your home folder under
+.config/custom-launcher/  (a hidden folder: in Dolphin press Ctrl+H to show hidden
+folders). It lists what was found and every launch attempt.
+Your settings and added games are in config.json in the same folder.
+
+UNINSTALL
+Delete the "Launcher" icon from the desktop, then in Dolphin (Ctrl+H):
+.local/share/couch-launcher, .local/share/applications/couch-launcher.desktop,
+and .config/custom-launcher.
+
+KNOWN LIMITS IN v0.1
+- Not yet: starting automatically at login, in-game overlay, Epic/Amazon/Battle.net,
+  SteamGridDB art download, HowLongToBeat times, music/trailers for Steam games
+  (you can drop your own files into .config/custom-launcher/media/<id>/ ).
+- YouTube and Twitch open in a Chromium app window if Chromium is installed.
+  Controller use inside them is untested.
+- If trailers do not play, your browser may lack video codecs (install the
+  multimedia codecs from RPM Fusion).

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=BuildSlateDE (X11 Fallback)
+Comment=Native 10-foot Linux desktop environment over X11/Openbox
+Exec=/usr/local/bin/buildslate-de-session --x11
+TryExec=/usr/local/bin/buildslate-de-session
+Type=Application
+DesktopNames=BuildSlateDE

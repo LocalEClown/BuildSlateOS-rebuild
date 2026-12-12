@@ -1,0 +1,947 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Launcher - Rail + Dock</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  cursor: none; user-select: none;
+}
+
+#toast {
+  position: fixed; top: 90px; left: 50%;
+  transform: translate(-50%, -20px);
+  padding: 14px 26px; border-radius: 999px;
+  background: rgba(20,24,34,.92); color: #fff;
+  font-size: 16px; opacity: 0; pointer-events: none;
+  transition: all .3s ease; z-index: 60;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- Splash (shared, shuffled) ---------- */
+#splash {
+  position: fixed; inset: 0; z-index: 100;
+  background: #05060a; color: #fff;
+  display: grid; place-items: center; overflow: hidden;
+  transition: opacity .6s ease;
+}
+#splash.out { opacity: 0; pointer-events: none; }
+.splash-text {
+  position: relative; z-index: 2;
+  font-size: 54px; font-weight: 300; letter-spacing: .6em; padding-left: .6em;
+  text-transform: uppercase; opacity: 0;
+  animation: textIn 1.6s ease forwards;
+}
+@keyframes textIn {
+  0% { opacity: 0; letter-spacing: 1.2em; filter: blur(12px); }
+  100% { opacity: 1; letter-spacing: .6em; filter: blur(0); }
+}
+.s-bloom .glow {
+  position: absolute; width: 40vmin; height: 40vmin; border-radius: 50%;
+  background: radial-gradient(circle, var(--accent), transparent 65%);
+  filter: blur(30px); opacity: 0; animation: bloom 2.4s ease-out forwards;
+}
+@keyframes bloom { 0% { transform: scale(.2); opacity: 0; } 50% { opacity: .9; } 100% { transform: scale(2.4); opacity: 0; } }
+.s-lines .bar {
+  position: absolute; left: 0; height: 12%; width: 100%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0; transform: translateX(-100%);
+  animation: sweep 1.4s cubic-bezier(.2,.8,.2,1) forwards;
+}
+@keyframes sweep { 0% { transform: translateX(-100%); opacity: 0; } 30% { opacity: .35; } 100% { transform: translateX(100%); opacity: 0; } }
+.s-orbit .ring {
+  position: absolute; border-radius: 50%; border: 2px solid var(--accent);
+  opacity: 0; animation: orbit 2.2s ease-out forwards;
+}
+@keyframes orbit { 0% { transform: scale(.1) rotate(0deg); opacity: 0; } 40% { opacity: .8; } 100% { transform: scale(1) rotate(200deg); opacity: 0; } }
+
+#hints { position: fixed; z-index: 5; display: flex; gap: 26px; font-size: 14px; }
+#hints b {
+  display: inline-block; min-width: 26px; text-align: center;
+  padding: 2px 8px; margin-right: 8px; border-radius: 6px;
+  font-weight: 600; font-size: 12px;
+}
+
+:root { --accent: #6ee7ff; --c: #64748b; --card-h: clamp(220px, 30vh, 300px); }
+
+/* ---------- Themes ---------- */
+:root, :root[data-theme="dark"] {
+  --base: #0c0e14; --tint: 34%; --fg: #f2f4f8; --fg2: rgba(255,255,255,.52);
+  --glass: rgba(255,255,255,.07); --glass-b: rgba(255,255,255,.12);
+  --hint-bg: rgba(255,255,255,.1); --hint-fg: rgba(255,255,255,.8); --gap: #0c0e14; --panel: rgba(20,24,34,.9);
+}
+:root[data-theme="midnight"] {
+  --base: #070d22; --tint: 28%; --fg: #eef2ff; --fg2: rgba(220,230,255,.55);
+  --glass: rgba(120,150,255,.09); --glass-b: rgba(150,175,255,.18);
+  --hint-bg: rgba(150,175,255,.14); --hint-fg: rgba(230,236,255,.85); --gap: #070d22; --panel: rgba(12,20,48,.92);
+}
+:root[data-theme="black"] {
+  --base: #000; --tint: 16%; --fg: #fff; --fg2: rgba(255,255,255,.45);
+  --glass: rgba(255,255,255,.06); --glass-b: rgba(255,255,255,.1);
+  --hint-bg: rgba(255,255,255,.1); --hint-fg: rgba(255,255,255,.75); --gap: #000; --panel: rgba(14,14,16,.94);
+}
+:root[data-theme="light"] {
+  --base: #f4f4f7; --tint: 38%; --fg: #15171c; --fg2: rgba(0,0,0,.5);
+  --glass: rgba(255,255,255,.55); --glass-b: rgba(255,255,255,.75);
+  --hint-bg: rgba(0,0,0,.08); --hint-fg: rgba(0,0,0,.7); --gap: #fff; --panel: rgba(255,255,255,.92);
+}
+
+body { background: var(--base); color: var(--fg); }
+#bg {
+  position: fixed; inset: 0;
+  background:
+    radial-gradient(1100px 760px at 72% 22%, color-mix(in srgb, var(--c) var(--tint), var(--base)), transparent 70%),
+    linear-gradient(180deg, var(--base), color-mix(in srgb, var(--c) 14%, var(--base)));
+  transition: background .6s ease;
+}
+
+/* ---------- Backdrop: hero art + trailer video (sits under everything) ---------- */
+#bg .hero { position: absolute; inset: 0; background-size: cover; background-position: center; opacity: 0; transition: opacity .8s ease; }
+#bg .hero.on { opacity: 1; }
+#bgvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1s ease; }
+#bgvid.on { opacity: 1; }
+#scrim { position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--base) 90%, transparent) 0%, color-mix(in srgb, var(--base) 40%, transparent) 52%, transparent 100%),
+    linear-gradient(0deg, color-mix(in srgb, var(--base) 94%, transparent) 0%, color-mix(in srgb, var(--base) 30%, transparent) 42%, transparent 70%); }
+#scrim.on { opacity: 1; }
+
+/* ---------- Menu focus: main UI recedes when the filter menu is open ---------- */
+#ui { position: fixed; inset: 0; z-index: 2; transform-origin: 50% 58%; transition: transform .5s cubic-bezier(.2,.8,.2,1); }
+body.menu-open #ui, body.dock-open #ui { transform: scale(.92); }
+#dim { position: fixed; inset: 0; z-index: 4; background: rgba(0,0,0,.4); backdrop-filter: blur(3px); opacity: 0; pointer-events: none; transition: opacity .4s ease; }
+body.menu-open #dim, body.dock-open #dim { opacity: 1; }
+:root[data-theme="light"] #dim { background: rgba(30,36,60,.22); }
+
+/* ---------- Top bar ---------- */
+#top { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: 32px 64px; z-index: 5; }
+#filters { display: flex; gap: 10px; opacity: 0; transform: translateY(-18px); pointer-events: none; transition: opacity .25s ease, transform .3s cubic-bezier(.2,.8,.2,1); }
+#filters.show { opacity: 1; transform: none; }
+#filters.focused .chip.active { box-shadow: 0 0 0 3px var(--gap), 0 0 0 6px var(--accent); }
+.chip { padding: 8px 20px; border-radius: 999px; font-size: 15px; letter-spacing: .04em; color: var(--fg2); background: var(--glass); border: 1px solid var(--glass-b); transition: all .2s ease; }
+.chip.active { background: var(--accent); border-color: transparent; color: #0a0c10; font-weight: 700; }
+#clock { position: fixed; top: 32px; right: 64px; line-height: 38px; z-index: 3; font-size: 20px; font-weight: 500; letter-spacing: .06em; color: var(--fg2); }
+
+/* ---------- Info ---------- */
+#info { position: fixed; left: 64px; bottom: calc(var(--card-h) + 251px); max-width: 760px; z-index: 3; transition: opacity .3s ease; }
+body.dock-open #info { opacity: 0; }
+#info.in { animation: rise .4s ease; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+#info-title { font-size: clamp(42px, 6.2vh, 66px); font-weight: 700; letter-spacing: -.025em; line-height: 1.05; }
+#info-meta { display: flex; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
+.meta { padding: 9px 16px; border-radius: 12px; background: var(--glass); border: 1px solid var(--glass-b); backdrop-filter: blur(14px); font-size: 15px; }
+.meta small { display: block; color: var(--fg2); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 2px; }
+
+/* ---------- Card rail ---------- */
+#rail-wrap { position: fixed; left: 0; right: 0; bottom: 205px; height: calc(var(--card-h) + 36px); z-index: 3; }
+#rail { position: absolute; left: 0; top: 18px; display: flex; gap: 22px; transition: transform .35s cubic-bezier(.2,.8,.2,1); will-change: transform; }
+.tile {
+  position: relative; flex: 0 0 calc(var(--card-h) * 2 / 3); height: var(--card-h); border-radius: 14px; overflow: hidden;
+  background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 38%, #000));
+  opacity: .5; transform: scale(.94);
+  transition: transform .25s ease, opacity .25s ease, box-shadow .25s ease;
+}
+.tile.focus { opacity: 1; transform: scale(1.1); box-shadow: 0 0 0 3px var(--accent), 0 24px 60px rgba(0,0,0,.5); z-index: 3; }
+.tile::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0,0,0,.72) 0%, rgba(0,0,0,0) 48%); pointer-events: none; }
+.tile .ini { position: absolute; inset: 0; padding-bottom: 36px; display: grid; place-items: center; font-size: 84px; font-weight: 800; opacity: .26; color: #fff; }
+.tile .name { position: absolute; z-index: 1; left: 14px; bottom: 14px; right: 14px; font-size: 16px; font-weight: 600; line-height: 1.2; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.7); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tile .badge { position: absolute; z-index: 1; top: 10px; left: 12px; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.45); color: #fff; backdrop-filter: blur(6px); }
+.tile .star { position: absolute; z-index: 1; top: 8px; right: 12px; font-size: 16px; color: #fbbf24; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+.tile.app .badge { color: var(--accent); }
+.tile .art { position: absolute; inset: 0; background-size: cover; background-position: center; }
+.tile.has-art::after, .tile.has-art .name { display: none; }
+
+/* ---------- Time to beat (small, under the selected card) ---------- */
+#ttb { position: fixed; left: 0; right: 0; bottom: 176px; text-align: center; z-index: 3; font-size: 13px; color: var(--fg); opacity: 0; transition: opacity .25s ease; pointer-events: none; }
+#ttb.show { opacity: .85; }
+#ttb .seg { display: inline-block; margin: 0 10px; }
+#ttb .seg small { margin-right: 6px; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--fg2); }
+#ttb .seg b { font-weight: 600; }
+
+/* ---------- Dock ---------- */
+#dock {
+  position: fixed; bottom: 52px; left: 50%; transform: translateX(-50%); z-index: 6; transition: transform .45s cubic-bezier(.2,.8,.2,1);
+  display: flex; gap: 16px; align-items: center; padding: 14px 22px; border-radius: 34px;
+  background: var(--glass); backdrop-filter: blur(26px); border: 1px solid var(--glass-b);
+  box-shadow: 0 20px 60px rgba(0,0,0,.18);
+}
+.dk {
+  position: relative; width: 60px; height: 60px; border-radius: 18px; display: grid; place-items: center;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--c) 70%, #fff), var(--c));
+  color: rgba(255,255,255,.95); font-size: 26px; font-weight: 700;
+  transition: transform .25s cubic-bezier(.2,.9,.3,1.3), box-shadow .25s ease;
+}
+body.dock-open #dock { transform: translateX(-50%) translateY(-8px) scale(1.06); }
+.dk .lb { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 4px 10px; border-radius: 8px; background: var(--panel); color: var(--fg); border: 1px solid var(--glass-b); opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+.dk.focus .lb { opacity: 1; }
+.dk.app { border-radius: 50%; }
+.dk.has-art { background-size: cover; background-position: center 25%; }
+.dk.gear { background: var(--hint-bg); color: var(--fg); font-size: 28px; border-radius: 50%; }
+.sep { width: 2px; height: 36px; background: var(--glass-b); border-radius: 2px; }
+.dk.focus { transform: translateY(-14px) scale(1.3); box-shadow: 0 0 0 3px var(--gap), 0 0 0 6px var(--accent), 0 18px 30px rgba(0,0,0,.35); z-index: 2; }
+
+/* ---------- Settings ---------- */
+#settings { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0,0,0,.45); backdrop-filter: blur(18px); transition: opacity .2s ease; }
+#settings.hidden { opacity: 0; pointer-events: none; }
+.panel { width: min(640px, 90vw); padding: 34px 38px; border-radius: 26px; background: var(--panel); border: 1px solid var(--glass-b); color: var(--fg); }
+.panel h2 { font-size: 28px; font-weight: 600; margin-bottom: 22px; }
+.srow { display: flex; justify-content: space-between; align-items: center; padding: 16px 18px; border-radius: 14px; font-size: 18px; transition: background .15s ease; }
+.srow.focus { background: var(--glass); box-shadow: inset 0 0 0 2px var(--accent); }
+.srow .val { color: var(--accent); font-weight: 700; }
+.panel .hint { margin-top: 18px; color: var(--fg2); font-size: 13px; }
+@media (max-height: 820px) { .srow { padding: 9px 18px; font-size: 16px; } .panel { padding: 26px 34px; } }
+
+/* ---------- Add a game: file browser + name box ---------- */
+.overlay { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; background: rgba(0,0,0,.55); backdrop-filter: blur(18px); transition: opacity .2s ease; }
+.overlay.hidden { opacity: 0; pointer-events: none; }
+.panel.wide { width: min(860px, 92vw); }
+#list-path { color: var(--fg2); font-size: 13px; margin: -10px 0 14px; word-break: break-all; min-height: 16px; }
+.lrow { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 18px; border-radius: 12px; font-size: 18px; }
+.lrow.focus { background: var(--glass); box-shadow: inset 0 0 0 2px var(--accent); }
+.lrow .lname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow .lsub { color: var(--fg2); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; flex: none; }
+.lempty { color: var(--fg2); padding: 18px; }
+#name-file { color: var(--fg2); font-size: 13px; margin: -10px 0 18px; word-break: break-all; }
+#name-input { width: 100%; font: inherit; font-size: 24px; padding: 14px 18px; border-radius: 12px; border: 2px solid var(--accent); background: var(--glass); color: var(--fg); outline: none; cursor: text; }
+@media (max-height: 820px) { .lrow { padding: 8px 18px; font-size: 16px; } }
+</style>
+</head>
+<body>
+<div id="bg">
+  <div class="hero"></div><div class="hero"></div>
+  <video id="bgvid" muted loop playsinline preload="none"></video>
+  <div id="scrim"></div>
+</div>
+
+<header id="top"><nav id="filters"></nav></header>
+
+<div id="ui">
+<div id="clock"></div>
+<section id="info">
+  <h1 id="info-title"></h1>
+  <div id="info-meta"></div>
+</section>
+
+<section id="rail-wrap"><div id="rail"></div></section>
+<div id="ttb"></div>
+</div>
+<div id="dim"></div>
+<nav id="dock"></nav>
+
+<div id="settings" class="hidden">
+  <div class="panel">
+    <h2>Settings</h2>
+    <div id="settings-rows"></div>
+    <p class="hint">Up/Down to move, Left/Right or A to change, B to close</p>
+  </div>
+</div>
+
+<div id="list-modal" class="overlay hidden">
+  <div class="panel wide">
+    <h2 id="list-title"></h2>
+    <div id="list-path"></div>
+    <div id="list-rows"></div>
+    <p class="hint">Up/Down to move, A to choose, B to go back, LB/RB to jump a page</p>
+  </div>
+</div>
+
+<div id="name-modal" class="overlay hidden">
+  <div class="panel">
+    <h2>Name this game</h2>
+    <div id="name-file"></div>
+    <input id="name-input" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+    <p class="hint">Press A to add it. With a keyboard you can change the name first. B to go back.</p>
+  </div>
+</div>
+
+<script src="library.js"></script>
+<script>
+/* Shared core: data, input (keyboard + gamepad), splash, accent, toast */
+const ITEMS = [
+  { id: "hades",   title: "Hades",              type: "game", source: "Steam",  color: "#9f1239", hltb: [22, 35, 95],   desc: "Fight out of the underworld in a fast, stylish action roguelike.", launch: "steam://rungameid/1145360" },
+  { id: "witcher", title: "The Witcher 3",      type: "game", source: "GOG",    color: "#475569", hltb: [51, 103, 174], desc: "A monster hunter searches a war-torn continent for his adopted daughter.", launch: "goggalaxy://openGameView/1495134320" },
+  { id: "fortnite",title: "Fortnite",           type: "game", source: "Epic",   color: "#1d4ed8", hltb: null,           desc: "Drop in, build and outlast a hundred players.", launch: "com.epicgames.launcher://apps/fortnite?action=launch" },
+  { id: "fnv",     title: "Fallout: New Vegas", type: "game", source: "Amazon", color: "#b45309", hltb: [29, 54, 94],   desc: "Survive the Mojave wasteland and pick a side in a three-way struggle.", launch: "amazon-games://play/example" },
+  { id: "celeste", title: "Celeste",            type: "game", source: "Steam",  color: "#be185d", hltb: [8, 14, 36],    desc: "Climb a mountain in a tight precision platformer with a big heart.", launch: "steam://rungameid/504230" },
+  { id: "hollow",  title: "Hollow Knight",      type: "game", source: "Steam",  color: "#334155", hltb: [27, 41, 64],   desc: "Explore a vast, haunting insect kingdom beneath a forgotten town.", launch: "steam://rungameid/367520" },
+  { id: "youtube", title: "YouTube",            type: "app",  source: "App",    color: "#b91c1c", hltb: null,           desc: "Videos on the big screen with full controller support.", launch: "https://www.youtube.com/tv" },
+  { id: "twitch",  title: "Twitch",             type: "app",  source: "App",    color: "#6d28d9", hltb: null,           desc: "Live streams from your followed channels.", launch: "https://www.twitch.tv" },
+  { id: "netflix", title: "Netflix",            type: "app",  source: "App",    color: "#991b1b", hltb: null,           desc: "Shows and movies.", launch: "https://www.netflix.com" },
+  { id: "spotify", title: "Spotify",            type: "app",  source: "App",    color: "#15803d", hltb: null,           desc: "Music and podcasts.", launch: "https://open.spotify.com" },
+];
+
+const ACCENTS = ["#6ee7ff", "#a78bfa", "#a3e635", "#fb7185", "#fbbf24"];
+let accentIdx = 0;
+const $ = (s, r = document) => r.querySelector(s);
+
+function setAccent(i) {
+  accentIdx = ((i % ACCENTS.length) + ACCENTS.length) % ACCENTS.length;
+  document.documentElement.style.setProperty("--accent", ACCENTS[accentIdx]);
+}
+
+let toastTimer;
+function toast(msg) {
+  let t = $("#toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+function launch(it) {
+  toast("Launching " + it.title + "…");
+  if (window.__TAURI__ && window.__TAURI__.core) {
+    window.__TAURI__.core.invoke("launch", { target: it.launch, kind: it.type });
+  } else if (location.protocol === "http:" && window.LIBRARY && window.LIBRARY.live) {
+    // running under launcher.py: it knows how to start the game
+    fetch("/api/launch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: it.id }),
+    }).then((r) => r.json().then((j) => { if (!r.ok) toast(j.error || "Could not launch"); }))
+      .catch(() => toast("Launcher helper is not running"));
+  }
+}
+
+function tickClock() {
+  const c = $("#clock");
+  if (c) c.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/* ---- Splash ---- */
+let splashActive = false;
+let skipSplash = () => {};
+function runSplash() {
+  const old = document.getElementById("splash");
+  if (old) old.remove();
+  const el = document.createElement("div");
+  el.id = "splash";
+  document.body.appendChild(el);
+  const styles = ["bloom", "lines", "orbit"];
+  const pick = (typeof splashStyle !== "undefined" && styles.includes(splashStyle))
+    ? splashStyle
+    : styles[Math.floor(Math.random() * styles.length)];
+  el.className = "s-" + pick;
+  if (pick === "bloom") el.insertAdjacentHTML("beforeend", '<div class="glow"></div>');
+  if (pick === "lines") for (let i = 0; i < 6; i++)
+    el.insertAdjacentHTML("beforeend", `<div class="bar" style="top:${i * 16}%;animation-delay:${i * 0.12}s"></div>`);
+  if (pick === "orbit") [30, 48, 66].forEach((s, i) =>
+    el.insertAdjacentHTML("beforeend", `<div class="ring" style="width:${s}vmin;height:${s}vmin;animation-delay:${i * 0.18}s"></div>`));
+  const t = document.createElement("div");
+  t.className = "splash-text";
+  t.textContent = (typeof SPLASH_TEXT !== "undefined" ? SPLASH_TEXT : "Launcher");
+  el.appendChild(t);
+
+  splashActive = true;
+  let done = false;
+  skipSplash = () => {
+    if (done) return;
+    done = true; splashActive = false;
+    el.classList.add("out");
+    setTimeout(() => el.remove(), 700);
+  };
+  setTimeout(skipSplash, 2600);
+}
+
+/* ---- Input ---- */
+const KEYMAP = {
+  ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
+  Enter: "confirm", " ": "confirm", Escape: "back", Backspace: "back",
+  q: "prevTab", e: "nextTab", s: "accent", x: "splash", f: "fullscreen", t: "theme",
+};
+const BTN = { 0: "confirm", 1: "back", 2: "splash", 3: "accent", 4: "prevTab", 5: "nextTab",
+              8: "fullscreen", 9: "theme", 12: "up", 13: "down", 14: "left", 15: "right" };
+
+function dispatch(a) {
+  if (splashActive) { skipSplash(); return; }
+  if (typeof onActionFirst === "function" && onActionFirst(a)) return;
+  if (a === "fullscreen") {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+    return;
+  }
+  if (a === "accent") { setAccent(accentIdx + 1); return; }
+  if (a === "splash") { runSplash(); return; }
+  if (typeof onAction === "function") onAction(a);
+}
+window.addEventListener("keydown", (e) => {
+  if (e.target && e.target.tagName === "INPUT") {      // typing in a text box: only Enter/Esc act as buttons
+    if (e.key === "Enter") { e.preventDefault(); dispatch("confirm"); }
+    else if (e.key === "Escape") { e.preventDefault(); dispatch("back"); }
+    return;
+  }
+  const a = KEYMAP[e.key];
+  if (a) { e.preventDefault(); dispatch(a); }
+});
+
+const held = {};
+function pollPad(now) {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  const down = new Set();
+  for (const p of pads) {
+    if (!p) continue;
+    p.buttons.forEach((b, i) => { if (b.pressed && BTN[i]) down.add(BTN[i]); });
+    const x = p.axes[0] || 0, y = p.axes[1] || 0;
+    if (x < -0.6) down.add("left");
+    if (x > 0.6) down.add("right");
+    if (y < -0.6) down.add("up");
+    if (y > 0.6) down.add("down");
+  }
+  const rep = new Set(["left", "right", "up", "down"]);
+  for (const a of down) {
+    if (!(a in held)) { held[a] = now + 380; dispatch(a); }
+    else if (rep.has(a) && now >= held[a]) { held[a] = now + 110; dispatch(a); }
+  }
+  for (const a of Object.keys(held)) if (!down.has(a)) delete held[a];
+  requestAnimationFrame(pollPad);
+}
+window.addEventListener("gamepadconnected", (e) => toast("Controller connected"));
+
+function boot() {
+  setAccent(typeof DEFAULT_ACCENT !== "undefined" ? DEFAULT_ACCENT : 0);
+  init();
+  tickClock();
+  setInterval(tickClock, 15000);
+  runSplash();
+  requestAnimationFrame(pollPad);
+}
+
+const SPLASH_TEXT = "Launcher";
+
+/* The helper (launcher.py) or library.js replaces the demo games. Called at start and after changes. */
+const PALETTE = ["#9f1239", "#475569", "#1d4ed8", "#b45309", "#be185d", "#334155", "#b91c1c", "#6d28d9", "#15803d", "#0f766e"];
+function applyLibrary() {
+  const L = window.LIBRARY;
+  if (L && Array.isArray(L.games) && L.games.length) {
+    ITEMS.splice(0, ITEMS.length, ...L.games);
+  } else if (L && L.live) {
+    // helper is running but found nothing: say so instead of showing demo games
+    ITEMS.splice(0, ITEMS.length, { id: "empty", title: L.meta && !L.meta.steam_found ? "Steam not found" : "No games found", type: "app", source: "Help" });
+  }
+  if (L && L.live) ITEMS.push({ id: "__add", title: "Add a game", type: "app", source: "+", color: "#0f766e" });
+  ITEMS.forEach((it, k) => {
+    it.type = it.type || "game";
+    it.color = it.color || PALETTE[k % PALETTE.length];
+    it.source = it.source || (it.type === "app" ? "App" : "Local");
+  });
+}
+applyLibrary();
+const THEMES = ["dark", "midnight", "black", "light"];
+const THEME_NAMES = ["Dark", "Midnight", "OLED black", "Light"];
+const ACCENT_NAMES = ["Cyan", "Violet", "Lime", "Rose", "Amber"];
+const SPLASH_STYLES = ["shuffle", "bloom", "lines", "orbit"];
+const FILTERS = ["All", "Games", "Apps"];
+
+let splashStyle = "shuffle";
+let themeIdx = 0;
+let favs = ["hades", "celeste", "youtube", "twitch"];
+let filter = 0, idx = 0, didx = 0, sIdx = 0;
+let zone = "rail";      // "rail" | "dock" | "settings"
+let prevZone = "rail";
+
+const rail = $("#rail");
+const dock = $("#dock");
+let dockEls = [];
+
+/* ---------- Media: art, video background, music ---------- */
+let cfg = { video: true, music: true };
+const MUSIC_VOL = 0.35;
+const css = (u) => 'url("' + encodeURI(u) + '")';
+const imgOk = new Set(), imgBad = new Set();
+function loadImg(url, cb) {
+  if (imgOk.has(url)) return cb(true);
+  if (imgBad.has(url)) return cb(false);
+  const im = new Image();
+  im.onload = () => { imgOk.add(url); cb(true); };
+  im.onerror = () => { imgBad.add(url); cb(false); };
+  im.src = encodeURI(url);
+}
+
+let curBackdrop = null, vidTimer = null, vidToken = 0, heroFlip = 0, mediaItem = null;
+function clearHero() {
+  document.querySelectorAll("#bg .hero").forEach((l) => l.classList.remove("on"));
+  $("#scrim").classList.remove("on");
+}
+function stopVideo() {
+  clearTimeout(vidTimer);
+  const v = $("#bgvid"), t = ++vidToken;
+  v.classList.remove("on");
+  setTimeout(() => { if (t === vidToken) { v.pause(); v.removeAttribute("src"); v.load(); } }, 900);
+}
+function startVideo(it, key) {
+  if (curBackdrop !== key) return;
+  const v = $("#bgvid"); ++vidToken;
+  v.onplaying = () => { if (curBackdrop === key) { v.classList.add("on"); $("#scrim").classList.add("on"); } };
+  v.onerror = () => v.classList.remove("on");
+  v.muted = true; v.loop = true; v.src = encodeURI(it.video);
+  v.play().catch(() => {});
+}
+function showBackdrop(it) {
+  const key = it ? it.id : null;
+  if (key === curBackdrop) return;
+  curBackdrop = key;
+  stopVideo();
+  if (it && it.hero) {
+    loadImg(it.hero, (ok) => {
+      if (curBackdrop !== key) return;
+      if (!ok) { clearHero(); return; }
+      const layers = document.querySelectorAll("#bg .hero");
+      heroFlip ^= 1;
+      layers[heroFlip].style.backgroundImage = css(it.hero);
+      layers[heroFlip].classList.add("on");
+      layers[heroFlip ^ 1].classList.remove("on");
+      $("#scrim").classList.add("on");
+    });
+  } else clearHero();
+  if (it && it.video && cfg.video) vidTimer = setTimeout(() => startVideo(it, key), 1200);
+}
+
+const audio = new Audio();
+audio.loop = true; audio.volume = 0;
+let musicTrack = null, musicTimer = null, fadeTimer = null, musicBlocked = false, musicWarned = false;
+function fadeAudio(target, cb) {
+  clearInterval(fadeTimer);
+  fadeTimer = setInterval(() => {
+    const d = target - audio.volume;
+    if (Math.abs(d) < 0.03) { audio.volume = target; clearInterval(fadeTimer); if (cb) cb(); return; }
+    audio.volume = Math.min(1, Math.max(0, audio.volume + Math.sign(d) * 0.03));
+  }, 40);
+}
+function tryPlay() {
+  return audio.play()
+    .then(() => { musicBlocked = false; fadeAudio(MUSIC_VOL); })
+    .catch(() => {
+      musicBlocked = true;
+      if (!musicWarned) { musicWarned = true; setTimeout(() => { if (musicBlocked) toast("Press any key to turn on music"); }, 3000); }
+    });
+}
+function playMusicFor(it) {
+  clearTimeout(musicTimer);
+  const track = (it && it.music && cfg.music) ? it.music : null;
+  if (track === musicTrack) { if (track && !audio.paused) fadeAudio(MUSIC_VOL); return; }
+  musicTimer = setTimeout(() => {
+    fadeAudio(0, () => {
+      musicTrack = track;
+      if (!track) { audio.pause(); return; }
+      audio.src = encodeURI(track);
+      tryPlay();
+    });
+  }, 600);
+}
+function unlockMusic() { if (musicBlocked && musicTrack) tryPlay(); }
+window.addEventListener("keydown", unlockMusic, true);
+window.addEventListener("pointerdown", unlockMusic, true);
+
+function applyMedia(it) { if (it) mediaItem = it; showBackdrop(mediaItem); playMusicFor(mediaItem); }
+function refreshMedia() { curBackdrop = null; applyMedia(); }
+
+/* ---------- State ---------- */
+function saveState() {
+  try { localStorage.setItem("launcher-mix", JSON.stringify({ favs, splashStyle, themeIdx, accent: accentIdx, video: cfg.video, music: cfg.music })); } catch (e) {}
+}
+function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem("launcher-mix") || "{}");
+    if (Array.isArray(s.favs)) favs = s.favs.filter((id) => ITEMS.some((i) => i.id === id));
+    if (SPLASH_STYLES.includes(s.splashStyle)) splashStyle = s.splashStyle;
+    if (Number.isInteger(s.themeIdx)) themeIdx = s.themeIdx;
+    if (Number.isInteger(s.accent)) setAccent(s.accent);
+    if (typeof s.video === "boolean") cfg.video = s.video;
+    if (typeof s.music === "boolean") cfg.music = s.music;
+  } catch (e) {}
+}
+function setTheme(n) {
+  themeIdx = ((n % THEMES.length) + THEMES.length) % THEMES.length;
+  document.documentElement.dataset.theme = THEMES[themeIdx];
+}
+
+function railItems() {
+  if (filter === 1) return ITEMS.filter((i) => i.type === "game");
+  if (filter === 2) return ITEMS.filter((i) => i.type === "app");
+  return ITEMS;
+}
+function dockEntries() {
+  return [...favs.map((id) => ITEMS.find((i) => i.id === id)).filter(Boolean).map((it) => ({ it })), { settings: true }];
+}
+function currentEntry() {
+  if (zone === "dock") return dockEntries()[didx];
+  return { it: railItems()[idx] };
+}
+
+/* ---------- Rendering ---------- */
+function renderFilters() {
+  const f = $("#filters"); f.innerHTML = "";
+  FILTERS.forEach((n, k) => {
+    const c = document.createElement("div"); c.className = "chip" + (k === filter ? " active" : ""); c.textContent = n; f.appendChild(c);
+  });
+}
+
+function renderRail() {
+  rail.innerHTML = "";
+  railItems().forEach((it) => {
+    const t = document.createElement("div"); t.className = "tile " + it.type; t.style.setProperty("--c", it.color);
+    const ini = document.createElement("div"); ini.className = "ini"; ini.textContent = it.id === "__add" ? "+" : it.title[0];
+    const b = document.createElement("div"); b.className = "badge"; b.textContent = it.id === "__add" ? "New" : it.type === "app" ? "App" : it.source;
+    const n = document.createElement("div"); n.className = "name"; n.textContent = it.title;
+    t.append(ini, b, n);
+    if (it.grid) loadImg(it.grid, (ok) => {
+      if (!ok) return;
+      const a = document.createElement("div"); a.className = "art"; a.style.backgroundImage = css(it.grid);
+      t.prepend(a); t.classList.add("has-art"); ini.remove();
+    });
+    if (favs.includes(it.id)) { const s = document.createElement("div"); s.className = "star"; s.textContent = "★"; t.appendChild(s); }
+    rail.appendChild(t);
+  });
+}
+
+function addLabel(el, text) {
+  const l = document.createElement("span"); l.className = "lb"; l.textContent = text; el.appendChild(l);
+}
+
+function renderDock() {
+  dock.innerHTML = ""; dockEls = [];
+  dockEntries().forEach((e) => {
+    if (e.settings) {
+      if (dockEls.length) { const sp = document.createElement("div"); sp.className = "sep"; dock.appendChild(sp); }
+      const g = document.createElement("div"); g.className = "dk gear"; g.textContent = "⚙";
+      addLabel(g, "Settings");
+      dock.appendChild(g); dockEls.push(g);
+    } else {
+      const d = document.createElement("div"); d.className = "dk " + e.it.type;
+      d.style.setProperty("--c", e.it.color);
+      const ltr = document.createElement("span"); ltr.textContent = e.it.title[0]; d.appendChild(ltr);
+      if (e.it.grid) loadImg(e.it.grid, (ok) => {
+        if (!ok) return;
+        d.style.backgroundImage = css(e.it.grid); d.classList.add("has-art"); ltr.remove();
+      });
+      addLabel(d, e.it.title);
+      dock.appendChild(d); dockEls.push(d);
+    }
+  });
+}
+
+function positionRail() {
+  const tiles = [...rail.children];
+  if (!tiles.length) return;
+  idx = Math.min(idx, tiles.length - 1);
+  tiles.forEach((el, k) => el.classList.toggle("focus", zone === "rail" && k === idx));
+  const t = tiles[idx];
+  rail.style.transform = `translateX(${window.innerWidth / 2 - t.offsetWidth / 2 - t.offsetLeft}px)`;
+}
+
+function update() {
+  didx = Math.min(didx, dockEntries().length - 1);
+  positionRail();
+  dockEls.forEach((d, k) => d.classList.toggle("focus", zone === "dock" && k === didx));
+  syncFilters();
+
+  const e = currentEntry();
+  const meta = $("#info-meta"); meta.innerHTML = "";
+  const chip = (label, value) => {
+    const m = document.createElement("div"); m.className = "meta";
+    const s = document.createElement("small"); s.textContent = label;
+    m.append(s, document.createTextNode(value)); meta.appendChild(m);
+  };
+  if (e.settings) {
+    document.documentElement.style.setProperty("--c", "#64748b");
+    $("#info-title").textContent = "Settings";
+    chip("Splash", splashStyle); chip("Theme", THEME_NAMES[themeIdx]); chip("Accent", ACCENT_NAMES[accentIdx]);
+  } else if (e.it) {
+    const it = e.it;
+    document.documentElement.style.setProperty("--c", it.color);
+    $("#info-title").textContent = it.title;
+  }
+  if (e.it) applyMedia(e.it);
+  updateTtb();
+  if (zone !== "dock") { const info = $("#info"); info.classList.remove("in"); void info.offsetWidth; info.classList.add("in"); }
+}
+
+function updateTtb() {
+  const box = $("#ttb");
+  const it = (zone === "rail") ? railItems()[idx] : null;
+  box.innerHTML = "";
+  if (!it || !it.hltb) { box.classList.remove("show"); return; }
+  [["Main", it.hltb[0]], ["Extra", it.hltb[1]], ["100%", it.hltb[2]]].forEach(([l, v]) => {
+    const s = document.createElement("span"); s.className = "seg";
+    const sm = document.createElement("small"); sm.textContent = l;
+    const b = document.createElement("b"); b.textContent = v + " h";
+    s.append(sm, b); box.appendChild(s);
+  });
+  box.classList.add("show");
+}
+
+/* ---------- Hidden filter menu (up from the cards) ---------- */
+let flash = false, flashTimer;
+function syncFilters() {
+  const f = $("#filters");
+  f.classList.toggle("show", zone === "top" || flash);
+  f.classList.toggle("focused", zone === "top");
+  document.body.classList.toggle("menu-open", zone === "top");
+  document.body.classList.toggle("dock-open", zone === "dock");
+}
+function flashFilters() {            // brief peek when LB/RB changes the filter
+  flash = true; clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flash = false; syncFilters(); }, 1600);
+}
+function setFilter(n) { filter = n; idx = 0; renderFilters(); renderRail(); }
+
+function renderAll() { renderFilters(); renderRail(); renderDock(); update(); }
+
+/* ---------- Favorites ---------- */
+function toggleFav() {
+  const e = currentEntry();
+  if (!e.it || e.it.id === "__add" || e.it.id === "empty") return;
+  const k = favs.indexOf(e.it.id);
+  if (k >= 0) { favs.splice(k, 1); toast("Removed from favorites: " + e.it.title); }
+  else { favs.push(e.it.id); toast("Added to favorites: " + e.it.title); }
+  saveState(); renderRail(); renderDock(); update();
+}
+
+/* ---------- Settings ---------- */
+const SETTINGS = [
+  { label: "Splash style", get: () => splashStyle,
+    change: (d) => { const k = SPLASH_STYLES.indexOf(splashStyle); splashStyle = SPLASH_STYLES[(k + d + SPLASH_STYLES.length) % SPLASH_STYLES.length]; } },
+  { label: "Theme", get: () => THEME_NAMES[themeIdx], change: (d) => setTheme(themeIdx + d) },
+  { label: "Accent colour", get: () => ACCENT_NAMES[accentIdx], change: (d) => setAccent(accentIdx + d) },
+  { label: "Background video", get: () => (cfg.video ? "On" : "Off"), change: () => { cfg.video = !cfg.video; refreshMedia(); } },
+  { label: "Music", get: () => (cfg.music ? "On" : "Off"), change: () => { cfg.music = !cfg.music; applyMedia(); } },
+  { label: "Add a game", get: () => "A", action: true, change: () => { closeSettings(); startAddFlow(); } },
+  { label: "Remove an added game", get: () => "A", action: true, change: () => { closeSettings(); startRemoveFlow(); } },
+  { label: "Rescan library", get: () => "A", action: true, change: () => { closeSettings(); rescan(); } },
+  { label: "Replay splash", get: () => "A", action: true, change: () => { closeSettings(); runSplash(); } },
+  { label: "Version", get: () => (window.LIBRARY && window.LIBRARY.version ? "v" + window.LIBRARY.version : "demo"), action: true, change: () => {} },
+  { label: "Close", get: () => "B", action: true, change: () => closeSettings() },
+];
+
+function renderSettings() {
+  const box = $("#settings-rows"); box.innerHTML = "";
+  SETTINGS.forEach((s, k) => {
+    const r = document.createElement("div"); r.className = "srow" + (k === sIdx ? " focus" : "");
+    const l = document.createElement("span"); l.textContent = s.label;
+    const v = document.createElement("span"); v.className = "val"; v.textContent = s.get();
+    r.append(l, v); box.appendChild(r);
+  });
+}
+function openSettings() {
+  if (zone === "settings") return;
+  prevZone = zone; zone = "settings"; sIdx = 0;
+  renderSettings(); $("#settings").classList.remove("hidden");
+}
+function closeSettings() {
+  zone = prevZone === "settings" ? "rail" : prevZone;
+  saveState(); $("#settings").classList.add("hidden"); update();
+}
+function settingsAction(a) {
+  const s = SETTINGS[sIdx];
+  if (a === "up") sIdx = (sIdx - 1 + SETTINGS.length) % SETTINGS.length;
+  else if (a === "down") sIdx = (sIdx + 1) % SETTINGS.length;
+  else if (a === "left") { if (!s.action) s.change(-1); }
+  else if (a === "right") { if (!s.action) s.change(1); }
+  else if (a === "confirm") s.change(1);
+  else if (a === "back") { closeSettings(); return; }
+  if (zone === "settings") { renderSettings(); saveState(); }
+}
+
+/* ---------- Library changes + Add a game ---------- */
+function live() {
+  if (window.LIBRARY && window.LIBRARY.live) return true;
+  toast("This needs the launcher helper. Open the Launcher icon.");
+  return false;
+}
+
+async function reloadLibrary(focusId) {
+  try {
+    const r = await fetch("/api/library");
+    window.LIBRARY = await r.json();
+  } catch (e) { toast("Could not reload the library"); return; }
+  applyLibrary();
+  favs = favs.filter((id) => ITEMS.some((i) => i.id === id));
+  filter = 0; renderFilters();
+  const k = railItems().findIndex((i) => i.id === focusId);
+  idx = k >= 0 ? k : Math.max(0, Math.min(idx, railItems().length - 1));
+  renderAll();
+}
+
+async function rescan() {
+  if (!live()) return;
+  await reloadLibrary(null);
+  const n = ITEMS.filter((i) => i.type === "game").length;
+  toast("Library refreshed: " + n + " games");
+}
+
+function activate(it) {
+  if (!it) return;
+  if (it.id === "__add") { startAddFlow(); return; }
+  if (it.id === "empty") { toast(it.title === "Steam not found" ? "Install Steam, or choose Add a game" : "Add games in Steam, or choose Add a game"); return; }
+  launch(it);
+}
+
+/* a simple list window (file browser, remove list) */
+let lm = null, pendingPath = null, adding = false;
+function showList(title, path, rows, onSelect, onBack, startIdx) {
+  lm = { title, path, rows, idx: startIdx || 0, onSelect, onBack };
+  zone = "list";
+  renderList();
+  $("#list-modal").classList.remove("hidden");
+}
+function renderList() {
+  if (!lm) return;
+  $("#list-title").textContent = lm.title;
+  $("#list-path").textContent = lm.path || "";
+  const box = $("#list-rows"); box.innerHTML = "";
+  if (!lm.rows.length) {
+    const d = document.createElement("div"); d.className = "lempty"; d.textContent = "Nothing here"; box.appendChild(d); return;
+  }
+  const N = 9, start = Math.max(0, Math.min(lm.idx - 4, lm.rows.length - N));
+  lm.rows.slice(start, start + N).forEach((row, k) => {
+    const r = document.createElement("div"); r.className = "lrow" + (start + k === lm.idx ? " focus" : "");
+    const l = document.createElement("span"); l.className = "lname"; l.textContent = row.label;
+    const s = document.createElement("span"); s.className = "lsub"; s.textContent = row.sub || "";
+    r.append(l, s); box.appendChild(r);
+  });
+}
+function hideList() { lm = null; $("#list-modal").classList.add("hidden"); zone = "rail"; update(); }
+function listAction(a) {
+  if (!lm) return;
+  const n = lm.rows.length;
+  if (a === "up" && lm.idx > 0) lm.idx--;
+  else if (a === "down" && lm.idx < n - 1) lm.idx++;
+  else if (a === "prevTab") lm.idx = Math.max(0, lm.idx - 9);
+  else if (a === "nextTab") lm.idx = Math.min(n - 1, lm.idx + 9);
+  else if (a === "confirm") { if (n) lm.onSelect(lm.rows[lm.idx]); return; }
+  else if (a === "back") { lm.onBack(); return; }
+  renderList();
+}
+
+function startAddFlow() { if (live()) browseTo(""); }
+
+async function browseTo(path) {
+  let j;
+  try {
+    const r = await fetch("/api/browse" + (path ? "?path=" + encodeURIComponent(path) : ""));
+    j = await r.json();
+    if (!r.ok) { toast(j.error || "Could not open that folder"); return; }
+  } catch (e) { toast("Launcher helper is not running"); return; }
+  const rows = [];
+  if (j.path) rows.push({ label: "←  Back up", sub: "", kind: "up", path: j.parent || "" });
+  j.entries.forEach((e) => rows.push({ label: e.name, sub: e.dir ? "Folder" : "Program", kind: e.dir ? "dir" : "file", path: e.path }));
+  showList(j.path ? "Choose the game or program" : "Where is your game?", j.path, rows,
+    (row) => { if (row.kind === "file") askName(row.path); else browseTo(row.path); },
+    () => { if (j.path) browseTo(j.parent || ""); else hideList(); },
+    j.path && rows.length > 1 ? 1 : 0);
+}
+
+function askName(path) {
+  pendingPath = path;
+  const base = path.split("/").pop().replace(/\.(exe|sh|appimage|desktop)$/i, "").replace(/[_.]+/g, " ").trim() || "Game";
+  $("#name-file").textContent = path;
+  const inp = $("#name-input"); inp.value = base;
+  $("#list-modal").classList.add("hidden");
+  $("#name-modal").classList.remove("hidden");
+  zone = "name";
+  setTimeout(() => { inp.focus(); inp.select(); }, 60);
+}
+function nameAction(a) {
+  if (a === "confirm") submitAdd();
+  else if (a === "back") {
+    $("#name-input").blur(); $("#name-modal").classList.add("hidden");
+    $("#list-modal").classList.remove("hidden"); zone = "list";
+  }
+}
+async function submitAdd() {
+  if (adding) return;
+  adding = true;
+  const title = $("#name-input").value.trim();
+  try {
+    const r = await fetch("/api/add-game", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: pendingPath, title }) });
+    const j = await r.json();
+    if (!r.ok) { toast(j.error || "Could not add that"); return; }
+    $("#name-input").blur(); $("#name-modal").classList.add("hidden"); lm = null; zone = "rail";
+    await reloadLibrary(j.id);
+    toast("Added " + (title || "game"));
+  } catch (e) { toast("Launcher helper is not running"); }
+  finally { adding = false; }
+}
+
+function startRemoveFlow() {
+  if (!live()) return;
+  const mine = ITEMS.filter((i) => i.added);
+  if (!mine.length) { toast("You have not added any games yet"); return; }
+  showList("Remove which game?", "It only leaves the launcher. Your game files are not touched.",
+    mine.map((i) => ({ label: i.title, sub: "Remove", id: i.id })),
+    async (row) => {
+      try {
+        await fetch("/api/remove-game", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: row.id }) });
+      } catch (e) { toast("Launcher helper is not running"); return; }
+      hideList(); await reloadLibrary(null); toast("Removed " + row.label);
+    },
+    () => hideList());
+}
+
+/* ---------- Input ---------- */
+function onActionFirst(a) {
+  unlockMusic();
+  if (zone === "list" || zone === "name") return a === "accent" || a === "theme" || a === "splash";   // ignore these while a dialog is open
+  if (a === "accent") { if (zone !== "settings") toggleFav(); return true; }      // Y / S
+  if (a === "theme") { zone === "settings" ? closeSettings() : openSettings(); return true; } // Start / T
+  return false;
+}
+
+function onAction(a) {
+  if (zone === "name") { nameAction(a); return; }
+  if (zone === "list") { listAction(a); return; }
+  if (zone === "settings") { settingsAction(a); return; }
+
+  if (zone === "top") {
+    if (a === "left" && filter > 0) setFilter(filter - 1);
+    else if (a === "right" && filter < FILTERS.length - 1) setFilter(filter + 1);
+    else if (a === "down" || a === "back" || a === "confirm") zone = "rail";
+    else return;
+    update();
+    return;
+  }
+
+  if (zone === "dock") {
+    const n = dockEntries().length;
+    if (a === "left" && didx > 0) didx--;
+    else if (a === "right" && didx < n - 1) didx++;
+    else if (a === "up" || a === "back") zone = "rail";
+    else if (a === "confirm") {
+      const e = dockEntries()[didx];
+      if (e.settings) openSettings(); else activate(e.it);
+      return;
+    } else return;
+    update();
+    return;
+  }
+
+  const items = railItems();
+  if (a === "left" && idx > 0) idx--;
+  else if (a === "right" && idx < items.length - 1) idx++;
+  else if (a === "down") { zone = "dock"; didx = Math.min(didx, dockEntries().length - 1); }
+  else if (a === "up") zone = "top";
+  else if (a === "prevTab" || a === "nextTab") {
+    setFilter((filter + (a === "nextTab" ? 1 : -1) + FILTERS.length) % FILTERS.length);
+    flashFilters();
+  } else if (a === "confirm") { activate(items[idx]); return; }
+  else return;
+  update();
+}
+
+function init() {
+  favs = favs.filter((id) => ITEMS.some((i) => i.id === id));
+  if (!favs.length) favs = ITEMS.slice(0, 3).map((i) => i.id);
+  loadState();
+  setTheme(themeIdx);
+  renderAll();
+  window.addEventListener("resize", positionRail);
+}
+boot();
+</script>
+</body>
+</html>

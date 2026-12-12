@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# BuildSlateDE v0.7.16 — Native Linux Desktop Environment Session Entrypoint
+# Invoked by SDDM / GDM / LightDM / Greetd via /usr/share/wayland-sessions/buildslate-de.desktop
+# or /usr/share/xsessions/buildslate-de-x11.desktop, or directly from a TTY.
+
+MODE="wayland"
+COMPOSITOR_OVERRIDE=""
+CHECK_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --x11) MODE="x11" ;;
+    --wayland) MODE="wayland" ;;
+    --compositor=*) COMPOSITOR_OVERRIDE="${arg#*=}" ;;
+    --check) CHECK_ONLY=1 ;;
+  esac
+done
+
+CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/buildslate-de"
+LABWC_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/buildslate-de/labwc"
+mkdir -p "$CONFIG_ROOT" "$LABWC_DIR" 2>/dev/null || true
+SESSION_LOG="$CONFIG_ROOT/session.log"
+
+if [[ "$CHECK_ONLY" -eq 0 && -f "$SESSION_LOG" ]] && [[ "$(wc -c < "$SESSION_LOG" 2>/dev/null || echo 0)" -gt 262144 ]]; then
+  mv -f "$SESSION_LOG" "$SESSION_LOG.old" 2>/dev/null || true
+fi
+
+log_msg() {
+  printf '[%s] [session] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo now)" "$*" >> "$SESSION_LOG" 2>/dev/null || true
+}
+
+# Ensure standard binary paths are always present (SDDM minimal PATH safety)
+export PATH="/usr/local/bin:/usr/bin:/bin:${PATH:-}"
+
+# Ensure XDG_RUNTIME_DIR is valid (required by Wayland compositors)
+if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
+if [[ ! -d "$XDG_RUNTIME_DIR" ]]; then
+  mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+  chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
+
+export XDG_CURRENT_DESKTOP="BuildSlateDE"
+export XDG_SESSION_DESKTOP="buildslate-de"
+export DESKTOP_SESSION="buildslate-de"
+export BUILDSLATE_DE_SESSION="1"
+export COUCH_DE_SESSION="1"
+export BUILDSLATE_DE_VERSION="0.7.16"
+export COUCH_DE_VERSION="0.7.16"
+
+# Prevent WebKitGTK DMA-BUF renderer crash/blank screen on Fedora Wayland & X11
+if [[ "${BUILDSLATE_DE_WEBKIT_DMABUF:-0}" != "1" && "${COUCH_DE_WEBKIT_DMABUF:-0}" != "1" ]]; then
+  export WEBKIT_DISABLE_DMABUF_RENDERER="1"
+fi
+
+# Detect NVIDIA GPU and disable hardware cursors for wlroots safety (do NOT force GBM_BACKEND on hybrid GPUs)
+if [[ -e /proc/driver/nvidia/version ]] || grep -qi '^nvidia ' /proc/modules 2>/dev/null; then
+  export WLR_NO_HARDWARE_CURSORS="${WLR_NO_HARDWARE_CURSORS:-1}"
+fi
+
+# Locate BuildSlateDE installation
+APP_DIR=""
+SCRIPT_REAL="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+SCRIPT_PARENT="$(cd "$(dirname "$SCRIPT_REAL")/.." 2>/dev/null && pwd || true)"
+for candidate in \
+  "${BUILDSLATE_DE_HOME:-}" \
+  "${COUCH_DE_HOME:-}" \
+  "/opt/buildslate-de" \
+  "/opt/couch-de" \
+  "$HOME/.local/share/buildslate-de" \
+  "$SCRIPT_PARENT"; do
+  if [[ -n "$candidate" && -f "$candidate/launcher.py" ]]; then
+    APP_DIR="$candidate"
+    break
+  fi
+done
+
+# Locate executable inner runner (prefer /usr/local/bin for Fedora SELinux bin_t)
+INNER_BIN=""
+for icand in \
+  "/usr/local/bin/buildslate-de-inner" \
+  "/usr/local/bin/couch-de-inner" \
+  "$APP_DIR/session/buildslate-de-inner"; do
+  if [[ -n "$icand" && -x "$icand" ]]; then
+    INNER_BIN="$icand"
+    break
+  fi
+done
+
+if [[ -z "$INNER_BIN" && -n "$APP_DIR" ]]; then
+  INNER_BIN="$XDG_RUNTIME_DIR/buildslate-de-inner.sh"
+  cat > "$INNER_BIN" <<EOF
+#!/usr/bin/env bash
+exec python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
+EOF
+  chmod 755 "$INNER_BIN" 2>/dev/null || true
+fi
+
+# Load user DE session preferences if present
+DE_CONF="$CONFIG_ROOT/de-session.conf"
+PREFERRED_COMPOSITOR="auto"
+PREFERRED_SHELL="auto"
+GAMESCOPE_WIDTH="1920"
+GAMESCOPE_HEIGHT="1080"
+GAMESCOPE_HZ="60"
+GAMESCOPE_HDR="0"
+if [[ -f "$DE_CONF" ]]; then
+  while IFS='=' read -r k v; do
+    k="${k// /}"
+    v="${v//$'\r'/}"
+    case "$k" in
+      compositor) [[ -n "$v" ]] && PREFERRED_COMPOSITOR="$v" ;;
+      shell) [[ -n "$v" ]] && PREFERRED_SHELL="$v" ;;
+      gamescope_width) [[ "$v" =~ ^[0-9]+$ ]] && GAMESCOPE_WIDTH="$v" ;;
+      gamescope_height) [[ "$v" =~ ^[0-9]+$ ]] && GAMESCOPE_HEIGHT="$v" ;;
+      gamescope_hz) [[ "$v" =~ ^[0-9]+$ ]] && GAMESCOPE_HZ="$v" ;;
+      gamescope_hdr) GAMESCOPE_HDR="$v" ;;
+    esac
+  done < "$DE_CONF"
+fi
+if [[ -n "$COMPOSITOR_OVERRIDE" ]]; then
+  PREFERRED_COMPOSITOR="$COMPOSITOR_OVERRIDE"
+fi
+export BUILDSLATE_DE_SHELL_BACKEND="$PREFERRED_SHELL"
+export COUCH_DE_SHELL_BACKEND="$PREFERRED_SHELL"
+
+# Build ordered Wayland compositor fallback chain:
+CANDIDATES=()
+if [[ "$PREFERRED_COMPOSITOR" != "auto" && -n "$PREFERRED_COMPOSITOR" ]]; then
+  if command -v "$PREFERRED_COMPOSITOR" >/dev/null 2>&1; then
+    CANDIDATES+=("$PREFERRED_COMPOSITOR")
+  fi
+fi
+
+for comp in kwin_wayland labwc cage gamescope; do
+  if command -v "$comp" >/dev/null 2>&1; then
+    already=0
+    for c in "${CANDIDATES[@]}"; do
+      [[ "$c" == "$comp" ]] && already=1
+    done
+    [[ "$already" -eq 0 ]] && CANDIDATES+=("$comp")
+  fi
+done
+
+if [[ "$CHECK_ONLY" -eq 1 ]]; then
+  echo "BuildSlateDE v0.7.16 Pre-Flight Check"
+  echo "  APP_DIR           : ${APP_DIR:-MISSING}"
+  echo "  INNER_BIN         : ${INNER_BIN:-MISSING}"
+  echo "  PREFERRED_COMP    : $PREFERRED_COMPOSITOR"
+  echo "  WAYLAND_CANDS     : ${CANDIDATES[*]:-NONE}"
+  echo "  XORG_PRESENT      : $( (command -v Xorg >/dev/null 2>&1 || [[ -x /usr/libexec/Xorg ]]) && echo yes || echo no )"
+  echo "  SESSION_LOG       : $SESSION_LOG"
+  [[ -n "$APP_DIR" && -n "$INNER_BIN" && "${#CANDIDATES[@]}" -gt 0 ]]
+  exit $?
+fi
+
+log_msg "=========================================="
+log_msg "BuildSlateDE v0.7.16 session starting (mode=$MODE, user=${USER:-$(id -un)}, vtnr=${XDG_VTNR:-none}, dbus=${DBUS_SESSION_BUS_ADDRESS:-unset})"
+
+if [[ -z "$APP_DIR" ]]; then
+  log_msg "FATAL: launcher.py not found in /opt/buildslate-de or ~/.local/share/buildslate-de"
+  exit 1
+fi
+export BUILDSLATE_DE_HOME="$APP_DIR"
+export COUCH_DE_HOME="$APP_DIR"
+
+# Write/refresh universal labwc config (including global Super+G & Alt+Home Guide overlay bindings)
+if [[ ! -f "$LABWC_DIR/rc.xml" ]] || ! grep -q 'guide-toggle' "$LABWC_DIR/rc.xml" 2>/dev/null || grep -qE '<allowTearing>|<name>BuildSlateDE</name>' "$LABWC_DIR/rc.xml" 2>/dev/null; then
+  cat > "$LABWC_DIR/rc.xml" <<'EOF'
+<?xml version="1.0"?>
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+  </core>
+  <keyboard>
+    <default />
+    <keybind key="W-g">
+      <action name="Execute" command="sh -c 'curl -fsS -m 1 -X POST http://127.0.0.1:8777/api/system/guide-toggle >/dev/null 2>&1 || true'" />
+    </keybind>
+    <keybind key="A-Home">
+      <action name="Execute" command="sh -c 'curl -fsS -m 1 -X POST http://127.0.0.1:8777/api/system/guide-toggle >/dev/null 2>&1 || true'" />
+    </keybind>
+    <keybind key="A-Tab">
+      <action name="NextWindow" />
+    </keybind>
+    <keybind key="A-F4">
+      <action name="Close" />
+    </keybind>
+    <keybind key="W-Left">
+      <action name="SnapToEdge" direction="left" />
+    </keybind>
+    <keybind key="W-Right">
+      <action name="SnapToEdge" direction="right" />
+    </keybind>
+    <keybind key="W-Up">
+      <action name="ToggleMaximize" />
+    </keybind>
+  </keyboard>
+</labwc_config>
+EOF
+fi
+
+run_with_dbus() {
+  if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
+    dbus-run-session -- "$@"
+  else
+    "$@"
+  fi
+}
+
+run_x11_session() {
+  export XDG_SESSION_TYPE="x11"
+  export QT_QPA_PLATFORM="xcb"
+  export GDK_BACKEND="x11"
+  export SDL_VIDEODRIVER="x11"
+  export ELECTRON_OZONE_PLATFORM_HINT="x11"
+  log_msg "Starting X11 session (DISPLAY=${DISPLAY:-unset})"
+
+  if command -v xsetroot >/dev/null 2>&1; then
+    xsetroot -solid "#0c0e14" >/dev/null 2>&1 || true
+  fi
+  if command -v xset >/dev/null 2>&1; then
+    xset s off -dpms >/dev/null 2>&1 || true
+  fi
+
+  WM_PID=""
+  if command -v openbox >/dev/null 2>&1; then
+    export BUILDSLATE_DE_COMPOSITOR="openbox"
+    export COUCH_DE_COMPOSITOR="openbox"
+    log_msg "Launching Openbox window manager"
+    openbox --sm-disable >> "$SESSION_LOG" 2>&1 &
+    WM_PID=$!
+    sleep 0.3
+  elif command -v kwin_x11 >/dev/null 2>&1; then
+    export BUILDSLATE_DE_COMPOSITOR="kwin_x11"
+    export COUCH_DE_COMPOSITOR="kwin_x11"
+    log_msg "Launching KWin X11 window manager"
+    kwin_x11 --replace >> "$SESSION_LOG" 2>&1 &
+    WM_PID=$!
+    sleep 0.5
+  elif command -v xfwm4 >/dev/null 2>&1; then
+    export BUILDSLATE_DE_COMPOSITOR="xfwm4"
+    export COUCH_DE_COMPOSITOR="xfwm4"
+    log_msg "Launching Xfwm4 window manager"
+    xfwm4 --compositor=off >> "$SESSION_LOG" 2>&1 &
+    WM_PID=$!
+    sleep 0.4
+  else
+    export BUILDSLATE_DE_COMPOSITOR="direct-x11"
+    export COUCH_DE_COMPOSITOR="direct-x11"
+    log_msg "No X11 window manager found; running BuildSlateDE shell directly on X11"
+  fi
+
+  "$INNER_BIN"
+  RC=$?
+  log_msg "X11 inner runner finished (rc=$RC)"
+  if [[ -n "$WM_PID" ]]; then
+    kill "$WM_PID" 2>/dev/null || true
+    wait "$WM_PID" 2>/dev/null || true
+  fi
+  exit "$RC"
+}
+
+if [[ "$MODE" == "x11" ]]; then
+  run_x11_session
+fi
+
+export XDG_SESSION_TYPE="wayland"
+export MOZ_ENABLE_WAYLAND="1"
+export GDK_BACKEND="wayland,x11"
+export SDL_VIDEODRIVER="wayland,x11"
+export ELECTRON_OZONE_PLATFORM_HINT="auto"
+
+if [[ "${#CANDIDATES[@]}" -eq 0 ]]; then
+  log_msg "FATAL: No supported Wayland compositor installed (kwin_wayland, labwc, cage, gamescope)"
+  exit 1
+fi
+
+log_msg "Wayland compositor candidates: ${CANDIDATES[*]} (INNER_BIN=$INNER_BIN)"
+
+LAST_RC=1
+for COMP in "${CANDIDATES[@]}"; do
+  export BUILDSLATE_DE_COMPOSITOR="$COMP"
+  export COUCH_DE_COMPOSITOR="$COMP"
+  START_TS="$(date +%s 2>/dev/null || echo 0)"
+  log_msg "Attempting Wayland compositor: $COMP"
+
+  case "$COMP" in
+    kwin_wayland)
+      KWIN_ARGS=()
+      if command -v Xwayland >/dev/null 2>&1; then
+        KWIN_ARGS+=(--xwayland)
+      fi
+      KWIN_ARGS+=(--exit-with-session="$INNER_BIN")
+      run_with_dbus env -u DISPLAY -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM \
+        kwin_wayland "${KWIN_ARGS[@]}" >> "$SESSION_LOG" 2>&1
+      LAST_RC=$?
+      ;;
+    labwc)
+      run_with_dbus env -u DISPLAY -u WAYLAND_DISPLAY \
+        labwc -C "$LABWC_DIR" -s "$INNER_BIN" >> "$SESSION_LOG" 2>&1
+      LAST_RC=$?
+      ;;
+    cage)
+      run_with_dbus env -u DISPLAY -u WAYLAND_DISPLAY \
+        cage -s -- "$INNER_BIN" >> "$SESSION_LOG" 2>&1
+      LAST_RC=$?
+      ;;
+    gamescope)
+      GS_ARGS=(-W "$GAMESCOPE_WIDTH" -H "$GAMESCOPE_HEIGHT" -r "$GAMESCOPE_HZ" -f -e)
+      if [[ "$GAMESCOPE_HDR" == "1" ]]; then
+        GS_ARGS+=(--hdr-enabled)
+      fi
+      run_with_dbus env -u DISPLAY -u WAYLAND_DISPLAY \
+        gamescope "${GS_ARGS[@]}" -- "$INNER_BIN" >> "$SESSION_LOG" 2>&1
+      LAST_RC=$?
+      ;;
+    *)
+      continue
+      ;;
+  esac
+
+  END_TS="$(date +%s 2>/dev/null || echo 0)"
+  ELAPSED=$((END_TS - START_TS))
+  log_msg "Compositor '$COMP' exited with rc=$LAST_RC after ${ELAPSED}s"
+
+  if [[ "$LAST_RC" -eq 0 && "$ELAPSED" -ge 5 ]]; then
+    exit 0
+  fi
+  if [[ "$ELAPSED" -ge 10 ]]; then
+    exit "$LAST_RC"
+  fi
+  log_msg "Compositor '$COMP' exited prematurely (${ELAPSED}s, rc=$LAST_RC) — failing over to next compositor..."
+done
+
+log_msg "All Wayland compositors failed (last rc=$LAST_RC). Inspect $SESSION_LOG for details."
+exit "$LAST_RC"

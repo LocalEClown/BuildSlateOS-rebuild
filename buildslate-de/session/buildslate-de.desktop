@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=BuildSlateDE (Wayland)
+Comment=Native 10-foot Linux gaming & living-room desktop environment
+Exec=/usr/local/bin/buildslate-de-session --wayland
+TryExec=/usr/local/bin/buildslate-de-session
+Type=Application
+DesktopNames=BuildSlateDE;wlroots
+Keywords=couch;gaming;wayland;desktop;

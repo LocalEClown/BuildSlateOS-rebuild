@@ -1,0 +1,1179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>BuildSlateDE — Native Linux Desktop Environment</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@400;700;900&family=JetBrains+Mono:wght@400;700;800&family=Outfit:wght@300;400;700;900&family=Playfair+Display:wght@400;700;900&family=Plus+Jakarta+Sans:wght@400;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="bg">
+    <div class="hero"></div>
+    <div class="hero"></div>
+    <video id="hero-vid" class="hero-vid" muted loop playsinline preload="none"></video>
+    <div id="bg-custom-img"></div>
+    <video id="bgvid" muted loop playsinline preload="none"></video>
+    <div id="scrim"></div>
+  </div>
+
+  <header id="top" data-hud="topbar">
+    <nav id="filters" aria-label="Library filters"></nav>
+    <div id="top-right">
+      <div id="clock-widget" data-hud="clock">
+        <span id="clock-time" class="tabular"></span>
+        <span id="clock-date"></span>
+      </div>
+      <div id="de-tray-slot" class="de-tray-slot" aria-label="Desktop system tray"></div>
+      <div id="status-icons"></div>
+      <button type="button" id="settings-btn" class="top-icon-btn" aria-label="Open Settings" title="Settings (T)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h.09a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.09a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/>
+        </svg>
+      </button>
+      <button type="button" id="power-btn" class="top-icon-btn power-icon-btn" aria-label="Open Power Menu" title="Power &amp; Session">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18.36 6.64a9 9 0 11-12.73 0"/>
+          <line x1="12" y1="2" x2="12" y2="12"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="ui">
+    <section id="info" data-hud="heroInfo">
+      <h1 id="info-title"></h1>
+      <div id="info-meta"></div>
+    </section>
+
+    <section id="shelves-viewport">
+      <div id="shelves"></div>
+    </section>
+  </main>
+
+  <div id="dim"></div>
+  <nav id="dock" data-hud="dock" aria-label="Favorites dock"></nav>
+
+  <!-- Live Edit Mode Studio Drawer -->
+  <aside id="edit-drawer" class="hidden" aria-label="Layout Editor">
+    <div class="ed-toolbar">
+      <div class="ed-toolbar-top">
+        <strong>Layout Editor</strong>
+        <div class="ed-toolbar-acts">
+          <button type="button" id="edit-undo-btn" class="ed-mini" title="Undo (Ctrl+Z)">Undo</button>
+          <button type="button" id="edit-redo-btn" class="ed-mini" title="Redo (Ctrl+Y)">Redo</button>
+          <button type="button" id="edit-done-btn" class="ed-mini primary">Save & Done</button>
+        </div>
+      </div>
+      <div class="ed-toolbar-sub">
+        <button type="button" id="edit-new-row-btn" class="ed-mini">+ New Row</button>
+        <button type="button" id="edit-export-btn" class="ed-mini">Export JSON</button>
+        <button type="button" id="edit-import-btn" class="ed-mini">Import JSON</button>
+        <input id="import-file-input" type="file" accept=".json,application/json" hidden>
+      </div>
+      <div class="ed-tabs" role="tablist">
+        <button type="button" class="edit-tab-btn active" data-tab="layout">Layout</button>
+        <button type="button" class="edit-tab-btn" data-tab="rows">Rows & Cards</button>
+        <button type="button" class="edit-tab-btn" data-tab="hud">HUD</button>
+        <button type="button" class="edit-tab-btn" data-tab="background">Backdrop</button>
+        <button type="button" class="edit-tab-btn" data-tab="type">Font & Audio</button>
+      </div>
+    </div>
+    <div id="edit-drawer-body"></div>
+  </aside>
+
+  <!-- Classic Settings Modal (Settings 1) -->
+  <div id="settings" class="hidden" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+    <div class="panel settings-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="settings-heading">Settings</h2>
+          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.16</p>
+        </div>
+        <div class="panel-head-acts">
+          <button type="button" id="settings-to-modern-btn" class="ed-mini">SteamOS View</button>
+          <button type="button" id="settings-close-btn" class="ed-mini">Close (B)</button>
+        </div>
+      </div>
+      <div id="settings-tabs" class="settings-tabs" role="tablist" aria-label="Settings categories"></div>
+      <div id="settings-rows" class="settings-rows"></div>
+      <input id="settings-sfx-input" type="file" accept="audio/*,.wav,.ogg,.mp3,.m4a,.flac" hidden>
+      <input id="settings-splash-sound-input" type="file" accept="audio/*,.wav,.ogg,.mp3,.m4a,.flac" hidden>
+      <input id="settings-splash-vid-input" type="file" accept="video/*,.mp4,.webm,.mkv,.gif" hidden>
+      <p class="hint">Up/Down to select · Left/Right to change option · LB/RB to switch category · B to close</p>
+    </div>
+  </div>
+
+  <!-- SteamOS-Style Settings 2 Modal (Default) -->
+  <div id="settings2" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="s2-heading">
+    <div class="s2-shell">
+      <aside class="s2-sidebar" aria-label="Settings categories">
+        <div class="s2-brand">
+          <h2 id="s2-heading">Settings</h2>
+          <span class="s2-ver tabular" id="s2-version-badge">v0.7.16</span>
+        </div>
+        <nav id="s2-nav" class="s2-nav" role="tablist"></nav>
+        <div id="s2-anim-preview" class="s2-anim-preview hidden" aria-label="Animation preview">
+          <div class="s2-anim-head">
+            <span class="s2-anim-title">Animation Preview</span>
+            <button type="button" id="s2-anim-replay" class="ed-mini s2-anim-replay-btn" aria-pressed="false">Stop Preview</button>
+          </div>
+          <div class="s2-anim-stage">
+            <div class="s2-anim-backdrop"></div>
+            <div id="s2-anim-card" class="s2-anim-mini-card"></div>
+            <div id="s2-anim-sheet" class="s2-anim-mini-sheet">
+              <div class="s2-anim-mini-hero"></div>
+              <div class="s2-anim-mini-bars"><span></span><span></span></div>
+            </div>
+          </div>
+          <div id="s2-anim-mode-lbl" class="s2-anim-mode-lbl">Zoom From Card · 1.0×</div>
+        </div>
+        <div class="s2-sidebar-foot">
+          <button type="button" id="s2-to-classic-btn" class="s2-foot-btn">Switch to Classic</button>
+          <button type="button" id="s2-close-btn" class="s2-foot-btn">Close (B)</button>
+        </div>
+      </aside>
+      <section class="s2-main">
+        <header class="s2-main-head">
+          <div>
+            <h3 id="s2-cat-title">Controls</h3>
+            <p id="s2-cat-sub" class="s2-cat-sub">Gamepad calibration, button mapping, and navigation preferences</p>
+          </div>
+          <span class="s2-nav-hint">Left/Right: Switch pane or adjust · LB/RB: Category · B: Close</span>
+        </header>
+        <div id="s2-cards" class="s2-cards" role="listbox"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Developer Mode Confirmation Modal -->
+  <div id="devmode-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="devmode-title">
+    <div class="panel devmode-panel">
+      <h2 id="devmode-title">Enable Developer Mode?</h2>
+      <p class="devmode-body">Developer Mode unlocks the Dock Edit shortcut, Visual Layout Editor, and Kiosk Mode lock controls. Are you sure you want to enable advanced layout customization?</p>
+      <div class="devmode-acts">
+        <button type="button" id="devmode-cancel-btn" class="ed-btn">Cancel</button>
+        <button type="button" id="devmode-confirm-btn" class="ed-btn primary">Enable Developer Mode</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Winhanced-style Game Details / Options / SteamGridDB Browser Modal -->
+  <div id="gd-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="gd-title">
+    <div id="gd-sheet" class="gd-sheet"></div>
+  </div>
+
+  <!-- Dolphin Visual File Browser Modal -->
+  <div id="fb-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="fb-title">
+    <div class="fb-window">
+      <header class="fb-head">
+        <div class="fb-head-left">
+          <h2 id="fb-title">Browse Files</h2>
+          <span id="fb-mode-label" class="fb-mode-tag"></span>
+        </div>
+        <button type="button" id="fb-close-btn" class="ed-mini" aria-label="Close File Browser">Close (B)</button>
+      </header>
+      <div class="fb-toolbar">
+        <button type="button" id="fb-up-btn" class="fb-up-btn" aria-label="Go up one folder">← Up</button>
+        <nav id="fb-breadcrumbs" class="fb-breadcrumbs" aria-label="Folder breadcrumbs"></nav>
+        <input id="fb-filter" type="search" placeholder="Filter folder…" aria-label="Filter files in current folder">
+      </div>
+      <div class="fb-body">
+        <aside id="fb-places" class="fb-places" aria-label="Places sidebar"></aside>
+        <div id="fb-list" class="fb-list" role="listbox" aria-label="Files and folders"></div>
+        <aside id="fb-preview" class="fb-preview" aria-label="File preview"></aside>
+      </div>
+      <footer class="fb-foot">
+        LB/RB: Folder Back / Forward · Left/Right: Places &amp; Files · A: Open / Choose · B: Close
+      </footer>
+    </div>
+  </div>
+
+  <!-- Simple List Modal (Remove added game) -->
+  <div id="list-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="list-title">
+    <div class="panel wide">
+      <div class="panel-head">
+        <h2 id="list-title"></h2>
+        <button type="button" id="list-close-btn" class="ed-mini">Close</button>
+      </div>
+      <div id="list-path"></div>
+      <div id="list-rows"></div>
+    </div>
+  </div>
+
+  <!-- Name Added Game Modal -->
+  <div id="name-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="name-heading">
+    <div class="panel">
+      <h2 id="name-heading">Name this game</h2>
+      <div id="name-file"></div>
+      <input id="name-input" type="text" maxlength="80" autocomplete="off" spellcheck="false" aria-label="Game title">
+      <div class="cm-actions">
+        <button type="button" id="name-confirm-btn" class="ed-btn primary">Add Game</button>
+        <button type="button" id="name-back-btn" class="ed-btn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Card Quick Editor Modal (Edit Mode) -->
+  <div id="card-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="card-modal-title">
+    <div class="panel">
+      <div class="panel-head">
+        <h2 id="card-modal-title">Edit Card</h2>
+        <button type="button" id="card-modal-close" class="ed-mini">Close</button>
+      </div>
+      <div id="card-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Row Editor Modal (Edit Mode) -->
+  <div id="row-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="row-modal-title">
+    <div class="panel">
+      <div class="panel-head">
+        <h2 id="row-modal-title">Edit Row</h2>
+        <button type="button" id="row-modal-close" class="ed-mini">Close</button>
+      </div>
+      <div id="row-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Controller Tester & Input Mapper Modal -->
+  <div id="ct-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Controller Tester and Input Mapper">
+    <div id="ct-sheet" class="ct-sheet"></div>
+  </div>
+
+  <!-- Hold Select to Exit Progress HUD -->
+  <div id="select-exit-hud" class="select-exit-hud hidden" aria-hidden="true">
+    <div class="select-exit-card">
+      <div class="select-exit-ring">
+        <svg viewBox="0 0 64 64">
+          <circle class="bg" cx="32" cy="32" r="26"/>
+          <circle id="select-exit-bar" class="bar" cx="32" cy="32" r="26"/>
+        </svg>
+        <span class="select-exit-sec tabular" id="select-exit-sec">2.5s</span>
+      </div>
+      <div class="select-exit-text">
+        <strong>Hold Select to Exit to Home</strong>
+        <span id="select-exit-scope">Scope: Apps only</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cinematic Launch Transition Overlay -->
+  <div id="launch-active-overlay" class="launch-active-overlay hidden" aria-hidden="true">
+    <div id="launch-hero-bg" class="launch-hero-bg"></div>
+    <div class="launch-hero-scrim"></div>
+    <div class="launch-active-stage">
+      <div id="launch-cover-card" class="launch-cover-card"></div>
+      <div class="launch-meta-col">
+        <div id="launch-logo-wrap" class="launch-logo-wrap"></div>
+        <h2 id="launch-active-title">Launched Title</h2>
+        <div class="launch-loading-row">
+          <span class="launch-spinner" aria-hidden="true"></span>
+          <span id="launch-active-status" class="launch-loading-text">Loading…</span>
+        </div>
+        <div class="launch-active-actions">
+          <button type="button" id="launch-resume-btn" class="ed-mini primary">Return to Launcher</button>
+          <button type="button" id="launch-force-stop-btn" class="ed-mini danger">Force Stop</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Guide Side Overlay / Drawer -->
+  <div id="guide-overlay" class="guide-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="guide-heading">
+    <div class="guide-drawer">
+      <div class="guide-head">
+        <div class="guide-head-left">
+          <button type="button" id="guide-back-btn" class="ed-mini hidden">← Back</button>
+          <div>
+            <h2 id="guide-heading">Quick Guide Bar</h2>
+            <p class="guide-sub" id="guide-sub">Quick toggles, audio mixer, performance, and running tasks</p>
+          </div>
+        </div>
+        <div class="guide-head-acts">
+          <button type="button" id="guide-power-btn" class="ed-mini guide-power-btn" aria-label="Power Menu" title="Power &amp; Session">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" width="15" height="15">
+              <path d="M18.36 6.64a9 9 0 11-12.73 0"/>
+              <line x1="12" y1="2" x2="12" y2="12"/>
+            </svg>
+            <span>Power</span>
+          </button>
+          <button type="button" id="guide-close-btn" class="ed-mini">Close (B)</button>
+        </div>
+      </div>
+      <div class="guide-tabs" role="tablist" aria-label="Quick Guide Bar sections">
+        <button type="button" class="guide-tab-btn active" data-guide-tab="main" role="tab" aria-selected="true">Controls</button>
+        <button type="button" class="guide-tab-btn" data-guide-tab="perf" role="tab" aria-selected="false">Performance</button>
+        <button type="button" class="guide-tab-btn" data-guide-tab="tasks" role="tab" aria-selected="false">Tasks</button>
+        <button type="button" class="guide-tab-btn" data-guide-tab="notifs" role="tab" aria-selected="false">Alerts</button>
+      </div>
+      <div class="guide-body" id="guide-body">
+        <div id="guide-main-view" class="guide-view">
+          <div class="guide-section">
+            <div class="guide-sec-head">
+              <h3>Quick Controls</h3>
+              <div class="guide-sec-acts">
+                <button type="button" id="guide-grid-cols-btn" class="ed-mini" title="Switch grid layout">4×3</button>
+                <button type="button" id="guide-grid-edit-btn" class="ed-mini">Customize</button>
+              </div>
+            </div>
+            <div id="guide-quick-grid" class="guide-quick-grid cols-4" role="grid" aria-label="Quick control toggles and shortcuts"></div>
+          </div>
+
+          <div class="guide-section">
+            <h3>System Volume &amp; Audio</h3>
+            <div class="guide-row">
+              <label>Master System Volume</label>
+              <input type="range" id="guide-master-vol" min="0" max="100" value="75">
+              <span id="guide-master-vol-lbl" class="tabular">75%</span>
+            </div>
+            <div class="guide-row">
+              <label>Launcher Music Volume</label>
+              <input type="range" id="guide-music-vol" min="0" max="100" value="35">
+              <span id="guide-music-vol-lbl" class="tabular">35%</span>
+            </div>
+            <div class="guide-row">
+              <label>Launcher SFX Volume</label>
+              <input type="range" id="guide-sfx-vol" min="0" max="100" value="55">
+              <span id="guide-sfx-vol-lbl" class="tabular">55%</span>
+            </div>
+            <div class="guide-app-audio-accordion">
+              <button type="button" id="guide-app-audio-toggle" class="guide-app-audio-toggle" aria-expanded="false" aria-controls="guide-app-audio-panel">
+                <span class="guide-app-audio-toggle-label">Per-App Sound Levels <span id="guide-app-audio-count" class="guide-app-audio-count tabular">(0)</span></span>
+                <span class="guide-app-audio-chev" aria-hidden="true">▾</span>
+              </button>
+              <div id="guide-app-audio-panel" class="guide-app-audio-panel hidden">
+                <div class="guide-app-audio-head">
+                  <span>Active Output Streams</span>
+                  <button type="button" id="guide-app-audio-refresh" class="ed-mini">Refresh</button>
+                </div>
+                <div id="guide-app-audio-list" class="guide-app-audio-list">
+                  <div class="guide-task-empty">Checking active audio streams…</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="guide-section">
+            <h3>Back-Paddle Mouse Mode</h3>
+            <div class="guide-row">
+              <label>Activation Mode</label>
+              <select id="guide-bp-mode">
+                <option value="hold">Hold Back Paddle</option>
+                <option value="toggle">Paddle Toggle Switch</option>
+                <option value="modifier">Select + Stick Modifier</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="guide-section">
+            <h3>Launcher Navigation</h3>
+            <div class="guide-acts">
+              <button type="button" id="guide-settings-btn" class="ed-btn">Open Launcher Settings</button>
+              <button type="button" id="guide-home-btn" class="ed-btn primary">Return to Home</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="guide-perf-view" class="guide-view hidden">
+          <div class="guide-section">
+            <div class="guide-sec-head">
+              <h3>Live Performance Telemetry</h3>
+              <span id="perf-active-title" class="guide-sub">System Idle</span>
+            </div>
+            <div class="perf-metrics-grid">
+              <div class="perf-metric-card">
+                <span class="perf-label">Framerate</span>
+                <strong id="perf-fps-val" class="perf-val tabular">-- FPS</strong>
+                <small id="perf-ft-val" class="perf-sub tabular">-- ms frame</small>
+              </div>
+              <div class="perf-metric-card">
+                <span class="perf-label">CPU Load</span>
+                <strong id="perf-cpu-val" class="perf-val tabular">--%</strong>
+                <small id="perf-cpu-temp" class="perf-sub tabular">-- °C</small>
+              </div>
+              <div class="perf-metric-card">
+                <span class="perf-label">GPU Load</span>
+                <strong id="perf-gpu-val" class="perf-val tabular">--%</strong>
+                <small id="perf-gpu-temp" class="perf-sub tabular">-- °C</small>
+              </div>
+              <div class="perf-metric-card">
+                <span class="perf-label">Memory</span>
+                <strong id="perf-ram-val" class="perf-val tabular">-- GB</strong>
+                <small id="perf-ram-sub" class="perf-sub tabular">--% used</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="guide-section">
+            <h3>In-Game &amp; Floating Overlay</h3>
+            <div class="guide-row">
+              <label>Floating System HUD Bar</label>
+              <button type="button" id="perf-hud-toggle-btn" class="ed-mini">Off</button>
+            </div>
+            <div class="guide-row">
+              <label>MangoHud In-Game FPS</label>
+              <button type="button" id="perf-mangohud-toggle-btn" class="ed-mini primary">On</button>
+            </div>
+            <p id="perf-mangohud-note" class="guide-sub">Automatically injects MangoHud when launching supported Linux &amp; Proton games.</p>
+            <div class="guide-row">
+              <label for="perf-pos-select">Overlay Placement</label>
+              <select id="perf-pos-select">
+                <option value="top-left">Top Left</option>
+                <option value="top-center">Top Center</option>
+                <option value="top-right" selected>Top Right</option>
+                <option value="bottom-left">Bottom Left</option>
+                <option value="bottom-center">Bottom Center</option>
+                <option value="bottom-right">Bottom Right</option>
+              </select>
+            </div>
+            <div class="guide-row">
+              <label for="perf-level-select">HUD Density</label>
+              <select id="perf-level-select">
+                <option value="fps">FPS Only</option>
+                <option value="compact" selected>Compact (FPS · CPU · GPU · RAM)</option>
+                <option value="detailed">Detailed (+ Temps &amp; Frame Time)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div id="guide-tasks-view" class="guide-view hidden">
+          <div class="guide-section">
+            <div class="guide-sec-head">
+              <h3>Active Background Windows &amp; Processes</h3>
+              <button type="button" id="guide-tasks-refresh-btn" class="ed-mini">Refresh</button>
+            </div>
+            <div id="guide-tasks-list" class="guide-tasks-list full">
+              <div class="guide-task-empty">No active background tasks running.</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="guide-notifs-view" class="guide-view hidden">
+          <div class="guide-section">
+            <div class="guide-sec-head">
+              <h3>Desktop Notification Center</h3>
+              <div class="guide-sec-acts">
+                <button type="button" id="guide-notifs-test-btn" class="ed-mini">Test Alert</button>
+                <button type="button" id="guide-notifs-clear-btn" class="ed-mini">Clear All</button>
+              </div>
+            </div>
+            <div id="guide-notifs-list" class="guide-tasks-list full">
+              <div class="guide-task-empty">No notifications right now.</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="guide-custom-view" class="guide-view hidden">
+          <div class="guide-section">
+            <h3>Grid Density</h3>
+            <div class="gd-seg-group" role="group" aria-label="Quick controls grid columns">
+              <button type="button" class="gd-seg-btn" id="guide-cols-4-btn" data-guide-cols="4">4×3 Compact</button>
+              <button type="button" class="gd-seg-btn" id="guide-cols-5-btn" data-guide-cols="5">5×3 Expanded</button>
+            </div>
+          </div>
+          <div class="guide-section">
+            <h3>Toggle Quick Control Tiles</h3>
+            <div id="guide-custom-tiles-list" class="guide-custom-tiles-list"></div>
+          </div>
+          <div class="guide-section">
+            <h3>Add Custom Command Tile</h3>
+            <div class="gd-form-grid">
+              <div class="gd-inline">
+                <input type="text" id="guide-custom-label" maxlength="24" placeholder="Tile label (e.g. Discord)">
+                <input type="text" id="guide-custom-cmd" maxlength="160" placeholder="Linux command (e.g. flatpak run ...)">
+                <button type="button" id="guide-custom-add-btn" class="ed-mini primary">Add Tile</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Add Apps & Games Hub Modal (Discover & Emulators + Installed Software + Directory Browser) -->
+  <div id="add-app-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="add-app-title">
+    <div class="panel wide add-app-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="add-app-title">Add Apps &amp; Games</h2>
+          <p class="settings-sub" id="add-app-sub">Browse the full Flathub catalog, import installed software, or select a local game/app file.</p>
+        </div>
+        <div class="panel-head-acts">
+          <button type="button" id="add-app-refresh-btn" class="ed-mini" title="Refresh list">Refresh</button>
+          <button type="button" id="add-app-close-btn" class="ed-mini">Close (B)</button>
+        </div>
+      </div>
+
+      <div class="add-app-mode-tabs" role="tablist" aria-label="Add Apps and Games views">
+        <button type="button" class="sf-tab active" data-add-app-tab="discover">Discover</button>
+        <button type="button" class="sf-tab" data-add-app-tab="installed">Installed Software</button>
+        <button type="button" class="sf-tab" data-add-app-tab="directory">Directory</button>
+        <button type="button" class="sf-tab" data-add-app-tab="steam">Steam</button>
+        <button type="button" class="sf-tab" data-add-app-tab="gog">GOG</button>
+        <button type="button" class="sf-tab" data-add-app-tab="epic">Epic</button>
+        <button type="button" class="sf-tab" data-add-app-tab="amazon">Amazon</button>
+        <button type="button" class="sf-tab" data-add-app-tab="luna">Luna</button>
+        <button type="button" class="sf-tab" data-add-app-tab="psremote">PS Remote</button>
+        <button type="button" class="sf-tab" data-add-app-tab="steamlink">Steam Link</button>
+        <button type="button" class="sf-tab" data-add-app-tab="xboxgp">Game Pass</button>
+      </div>
+
+      <!-- Tab 1: Discover (Live Flathub + Curated Store) -->
+      <div id="add-app-pane-discover" class="add-app-pane">
+        <div class="scanner-toolbar">
+          <div id="registry-tabs" class="scanner-filters" role="tablist" aria-label="Catalog categories">
+            <button type="button" class="sf-tab active" data-reg-filter="all">All</button>
+            <button type="button" class="sf-tab" data-reg-filter="apps">Apps</button>
+            <button type="button" class="sf-tab" data-reg-filter="games">Games</button>
+            <button type="button" class="sf-tab" data-reg-filter="emulators">Emulators</button>
+            <button type="button" class="sf-tab" data-reg-filter="utilities">Utilities</button>
+            <button type="button" class="sf-tab" data-reg-filter="browsers">Browsers</button>
+          </div>
+          <select id="registry-sort" class="gd-size-select" aria-label="Sort store catalog">
+            <option value="popular">Sort: Popular</option>
+            <option value="az">Sort: A–Z</option>
+            <option value="updated">Sort: Recently Updated</option>
+            <option value="category">Sort: Category</option>
+          </select>
+          <input id="registry-search" class="scanner-search" type="search" placeholder="Search full Flathub &amp; store…" aria-label="Search Flathub catalog">
+        </div>
+        <div id="registry-results" class="scanner-results"></div>
+      </div>
+
+      <!-- Tab 2: Installed Software (Native Linux Scanner) -->
+      <div id="add-app-pane-installed" class="add-app-pane hidden">
+        <div class="scanner-toolbar">
+          <div class="scanner-filters" role="tablist" aria-label="Installed software sources">
+            <button type="button" class="sf-tab active" data-scanner-filter="all">All</button>
+            <button type="button" class="sf-tab" data-scanner-filter="Desktop App">Desktop</button>
+            <button type="button" class="sf-tab" data-scanner-filter="Flatpak">Flatpak</button>
+            <button type="button" class="sf-tab" data-scanner-filter="Snap">Snap</button>
+          </div>
+          <input id="scanner-search" class="scanner-search" type="search" placeholder="Scan installed software" aria-label="Scan installed software">
+        </div>
+        <div id="scanner-results" class="scanner-results">
+          <div class="scanner-empty">Scanning installed software…</div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Directory (Dolphin-Style Local File & Executable Browser) -->
+      <div id="add-app-pane-directory" class="add-app-pane hidden">
+        <div class="add-dir-dolphin">
+          <div class="fb-toolbar add-dir-toolbar">
+            <button type="button" id="add-dir-up-btn" class="fb-up-btn" aria-label="Go up one folder">← Up</button>
+            <nav id="add-dir-crumbs" class="fb-breadcrumbs" aria-label="Folder breadcrumbs"></nav>
+            <input id="add-dir-search" class="add-dir-filter" type="search" placeholder="Filter folder…" aria-label="Filter files in current folder">
+          </div>
+          <div class="fb-body add-dir-body">
+            <aside id="add-dir-places" class="fb-places" aria-label="Places sidebar"></aside>
+            <div id="add-dir-list" class="fb-list add-dir-list" role="listbox" aria-label="Files and folders">
+              <div class="scanner-empty">Loading directory…</div>
+            </div>
+            <aside id="add-dir-preview" class="fb-preview add-dir-preview" aria-label="Selected file details"></aside>
+          </div>
+          <div class="fb-foot add-dir-foot">
+            Left/Right: Places &amp; Files · A: Open Folder / Choose Executable · B: Close
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4-6: Compact Storefront Library (Steam / GOG / Epic) -->
+      <div id="add-app-pane-storefront" class="add-app-pane hidden">
+        <div class="scanner-toolbar">
+          <div id="add-sf-filters" class="scanner-filters" role="tablist" aria-label="Filter storefront titles">
+            <button type="button" class="sf-tab active" data-add-sf-status="all">All</button>
+            <button type="button" class="sf-tab" data-add-sf-status="installed">Installed</button>
+            <button type="button" class="sf-tab" data-add-sf-status="uninstalled">Not Installed</button>
+          </div>
+          <input id="add-sf-search" class="scanner-search" type="search" placeholder="Filter games in this storefront…" aria-label="Search storefront games">
+          <button type="button" id="add-sf-login-btn" class="ed-mini primary hidden">Log In</button>
+          <button type="button" id="add-sf-sync-btn" class="ed-mini primary">Sync Owned</button>
+          <button type="button" id="add-sf-full-btn" class="ed-mini">Full Library…</button>
+        </div>
+        <div id="add-sf-account-note" class="add-sf-account-note"></div>
+        <div id="add-sf-results" class="scanner-results"></div>
+      </div>
+
+      <!-- Discover App Details Overlay -->
+      <div id="discover-info-overlay" class="discover-info-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="discover-info-title">
+        <div class="discover-info-card">
+          <div class="panel-head">
+            <div class="discover-info-head">
+              <img id="discover-info-icon" class="discover-info-icon hidden" alt="">
+              <div>
+                <h3 id="discover-info-title">Package Details</h3>
+                <p id="discover-info-subtitle" class="settings-sub"></p>
+              </div>
+            </div>
+            <button type="button" id="discover-info-close-btn" class="ed-mini">Back (B)</button>
+          </div>
+          <div id="discover-info-badges" class="discover-info-badges"></div>
+          <p id="discover-info-desc" class="discover-info-desc"></p>
+          <div id="discover-info-shots" class="discover-info-shots"></div>
+          <div class="prep-foot">
+            <button type="button" id="discover-info-back-btn" class="ed-btn">Back</button>
+            <button type="button" id="discover-info-install-btn" class="ed-btn primary">Install</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Prepare Card Modal (Matches Empty Details Card Sheet with Required Open Setup Gates) -->
+  <div id="prepare-card-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="prep-hero-title">
+    <div class="gd-sheet prep-gd-sheet">
+      <div id="prep-gd-hero" class="gd-hero">
+        <div class="gd-hero-art" id="prep-hero-bg"></div>
+        <div class="gd-hero-scrim"></div>
+        <button type="button" id="prep-close-btn" class="gd-close-btn" aria-label="Cancel Setup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+        <div class="gd-hero-title-wrap">
+          <div class="gd-logo-slot" id="prep-hero-logo"></div>
+          <h2 id="prep-hero-title" class="gd-title">Prepare Card</h2>
+        </div>
+      </div>
+
+      <div class="gd-content prep-gd-content">
+        <div class="gd-bar">
+          <button type="button" id="prep-confirm-btn" class="gd-play-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            <span>Complete Setup &amp; Add</span>
+          </button>
+          <div class="gd-stats">
+            <div class="gd-stat">
+              <small>Source</small>
+              <b id="prep-source-badge">Added</b>
+            </div>
+            <div class="gd-stat">
+              <small>Category</small>
+              <b id="prep-type-stat">App</b>
+            </div>
+            <div class="gd-stat">
+              <small>Setup Checklist</small>
+              <div id="prep-gates" class="prep-gates">
+                <span class="prep-gate-pill" data-gate="title">Display Title</span>
+                <span class="prep-gate-pill" data-gate="tabs">Top Tabs</span>
+                <span class="prep-gate-pill" data-gate="art">Box / Logo</span>
+                <span class="prep-gate-pill" data-gate="music">Theme Music</span>
+              </div>
+            </div>
+          </div>
+          <div class="gd-bar-tools">
+            <button type="button" class="gd-icon-btn active" title="Setup Options Open" aria-label="Setup Options Open">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h.09a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.09a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+            </button>
+            <button type="button" id="prep-bar-music-btn" class="gd-icon-btn music-off" title="Theme Music Status" aria-label="Theme Music Status">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>
+            </button>
+            <button type="button" id="prep-cancel-btn" class="gd-mini-btn">Cancel</button>
+          </div>
+        </div>
+
+        <section class="gd-options prep-gd-options">
+          <div class="gd-opt-head">
+            <div class="gd-opt-title">
+              <span class="gd-opt-kicker">Card Setup</span>
+              <strong id="prep-source-sub">Configure title, top tabs, artwork, and music (or off) to finish.</strong>
+            </div>
+            <div class="gd-seg-group" role="tablist" aria-label="Prepare card asset category">
+              <button type="button" class="gd-seg-btn active" data-prep-tab="grid">Box Art</button>
+              <button type="button" class="gd-seg-btn" data-prep-tab="hero">Hero Banner</button>
+              <button type="button" class="gd-seg-btn" data-prep-tab="logo">Game Logo</button>
+              <button type="button" class="gd-seg-btn" data-prep-tab="music">Theme Music</button>
+            </div>
+          </div>
+
+          <div class="gd-opt-body prep-gd-opt-body">
+            <!-- Gate 1: Display Title + Fix Match + Category -->
+            <div class="gd-form-grid" id="prep-gate-general">
+              <div class="gd-field">
+                <label for="prep-title-input">Display Title &amp; Match</label>
+                <div class="gd-inline">
+                  <input id="prep-title-input" type="text" maxlength="80" autocomplete="off" spellcheck="false" aria-label="Display title">
+                  <button type="button" id="prep-refetch-btn" class="gd-mini-btn accent">Save / Search</button>
+                  <button type="button" id="prep-fix-match-btn" class="gd-mini-btn">Fix Match…</button>
+                </div>
+                <div id="prep-fix-match-drawer" class="gd-fm-embedded hidden"></div>
+              </div>
+              <div class="gd-field">
+                <span>Library Category</span>
+                <div class="gd-seg-group">
+                  <button type="button" class="gd-seg-btn active" data-prep-type="game">Game (Opens Details)</button>
+                  <button type="button" class="gd-seg-btn" data-prep-type="app">App (Instant Launch)</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Gate 2: Top Navigation Tabs Multi-Select -->
+            <div class="gd-field" id="prep-gate-tabs">
+              <span>Top Navigation Tabs (Select One or More)</span>
+              <div id="prep-tab-assign-wrap" class="gd-tab-assign-wrap"></div>
+            </div>
+
+            <!-- Gate 3 & 4: Artwork & Music Workspace -->
+            <div id="prep-art-pane" class="prep-art-pane">
+              <div id="prep-art-choices" class="prep-art-choices"></div>
+              <div class="prep-art-workspace">
+                <div id="prep-art-stage" class="prep-art-stage">
+                  <div id="prep-art-box" class="prep-art-box"></div>
+                  <div id="prep-art-meta" class="prep-art-meta">Pick Box Art or Logo (or use Basic Linux Icons)…</div>
+                  <div class="prep-art-controls">
+                    <button type="button" id="prep-art-upload-btn" class="gd-mini-btn">Upload Image…</button>
+                    <button type="button" id="prep-linux-icons-btn" class="gd-mini-btn accent">Basic Linux Icons</button>
+                    <input id="prep-art-file-input" type="file" accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.svg" hidden>
+                  </div>
+                  <div id="prep-linux-icons-drawer" class="prep-mini-icons-grid hidden"></div>
+                </div>
+                <div id="prep-art-grid" class="prep-art-grid" aria-label="SteamGridDB artwork variations"></div>
+              </div>
+            </div>
+
+            <div id="prep-music-pane" class="prep-music-pane hidden">
+              <div id="prep-music-list" class="prep-music-list">
+                <div class="scanner-empty">Searching theme tracks…</div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Docked Storefront Library Modal -->
+  <div id="storefront-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="storefront-title">
+    <div class="panel wide sf-panel sf-fullscreen">
+      <div class="panel-head sf-head">
+        <div>
+          <h2 id="storefront-title">Steam Library</h2>
+          <p class="settings-sub" id="storefront-sub">LB / RB switches All · Installed · Not Installed · Y opens Downloads</p>
+        </div>
+        <div class="panel-head-acts">
+          <button type="button" id="storefront-close-btn" class="ed-mini">Close (B)</button>
+        </div>
+      </div>
+      <div class="sf-toolbar">
+        <div id="storefront-filters" class="scanner-filters" role="tablist" aria-label="Library status">
+          <button type="button" class="sf-tab active" data-sf-status="all">All</button>
+          <button type="button" class="sf-tab" data-sf-status="installed">Installed</button>
+          <button type="button" class="sf-tab" data-sf-status="uninstalled">Not Installed</button>
+        </div>
+        <input id="sf-search" class="scanner-search" type="search" placeholder="Search library…" aria-label="Search storefront library">
+      </div>
+      <div id="storefront-body" class="sf-body sf-body-full"></div>
+      <div id="sf-install-bar" class="sf-install-bar hidden" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <!-- Controller-Native Choose Install Drive Overlay (Bypasses Steam GUI Drive Dialog) -->
+  <div id="sf-drive-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sf-drive-title">
+    <div class="panel sf-drive-panel">
+      <div class="panel-head sf-drive-head">
+        <div>
+          <h2 id="sf-drive-title">Choose Install Drive</h2>
+          <p id="sf-drive-sub" class="settings-sub">Select where to install this game silently in the background</p>
+        </div>
+        <button type="button" id="sf-drive-close-btn" class="ed-mini">Cancel (B)</button>
+      </div>
+      <div id="sf-drive-game" class="sf-drive-game"></div>
+      <div id="sf-drive-list" class="sf-drive-list" role="listbox" aria-label="Available install drives"></div>
+      <p class="hint">Up/Down: Choose Drive · A: Install to Selected Drive · B: Cancel</p>
+    </div>
+  </div>
+
+  <!-- Steam-Downloads-Style Downloads Manager Modal -->
+  <div id="downloads-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="downloads-title">
+    <div class="panel wide sf-panel sf-fullscreen dl-modal-panel">
+      <div class="panel-head sf-head">
+        <div>
+          <h2 id="downloads-title">Downloads Manager</h2>
+          <p class="settings-sub" id="downloads-sub">Monitor active downloads, reorder your install queue, or cancel transfers</p>
+        </div>
+        <div class="panel-head-acts">
+          <span id="downloads-speed-pill" class="dl-speed-badge tabular">Idle</span>
+          <button type="button" id="downloads-clear-btn" class="ed-mini">Clear Completed</button>
+          <button type="button" id="downloads-close-btn" class="ed-mini">Close (B)</button>
+        </div>
+      </div>
+      <div id="downloads-body" class="dl-modal-body"></div>
+      <p class="hint">Up/Down: Navigate · Left/Right: Actions · A: Select · B: Close</p>
+    </div>
+  </div>
+
+  <!-- Reusable In-App Confirmation Modal (Uninstalls / Duplicate App / Destructive Actions) -->
+  <div id="confirm-action-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-action-title">
+    <div class="panel devmode-panel confirm-action-panel">
+      <h2 id="confirm-action-title">Confirm Action</h2>
+      <p id="confirm-action-body" class="devmode-body">Are you sure you want to proceed?</p>
+      <label id="confirm-action-check-row" class="confirm-check-row hidden" tabindex="0">
+        <input type="checkbox" id="confirm-action-check">
+        <span id="confirm-action-check-label">Also delete saves &amp; Proton / Wine prefix data</span>
+      </label>
+      <div class="devmode-acts">
+        <button type="button" id="confirm-action-cancel" class="ed-btn">Cancel (B)</button>
+        <button type="button" id="confirm-action-alt" class="ed-btn primary hidden">Move to Installed</button>
+        <button type="button" id="confirm-action-ok" class="ed-btn danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Silent Steam Installer (SteamCMD) Auto-Install & One-Time Login Modal -->
+  <div id="steamcmd-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="steamcmd-title">
+    <div class="panel devmode-panel helper-setup-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="steamcmd-title">Silent Steam Installer (SteamCMD)</h2>
+          <p class="settings-sub" id="steamcmd-sub">Install Steam games silently to any drive without Steam popping up its drive picker.</p>
+        </div>
+        <button type="button" id="steamcmd-close-btn" class="ed-mini">Close (B)</button>
+      </div>
+      <div id="steamcmd-status-box" class="helper-status-box">Checking SteamCMD status…</div>
+      <div class="helper-step-row">
+        <div class="helper-step-num">1</div>
+        <div class="helper-step-body">
+          <strong>Auto-Install SteamCMD</strong>
+          <p class="settings-sub">Downloads Valve's official Linux SteamCMD cleanly into BuildSlateDE's local data folder.</p>
+        </div>
+        <button type="button" id="steamcmd-install-btn" class="ed-btn primary">Auto-Install SteamCMD</button>
+      </div>
+      <div class="helper-step-row helper-step-col">
+        <div class="helper-step-head">
+          <div class="helper-step-num">2</div>
+          <div>
+            <strong>One-Time Steam Sign-In</strong>
+            <p class="settings-sub">Passwords are never stored — only Steam's own cached login token is saved so future downloads stay silent.</p>
+          </div>
+        </div>
+        <div class="helper-form-grid">
+          <label class="helper-field">
+            <span>Steam Username</span>
+            <input id="steamcmd-user-input" type="text" placeholder="Your Steam account name" autocomplete="off">
+          </label>
+          <label class="helper-field">
+            <span>Steam Password</span>
+            <input id="steamcmd-pass-input" type="password" placeholder="Password (used once, never saved)" autocomplete="off">
+          </label>
+          <label class="helper-field">
+            <span>Steam Guard Code (Optional)</span>
+            <input id="steamcmd-guard-input" type="text" placeholder="5-char code or approve in mobile app" autocomplete="off">
+          </label>
+        </div>
+        <div class="devmode-acts">
+          <button type="button" id="steamcmd-login-btn" class="ed-btn primary">Sign In &amp; Save Token</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Simple 3-Step VPN Quick Setup Modal (KDE NetworkManager + Auto-Scan ~/Downloads) -->
+  <div id="vpn-setup-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="vpn-setup-title">
+    <div class="panel devmode-panel helper-setup-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="vpn-setup-title">VPN Quick Control Setup</h2>
+          <p class="settings-sub">Toggles any KDE NetworkManager VPN or WireGuard profile with 1 click — no VPN popup blocking your controller.</p>
+        </div>
+        <button type="button" id="vpn-setup-close-btn" class="ed-mini">Close (B)</button>
+      </div>
+      <ol class="vpn-steps-list">
+        <li><strong>Step 1:</strong> Download a WireGuard <code>.conf</code> file from Surfshark (or add any VPN in KDE Network Settings).</li>
+        <li><strong>Step 2:</strong> Click <strong>Auto-Scan ~/Downloads</strong> below — BuildSlateDE finds the file automatically.</li>
+        <li><strong>Step 3:</strong> Click the detected file to import &amp; connect in 1 click.</li>
+      </ol>
+      <div class="devmode-acts" style="justify-content: flex-start; flex-wrap: wrap;">
+        <button type="button" id="vpn-open-surfshark-btn" class="ed-btn">Open Surfshark WireGuard Page</button>
+        <button type="button" id="vpn-scan-downloads-btn" class="ed-btn primary">Auto-Scan ~/Downloads</button>
+        <button type="button" id="vpn-browse-file-btn" class="ed-btn">Browse File…</button>
+      </div>
+      <div id="vpn-detected-list" class="vpn-detected-list">
+        <div class="guide-task-empty">Click Auto-Scan ~/Downloads to detect WireGuard .conf files automatically.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Direct Storefront Sign-In Modal (GOG / Epic Games / Amazon Games) -->
+  <div id="sf-oauth-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sf-oauth-title">
+    <div class="panel devmode-panel helper-setup-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="sf-oauth-title">Sign In to Storefront</h2>
+          <p id="sf-oauth-sub" class="settings-sub">Sign in using the browser window to automatically sync your owned games — no Heroic or CLI needed.</p>
+        </div>
+        <button type="button" id="sf-oauth-close-btn" class="ed-mini">Cancel (B)</button>
+      </div>
+      <div id="sf-oauth-status-box" class="helper-status-box warn">Waiting for sign-in in browser window…</div>
+      <div class="helper-step-row helper-step-col">
+        <div class="helper-step-head">
+          <span class="helper-step-num">1</span>
+          <div class="helper-step-body">
+            <strong>Complete Sign-In in Browser Window</strong>
+            <p class="settings-sub" id="sf-oauth-step1-desc">BuildSlateDE watches the sign-in window automatically and pulls your library as soon as login finishes.</p>
+          </div>
+          <button type="button" id="sf-oauth-reopen-btn" class="ed-mini">Reopen Browser</button>
+        </div>
+      </div>
+      <div class="helper-step-row helper-step-col" id="sf-oauth-fallback-row">
+        <div class="helper-step-head">
+          <span class="helper-step-num">2</span>
+          <div class="helper-step-body">
+            <strong>Manual Redirect Paste (If Browser Stays Open)</strong>
+            <p class="settings-sub" id="sf-oauth-step2-desc">If you signed in using an external browser, copy the final redirect URL or authorization code and paste it below.</p>
+          </div>
+        </div>
+        <div class="helper-form-grid">
+          <label class="helper-field" style="grid-column: 1 / -1;">
+            <span>Redirect URL or Authorization Code</span>
+            <input id="sf-oauth-code-input" type="text" placeholder="Paste redirect URL or authorization code…" autocomplete="off">
+          </label>
+        </div>
+        <div class="devmode-acts">
+          <button type="button" id="sf-oauth-submit-btn" class="ed-btn primary">Complete Sign-In</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Enabled Boot Jingles Drawer Modal -->
+  <div id="jingles-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="jingles-title">
+    <div class="panel wide sf-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="jingles-title">Console Boot Jingles</h2>
+          <p class="settings-sub">Toggle which retro boot chord progressions are included when Randomize at Launch is active.</p>
+        </div>
+        <button type="button" id="jingles-close-btn" class="ed-mini">Close (B)</button>
+      </div>
+      <div class="scanner-toolbar">
+        <button type="button" id="jingles-all-btn" class="ed-mini">Enable All (32)</button>
+        <button type="button" id="jingles-none-btn" class="ed-mini">Clear All</button>
+      </div>
+      <div id="jingles-list" class="jingles-list"></div>
+    </div>
+  </div>
+
+  <!-- Custom Top Tab Creator & Game/App Assignment Modal (Full-Screen Storefront Parity) -->
+  <div id="custom-tab-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="custom-tab-modal-title">
+    <div class="panel wide sf-panel sf-fullscreen custom-tab-panel">
+      <div class="panel-head sf-head">
+        <div>
+          <h2 id="custom-tab-modal-title">Create Custom Top Tab</h2>
+          <p class="settings-sub">Browse your library identically to the Storefront view, pick titles for this tab, or add a file as a Custom Card.</p>
+        </div>
+        <div class="panel-head-acts">
+          <span id="custom-tab-count" class="add-app-platform-note tabular">0 selected</span>
+          <button type="button" id="custom-tab-new-card-btn" class="ed-btn">+ Custom Card…</button>
+          <button type="button" id="custom-tab-delete-btn" class="ed-btn danger hidden">Delete Tab</button>
+          <button type="button" id="custom-tab-save-btn" class="ed-btn primary">Save Tab</button>
+          <button type="button" id="custom-tab-close-btn" class="ed-mini">Close (B)</button>
+        </div>
+      </div>
+      <div class="sf-account-bar">
+        <div class="prep-inline" style="flex: 1 1 320px;">
+          <label for="custom-tab-name-input" class="sf-bar-label">Tab Name</label>
+          <input id="custom-tab-name-input" type="text" maxlength="28" placeholder="e.g. Co-Op Night, RPGs, Media" autocomplete="off" aria-label="Custom tab name">
+        </div>
+        <button type="button" id="custom-tab-cancel-btn" class="ed-mini">Cancel</button>
+      </div>
+      <div class="sf-toolbar">
+        <div id="custom-tab-filters" class="scanner-filters" role="tablist" aria-label="Filter items by category">
+          <button type="button" class="sf-tab active" data-ctab-filter="all">All</button>
+          <button type="button" class="sf-tab" data-ctab-filter="steam">Steam</button>
+          <button type="button" class="sf-tab" data-ctab-filter="gog">GOG</button>
+          <button type="button" class="sf-tab" data-ctab-filter="epic">Epic</button>
+          <button type="button" class="sf-tab" data-ctab-filter="apps">App</button>
+          <button type="button" class="sf-tab" data-ctab-filter="streaming">Streaming</button>
+          <button type="button" class="sf-tab" data-ctab-filter="emulators">Emulators</button>
+          <button type="button" class="sf-tab" data-ctab-filter="non_steam">Non-Steam</button>
+        </div>
+        <input id="custom-tab-search" class="scanner-search" type="search" placeholder="Search storefront library…" aria-label="Filter items for custom tab">
+      </div>
+      <div class="sf-body sf-body-full">
+        <div id="custom-tab-items" class="sf-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- OSD Sound Engine Popup -->
+  <div id="osd-sound-popup" class="osd-sound-popup" hidden aria-live="polite">
+    <div class="osd-sound-head">
+      <span id="osd-sound-label">Volume</span>
+      <span id="osd-sound-val" class="osd-sound-val">75%</span>
+    </div>
+    <div id="osd-sound-bar-wrap" class="osd-sound-bar">
+      <div id="osd-sound-fill" class="osd-sound-fill"></div>
+    </div>
+  </div>
+
+  <!-- Hold B to Close Sub-Menu HUD -->
+  <div id="b-exit-hud" class="b-exit-hud hidden" aria-hidden="true">
+    <span id="b-exit-hud-text">Hold B to close…</span>
+    <div class="b-exit-bar"><div id="b-exit-fill" class="b-exit-fill"></div></div>
+  </div>
+
+  <!-- Back-Paddle Mouse Mode HUD & Virtual Cursor -->
+  <div id="virtual-cursor" class="virtual-cursor hidden" aria-hidden="true"></div>
+  <div id="mouse-mode-badge" class="mouse-mode-badge hidden" role="status" aria-live="polite">Virtual Mouse: ON</div>
+
+  <!-- On-Screen Keyboard Modal (Top-most DOM layer above every modal) -->
+  <div id="osk-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="On-Screen Keyboard">
+    <div class="osk-panel">
+      <div class="osk-head">
+        <div class="osk-head-left">
+          <span id="osk-target-title" class="osk-target-title">On-Screen Keyboard</span>
+          <span id="osk-page-badge" class="osk-page-badge">ABC</span>
+          <span id="osk-caps-badge" class="osk-caps-badge hidden">CAPS LOCK</span>
+        </div>
+        <div class="osk-head-acts">
+          <button type="button" id="osk-settings-btn" class="ed-mini" title="Customize keyboard controller shortcuts" aria-label="Keyboard Controller Settings">Settings</button>
+          <button type="button" id="osk-close-btn" class="ed-mini">Close</button>
+        </div>
+      </div>
+      <div id="osk-display" class="osk-display" tabindex="0"></div>
+      <div id="osk-grid" class="osk-grid"></div>
+    </div>
+  </div>
+
+  <!-- Floating Performance & FPS HUD Overlay -->
+  <div id="perf-hud-overlay" class="perf-hud-overlay pos-top-right hidden" aria-hidden="true"></div>
+
+  <!-- Power & Session Menu Modal (Native Linux DE) -->
+  <div id="power-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="power-modal-title">
+    <div class="panel power-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="power-modal-title">Power &amp; Desktop Session</h2>
+          <p class="settings-sub" id="power-modal-sub">Lock, switch Linux desktop session, or control system power</p>
+        </div>
+        <button type="button" id="power-close-btn" class="ed-mini">Close (B)</button>
+      </div>
+      <div id="power-main-view" class="power-grid">
+        <button type="button" class="power-action-btn" data-power-action="lock">
+          <strong>Lock Screen</strong>
+          <small>Lock active BuildSlateDE session</small>
+        </button>
+        <button type="button" class="power-action-btn" data-power-action="suspend">
+          <strong>Suspend PC</strong>
+          <small>Sleep to RAM for instant wake</small>
+        </button>
+        <button type="button" class="power-action-btn" data-power-action="switch_session">
+          <strong>Switch Desktop</strong>
+          <small>Return to KDE Plasma / GNOME</small>
+        </button>
+        <button type="button" class="power-action-btn" data-power-action="logout">
+          <strong>Log Out</strong>
+          <small>Exit session to login screen</small>
+        </button>
+        <button type="button" class="power-action-btn" data-power-action="restart_shell">
+          <strong>Restart Shell</strong>
+          <small>Reload BuildSlateDE desktop shell</small>
+        </button>
+        <button type="button" class="power-action-btn danger" data-power-action="hibernate">
+          <strong>Hibernate PC</strong>
+          <small>Save state to disk and power off</small>
+        </button>
+        <button type="button" class="power-action-btn danger" data-power-action="reboot">
+          <strong>Reboot PC</strong>
+          <small>Restart the computer</small>
+        </button>
+        <button type="button" class="power-action-btn danger" data-power-action="shutdown">
+          <strong>Shut Down PC</strong>
+          <small>Power off the computer</small>
+        </button>
+      </div>
+      <div id="power-confirm-view" class="power-confirm-view hidden">
+        <h3 id="power-confirm-title">Confirm System Action</h3>
+        <p id="power-confirm-desc" class="settings-sub">Are you sure you want to proceed?</p>
+        <div class="power-confirm-acts">
+          <button type="button" id="power-confirm-cancel" class="ed-btn">Cancel (B)</button>
+          <button type="button" id="power-confirm-ok" class="ed-btn danger">Confirm</button>
+        </div>
+      </div>
+      <p class="hint">Arrow Keys / D-Pad: Choose Action · A: Select · B: Cancel</p>
+    </div>
+  </div>
+
+  <!-- Native Linux Desktop Control Center Modal -->
+  <div id="de-hub-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="de-hub-heading">
+    <div class="s2-shell de-hub-shell">
+      <aside class="s2-sidebar" aria-label="Desktop system categories">
+        <div class="s2-brand">
+          <h2 id="de-hub-heading">Control Center</h2>
+          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.16</span>
+        </div>
+        <nav id="de-hub-nav" class="s2-nav" role="tablist"></nav>
+        <div class="s2-sidebar-foot">
+          <button type="button" id="de-hub-refresh-btn" class="s2-foot-btn">Refresh Hardware</button>
+          <button type="button" id="de-hub-close-btn" class="s2-foot-btn">Close (B)</button>
+        </div>
+      </aside>
+      <section class="s2-main">
+        <header class="s2-main-head">
+          <div>
+            <h3 id="de-hub-cat-title">Session &amp; Install</h3>
+            <p id="de-hub-cat-sub" class="s2-cat-sub">Native Wayland/X11 desktop session, compositor, shell host, and Linux installer</p>
+          </div>
+          <span id="de-hub-nav-hint" class="s2-nav-hint">A: Edit / Select · Left: Categories · LB/RB: Tab · B: Close</span>
+        </header>
+        <div id="de-hub-body" class="s2-cards" role="listbox"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Native Linux Window Overview Switcher Modal -->
+  <div id="de-windows-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="de-windows-title">
+    <div class="panel wide de-windows-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="de-windows-title">Open Windows</h2>
+          <p class="settings-sub">Focus, snap left/right, maximize, or close active desktop windows (Alt+Tab)</p>
+        </div>
+        <div class="panel-head-acts">
+          <button type="button" id="de-windows-refresh-btn" class="ed-mini">Refresh</button>
+          <button type="button" id="de-windows-close-btn" class="ed-mini">Close (B)</button>
+        </div>
+      </div>
+      <div id="de-windows-list" class="de-windows-list"></div>
+    </div>
+  </div>
+
+  <!-- Native Desktop Environment Lock Screen Overlay -->
+  <div id="de-lock-screen" class="de-lock-screen hidden" role="dialog" aria-modal="true" aria-label="BuildSlateDE Lock Screen">
+    <div class="de-lock-card">
+      <div id="de-lock-time" class="de-lock-time tabular">12:00</div>
+      <div id="de-lock-date" class="de-lock-date">Monday, January 1</div>
+      <div class="de-lock-user-block">
+        <strong id="de-lock-user">deck</strong>
+        <span id="de-lock-meta">couch-linux · labwc (WAYLAND)</span>
+      </div>
+      <div id="de-lock-pin-wrap" class="de-lock-pin-wrap hidden">
+        <input type="password" id="de-lock-pin-input" class="de-text-input" maxlength="12" placeholder="Enter session PIN" autocomplete="off" aria-label="Unlock PIN">
+      </div>
+      <p id="de-lock-error" class="de-lock-error" aria-live="polite"></p>
+      <div class="de-lock-acts">
+        <button type="button" id="de-lock-unlock-btn" class="ed-btn primary">Unlock Session</button>
+        <button type="button" id="de-lock-suspend-btn" class="ed-btn">Suspend PC</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Top-Right OS Notification Stack -->
+  <div id="de-notif-stack" class="de-notif-stack" aria-live="polite"></div>
+
+  <script src="library.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/filebrowser.js"></script>
+  <script src="js/gamedetails.js"></script>
+  <script src="js/controllertester.js"></script>
+  <script src="js/editor.js"></script>
+  <script src="js/desktop.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

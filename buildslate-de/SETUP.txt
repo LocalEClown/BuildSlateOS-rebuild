@@ -1,0 +1,211 @@
+COUCH DE v0.7.16  -  Native Linux Desktop Environment & 10-Foot Shell
+
+OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
+1. Right-click buildslate-de-v0.7.16-linux.tar.gz and choose "Extract here".
+2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
+   — or run in terminal:
+     sudo ./install-de.sh
+   (Pass --autologin=$USER for instant boot straight into BuildSlateDE on SDDM/GDM.)
+3. Log out of your current desktop. At your Linux login screen (SDDM / GDM / LightDM),
+   select "BuildSlateDE (Wayland)" (or "BuildSlateDE (X11 Fallback)" if Xorg is installed) and sign in!
+   Run `buildslate-de-session --check` anytime to verify your Wayland/X11 stack.
+   Session diagnostics are logged to: ~/.config/custom-launcher/session.log
+   To uninstall the system session later: sudo ./install-de.sh --uninstall
+
+OPTION B: INSTALL AS A STANDALONE APP LAUNCHER (INSIDE KDE / GNOME)
+1. Open the extracted buildslate-de folder and double-click "Install Launcher"
+   (or run ./install.sh in terminal).
+2. Launch "BuildSlateDE" from your desktop or application menu anytime.
+
+REQUIREMENTS
+- Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
+- WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
+- Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.16 — TRUE SYSTEM-WIDE QUICK GUIDE & PERFORMANCE OVERLAY ABOVE ALL APPS & GAMES
+- Native Always-On-Top Overlay Host (`session/buildslate-de-overlay.py`): pins a click-through floating Performance Overlay HUD (FPS, frame time, CPU, GPU, temps, RAM) and OSD toast banners directly on the Wayland `LAYER_OVERLAY` (via `gtk4-layer-shell` / `gtk-layer-shell`), KDE Plasma 6 KWin keep-above layer, or X11 always-on-top window so the Performance HUD stays visible over every fullscreen app and game even while BuildSlateDE is minimized.
+- Transparent Layer-Shell Quick Guide Mode (`/?overlay=guide`): when `gtk4-layer-shell` + WebKitGTK 6.0 (or `gtk-layer-shell` + WebKit2 4.1) is available, pressing Guide renders the frosted Quick Guide Bar directly on `LAYER_OVERLAY` over the live game without minimizing or disturbing fullscreen windows.
+- Fixed KDE Plasma 6 KWin Scripting & evdev Input Bugs: updated KWin D-Bus script execution to invoke `/Scripting/Script<id>` (Plasma 6) with `/<id>` (Plasma 5) fallback so Guide raising/restoring works reliably on Fedora KDE & Plasma 6 Wayland; fixed lexicographic `/dev/input/event*` truncation with full numeric sorting (up to 128 devices); and added global evdev + labwc `Super+G` / `Alt+Home` keyboard Guide shortcuts that work while any app or game has focus.
+
+NEW IN v0.7.15 — DINPUT & XINPUT RIGHT JOYSTICK AXIS STABILITY FIX
+- Fixed Right Joystick Losing Up/Down After ~2 Seconds: replaced the one-way `-0.65` axis baseline latch in `app.js` and `controllertester.js` with a stateful baseline tracker that never confuses centered joystick axes pushed full left (`-1.0`) for Linux xpad `-1.0` resting triggers, and automatically recovers any axis that returns to center.
+- Native DInput Right Stick Axis Mapping in `launcher.py`: added XInput/DInput-aware Linux `ABS_*` role resolution for both `evdev` and `/dev/input/js*` (`JSIOCGAXES` + `JSIOCGAXMAP`), mapping `ABS_Z`/`ABS_RZ` to Right Stick X/Y and `ABS_BRAKE`/`ABS_GAS` to triggers on DInput HID controllers while preserving standard XInput/xpad layouts.
+
+NEW IN v0.7.14 — UNIVERSAL QUICK GUIDE BAR OVER EVERY APP & GAME
+- Multi-Compositor Window Raising & Restoration: fixed stale window matching across launcher.py and added native SIGUSR1/SIGUSR2 raise/minimize hooks in buildslate-de-shell.py plus KWin Wayland layer-clearing scripts, Hyprland, Sway, wlrctl (labwc), kdotool, and X11 wmctrl+xdotool fullscreen stacking so the Guide Bar rises cleanly on top of any fullscreen game or desktop app and returns focus right back when closed.
+- Unified evdev + js* + Web Gamepad Guide Triggers: added evdev BTN_MODE / KEY_HOMEPAGE / custom Guide triggering in the global watcher, removed false L3 guide matches, added Super+G / Alt+Home shortcuts, raised #guide-overlay above all modals/OSK/launch overlays, and eliminated focus/polling sync races.
+
+NEW IN v0.6.2 — FEDORA KDE SDDM LOGIN BOUNCE-BACK FIX
+- Fixed Fatal kwin_wayland Launcher Crash (exit 127): fixed an env-wrapping bug in buildslate-de-session that prevented kwin_wayland from launching, removed forced QT_QPA_PLATFORM=wayland before KWin starts (which forced KWin 6 into nested client mode instead of DRM/KMS), and switched Auto Wayland priority to kwin_wayland -> labwc -> cage -> gamescope so Fedora KDE boots on its proven native compositor first with automatic failover.
+- Fixed Instant-Exit Shell & Stale Config Traps: added Gio.ApplicationFlags.NON_UNIQUE to GTK4 buildslate-de-shell.py to prevent D-Bus immediate rc=0 exits, hardened launcher.py failover to catch any premature (<3s) shell exit even with rc=0, cleaned stale Chromium SingletonLock files, removed GBM_BACKEND=nvidia-drm (hybrid GPU safe), automatically replaces stale v0.6.0 labwc rc.xml configs, installs buildslate-de-inner into /usr/local/bin with Fedora SELinux restorecon labels, added `buildslate-de-session --check`, and made "Install Desktop Environment" open a visible interactive terminal.
+
+NEW IN v0.6.1 — FEDORA WAYLAND & X11 SESSION BOOT RELIABILITY FIX
+- Fixed Wayland Crash & SDDM Login Bounce-Back: hardened buildslate-de-session with an argumentless inner session runner (buildslate-de-inner) launched inside the live compositor, added automatic Wayland compositor failover (labwc -> kwin_wayland -> cage -> gamescope) if a compositor exits immediately, added real WebKitGTK 6.0 (GTK4) & WebKit2 4.1 (GTK3) --probe checks + automatic WebKitGTK -> Qt6 -> Chromium -> Firefox failover in launcher.py, enabled WEBKIT_DISABLE_DMABUF_RENDERER=1 + WLR_NO_HARDWARE_CURSORS=1 on NVIDIA to prevent Wayland EGL crashes, and fixed Fedora SELinux labels (install -m + restorecon -RF) and world-readable /opt/buildslate-de permissions.
+- Fixed X11 Freeze on Fedora Splash Screen: moved D-Bus/PipeWire/xdg-desktop-portal startup inside the live compositor using non-blocking systemctl --no-block calls (eliminating the 90s portal hang), painted the X11 root surface dark before launching Openbox/KWin X11, made initial Steam library scanning asynchronous in --session mode for instant first-frame boot, added full logging to ~/.config/custom-launcher/session.log, and guarded X11 .desktop registration when Xorg is not installed on Wayland-only Fedora systems.
+
+NEW IN v0.6.0 — FULL NATIVE LINUX DESKTOP ENVIRONMENT (COUCH DE)
+- Real Wayland & X11 Linux Display Manager Session: added buildslate-de-session, native borderless WebKitGTK/QtWebEngine desktop shell host (buildslate-de-shell.py), FreeDesktop /usr/share/wayland-sessions/buildslate-de.desktop & /usr/share/xsessions/buildslate-de-x11.desktop entries, XDG Desktop Portal configuration, and multi-distro install-de.sh installer (Fedora/dnf, Arch/pacman, Ubuntu/Debian/apt, openSUSE/zypper) with optional SDDM/GDM auto-login.
+- Desktop Control Center (7 Native OS Hardware Panels): manage Session & Install, Displays (resolution, refresh rate, HiDPI scale, HDR, VRR, Night Light, brightness via wlr-randr/xrandr/brightnessctl), Wi-Fi & Network (nmcli scan, WPA connect, disconnect, toggle), Bluetooth (bluetoothctl power, scan, pair, connect, disconnect, forget), Audio Devices (PipeWire/PulseAudio default output sink & mic input switching), Storage & Drives (lsblk/udisksctl mount, safe eject, browse files), and Power & Security (powerprofilesctl profile switching & Lock Screen PIN).
+- Native System Tray, Window Overview & Lock Screen: Top Bar interactive system tray (Open Windows counter, Wi-Fi, Bluetooth, Battery, Notifications Bell, Desktop Control Center), Alt+Tab Window Overview with Focus / Snap Left / Snap Right / Maximize / Close, Notification Center Alerts tab inside Quick Guide Bar + live slide-in alerts, Ctrl+Alt+L Lock Screen with optional PIN unlock, and upgraded Power & Desktop Session menu (Lock Screen, Suspend, Switch Desktop, Log Out, Restart Shell, Hibernate, Reboot, Shut Down).
+
+NEW IN v0.5.8
+- Custom Storefront & Streaming Dock SVGs with Unified 2-Tone Theming: replaced the dock icons for Amazon Luna, Amazon Games, PS Remote Play, Xbox Live / Game Pass, and Steam Link with dedicated vector logos styled in the exact same 2-tone primary accent / secondary highlight color mode and gradient pill treatment as Steam, GOG, and Epic across all themes and color presets.
+
+NEW IN v0.5.7
+- Direct GOG Launching, Portrait Box Art & Full Catalog Editing: fixed GOG launches so installed GOG games execute directly (native binary, Wine/umu-run, Heroic CLI, or gogdl) instead of opening another app via xdg-open; upgraded GOG covers from landscape tiles to vertical portrait box art with automatic fallback; and enabled Title, Description, Artwork, Theme Music, and Fix Match editing on both installed and uninstalled GOG/storefront cards.
+- Amazon Luna OS Compatibility Fix: added scoped Windows browser platform/User-Agent spoofing specifically for Amazon Luna tabs (both extension and CDP) while keeping real controller pass-through active, resolving Luna's "OS not supported" launch blocker on Linux.
+- Amazon Games Direct Sign-In Fix: aligned the Amazon Games library source filter and updated Amazon Games sign-in to use Amazon's dedicated Games Launcher OAuth flow instead of redirecting to Amazon Luna.
+- Universal Uninstall Everywhere: enabled Uninstall / Remove directly from card menus, card settings, storefront rows, and the Installed Software scanner across Steam, GOG, Epic, Amazon, Flatpak, Snap, AppImages, desktop apps, and cloud shortcuts.
+- System-Wide Overlays & Controller Controls Outside the Launcher: enabled Hold-Select to Exit across both games and apps by default, fixed KWin Plasma Wayland window layering for the Quick Guide Bar and FPS overlay, broadened raw/mapped controller button detection and ydotool socket discovery for Virtual Mouse and Hold-Select, and added Flatpak MangoHud environment injection.
+
+NEW IN v0.5.6
+- Amazon Luna Controller Pass-Through Everywhere: added a Chrome/Chromium CDP + Linux /dev/input/js* real-time Web Gamepad API bridge alongside Flatpak /dev/input & /run/udev sandboxing and phantom gyro/IMU node filtering, so Amazon Luna detects your real controller immediately across Chrome, Chromium, Brave, and Edge without showing "Your controller is not ready for gameplay".
+- Direct GOG, Epic & Amazon Games Sign-In (No Heroic Required): replaced username-only linking with a real one-click "Log In to GOG" / "Log In to Epic" / "Log In to Amazon" OAuth flow that captures credentials automatically from the login window, exchanges tokens securely, and syncs your full owned catalog right into BuildSlateDE.
+- Dock Storefronts Moved to Settings > Libraries: relocated "Dock Storefronts & Libraries" into Settings > Libraries right beside Linked Accounts and Add an App for cleaner organization.
+
+NEW IN v0.5.5
+- Silent Background Steam Installs & Already-Installed Detection: scanning now probes all mounted drive steamapps paths automatically; installing a Steam game that already exists on any local drive adds it cleanly without error, and unauthenticated SteamCMD never falls back to popping up Steam's GUI drive picker (staging the drive manifest silently in the background instead).
+- Controller Navigation Fixed Everywhere: VPN Setup Modal and SteamCMD Modal now capture D-pad/Stick/A/B focus exclusively without moving items behind them; Quick Controls grid Left/Right locks strictly inside rows without jumping up to 5x3/4x3; and PS Remote Play Up/Down moves smoothly through Scan Network, console pills, inputs, Pair Console, and game cards.
+- Native Streaming Apps & Amazon Luna Gamepad Pass-Through: Steam Link Dock clicks launch Steam Link directly when installed; Xbox Game Pass is consolidated into a single clean Greenlight entry (no duplicate cards); and Amazon Luna uses raw Web Gamepad API pass-through + Flatpak /dev/input access so controllers work natively while Hold Select to exit stays active.
+- Atomic Virtual Mouse Mode OFF & Wayland Focus Guard: turning Mouse Mode OFF from either the Back-Paddle or Quick Control menu now clears both desktop bridge state and UI flags immediately so the cursor never stays stuck active.
+
+NEW IN v0.5.4
+- Native Streaming Apps + Direct-Launch Dock Icons: PS Remote Play (Chiaki-ng), Xbox Game Pass (Greenlight), and Steam Link launch as real native Linux apps, while Amazon Luna runs as a controller-friendly desktop PWA with automatic XWayland virtual-mouse support. Clicking their Dock icons launches immediately if ready, opens Setup if missing, and pressing Y opens Setup anytime.
+- Auto-Install SteamCMD & One-Time Steam Login + Complete Steam Detection & Uninstall: install Valve's Linux SteamCMD in one click and sign in once inside Settings > Libraries (passwords are never stored) for truly silent drive-targeted Steam installs without Steam's drive pop-up; Steam scanning now checks all drives/roots with case-insensitive install folder matching, and uninstalling removes games cleanly from both disk and Steam.
+- Duplicate App Detection & Scoped Flatpak Installs: fixed Flathub's multi-remote installation error by always passing explicit --user / --system scope, and installing an app you already have (like an ES-DE AppImage) now prompts with 3 choices: Move to Installed (Use Existing), Continue Installing Anyway, or Cancel.
+- Quick Guide Bar Stability, Atomic Virtual Mouse OFF, Fix Match Description Refresh, Simple VPN Setup & PS Remote Play Navigation: separated Guide from Select with a 650ms debounce so Quick Guide Bar never auto-closes; fixed Virtual Mouse staying stuck ON after turning OFF; Fix Match now clears and refreshes descriptions immediately; Surfshark/VPN Quick Control toggles any KDE NetworkManager VPN profile and includes a 3-step Auto-Scan ~/Downloads setup; and upgraded storefront/setup modals to true 2D Up/Down spatial navigation.
+
+NEW IN v0.5.3
+- System-Wide Virtual Mouse & Keyboard Bridge + Always-On-Top Mouse Mode OSD: navigate Chromium cloud apps (Amazon Luna, Xbox Cloud Gaming) and desktop windows seamlessly with your gamepad; toggle Virtual Mouse ON/OFF from the Quick Guide Bar or controller shortcut with a topmost indicator layered above the Quick Guide Bar and native KDE/desktop OSD notifications.
+- True Disk Uninstall + Quick Card Uninstall Button: added a dedicated Uninstall trash button right beside Settings, Star, and Pin in every card's action bar; uninstalls now remove actual game files from disk for Steam, Heroic (Epic/GOG/Amazon), Flatpak, and local apps while keeping saves & Proton data by default—with an optional checkbox to also delete saves & Proton/Wine prefix data.
+- SteamCMD-First Silent Drive Installs & One-Time Steam Silent Startup Config: silent drive-targeted installs use SteamCMD first (with Steam URI fallback), clamped download progress never exceeds total bytes, and BuildSlateDE asks permission once before configuring Steam's local config files to disable Big Picture startup and enable Start Minimized (with automatic .bak backups).
+- Reliability & Polish: fixed launches stalling on the loading overlay on KDE Plasma 6 Wayland, fixed Hold Select to Exit window detection, fixed Power Menu Minimize & Exit Launcher, fixed Library Dock showing the previous storefront until switching tabs, removed duplicate plasmashell entries from Per-App Audio, added guided WireGuard .conf import for Surfshark Quick Control, and lowered Home hero logos/titles so the Top Bar never overlaps them.
+
+NEW IN v0.5.0
+- Five New Dockable Libraries: added Amazon Games (Heroic/Nile), Amazon Luna, PS Remote Play (Chiaki), Steam Link, and Xbox Game Pass (Cloud & Greenlight) alongside Steam, GOG, and Epic — each with its own dockable toggle in Settings > Layout and 2-tone dock icon.
+- Per-App Volume Mixer & Quick Guide Menu Upgrades: adjust individual app/game audio levels and mute toggles directly inside the Quick Guide Menu, switch the drawer between Right or Left edge in Settings > Layout, open the Quick Guide Menu directly on top of running games and apps via your controller's Guide button, and toggle 10+ new quick controls (FPS Overlay, Game Mode, Night Light, Stay Awake, Mic Mute, Airplane Mode, Do Not Disturb, Touchpad, Brightness -/+).
+- FPS & Performance Tab + Live Game Overlay: monitor live FPS, frame time, CPU/GPU load, temperatures, and RAM inside the Quick Guide Menu's Performance tab, toggle the floating system HUD bar, and auto-inject MangoHud when launching supported Linux & Proton games.
+- Per-Game Proton Compatibility Layer & Power Menu: pick a Proton / Wine compatibility layer right inside each game card's Manage tab; open the new Power & Session menu from the Top Bar (next to Settings) or Quick Guide Menu to Minimize, Restart, or Exit the launcher immediately, or Hibernate, Reboot, or Shut Down the PC with confirmation.
+- Reliability & UX Fixes: Hold Select to Exit now strictly checks that a BuildSlateDE-opened app/game holds OS focus; fixed OSK/controller button detection on HID-Generic & Linux gamepads; patched the install progress bar in-place for smooth percentage fills with silent Steam installs; accelerated game launches; and locked the Add Apps & Games modal dimensions so empty tabs keep a consistent size.
+
+NEW IN v0.4.10
+- Steam Silent Launch Guard & Quick Guide Menu Layering: launches Steam games silently in the background (-silent -applaunch) while BuildSlateDE's live overlay reports launch status until the game window appears, and keeps the Quick Guide Menu layered cleanly above Steam and running games.
+- Headless steamcmd Background Installs: installs Steam games silently to your chosen drive with accurate progress reporting and zero Steam popups.
+- On-Screen Keyboard Upgrades: added ?123 / ABC symbols layout toggle, fixed L3 Shift/Caps and X Backspace across Linux controller mappings, renamed Shortcuts to Settings, and restored your active text modal + keyboard seamlessly on Back.
+- Quick Guide Menu, Dock Navigation, Storefronts & Custom Tabs: renamed to Quick Guide Menu with 2-tone gradient highlights and working quick toggles; pressing Down from shelf cards selects the leftmost docked library icon; fixed Steam/GOG/Epic link, auto-detect, API key, and sync provider errors; added Delete Custom Tab right next to + Create Tab.
+
+NEW IN v0.4.9
+- 2-Tone Secondary Highlight Across All Menus & Settings: expanded your Primary Accent + Secondary Highlight gradient across Home top tabs, Settings cards/tabs/buttons, Card Details selected icons & buttons, and Library cards/tabs — while leaving Docked Library Icons untouched.
+- Animation Preview "Stop Preview" Toggle & +0.5s Loop Delay: replaced the redundant Replay button with a Stop Preview / Play Preview toggle and extended the pause between preview loops by 0.5 seconds (2.0s total).
+- Controller-Native Install Drive Picker (No Steam Popup Overlay): clicking Install on a Steam/GOG/Epic game now opens BuildSlateDE's own controller-navigable Choose Install Drive overlay listing all Steam library folders and mounted drives with free space bars, then stages and triggers the download silently in the background without opening Steam's mouse-only dialog.
+- KDE Plasma / PipeWire Launch Stability Hardening: cleanly suspends Web Audio streams before launching games, detaches Steam stdio cleanly, and skips unnecessary KWin/D-Bus focus queries on fresh launches to avoid triggering Fedora Plasma 6's PipeWire plasmashell crash.
+
+NEW IN v0.4.8
+- Unified 2-Tone Icons & Add Card: "Add Apps & Games" card and all Dock tool icons (Steam, GOG, Epic, Add Apps, Settings, Edit) now dynamically adopt your 2-tone Primary Accent and Secondary Highlight colors.
+- Main-Screen Navigation & Card Sorting Shortcuts: press LT to jump to the leftmost card, RT to jump to the rightmost card, and R3 (remappable in Controls & Controller Tester) to cycle sort mode per tab (Recent, Alphabetical, Date Added, Size on Disk — Recent tab remains locked to most recently played).
+- Looping Animation Preview & Slower Smooth Fade: the Settings Display animation showcase plays, pauses 1.5s, and replays automatically; Smooth Fade card transitions open and close more gently.
+- Fixed Steam Installed Detection, Uninstalled Art/Descriptions & Splash Counter: verifies real install directories on disk, filters Steam Linux Runtimes/Proton/Redistributables, attaches store artwork & hydrates descriptions for uninstalled Steam/GOG/Epic games in the background with a splash progress counter (e.g., Loading Steam games 4/500).
+- Streamlined Library Modal & Bottom Install Progress Bar: removed duplicate store switcher tabs so LB/RB switch All · Installed · Not Installed; clicking Install triggers Steam/Heroic directly without closing the library, shows a live bottom download bar with queue count, and highlights the last installed game when closing the library.
+
+NEW IN v0.4.7
+- True Offline On-Device Caching & Cleanup: automatically saves loaded box art, hero banners, logos, HLTB stats, game descriptions, and theme music onto your PC (~/.local/share/buildslate-de/media-cache) and removes old cached files automatically when artwork is replaced manually.
+- Restored 2-Tone Color System + Card Animation Showcase: curated 2-tone presets, Primary Accent and Secondary Highlight pickers, scaled animation intensity (0.5×–1.6×), grandiose Sheet Slide / Side Glide / 3D Unfold / Neon Glow / Smooth Fade / Crisp Pop transitions, live sidebar preview under Display tabs, and 5-minute Settings cursor/tab memory.
+- Improved VGM Theme Music, Playtime Tracking & App HLTB Hiding: prioritizes full-length video game OSTs from KHInsider, Zophar, and YouTube (skipping 30s pop previews and unrelated tracks), updates non-Steam & Steam total playtime reliably, hides Time to Beat on App cards, and fixes music search Down navigation -> All Sources.
+- Artwork, Steam/Storefront & OSK Controller Upgrades: Step & Repeat tiled pattern creator in Custom Artwork, zero hero/logo flash on card open, full Steam library hydration via appinfo.vdf v29, unified Steam cards with size/friends/achievements opening directly into Details, Settings Reorder (Choose artwork -> General -> Music -> Manage), normalized OSK controller shortcuts, and Add Apps async tab stability.
+
+NEW IN v0.4.5
+- Reliable Window Focus, Process Detection & Force Close: upgraded KDE Wayland (kdotool --class/--name), X11 (wmctrl -lpx / xdotool), Flatpak, and sanitized /proc process matching so already-open apps (Firefox, Plex, VacuumTube, AudioRelay) focus cleanly instead of opening duplicates or blocking launch, and Force Close turns red and terminates apps reliably.
+- Multi-Row Top Navigation Tab Reordering & Focus Retention: hold A on any tab across wrapped rows and press Up/Down/Left/Right to reorder freely without exiting the tab menu, and tapping A to toggle visibility keeps focus right on that tab.
+- Carousel Focus Follow-Through & Card Tool Order: launching an app on Recent follows the card to its new front slot instead of leaving focus on the previous slot; Card Details tools now sit in exact order Settings -> Power -> Music -> Favorites -> Pin, and Fix Match uses the single Display Title field with no duplicate input.
+- Custom Artwork Studio Text Overlay Tab: dedicated "Text Overlay" tab for Box Art, Hero Banner, and Game Logo with custom text, font family, color swatches/picker, outline shadow, thickness/weight, size, and horizontal/vertical alignment.
+- Startup Flathub Background Loader & Discover Upgrades: Flathub catalog warms in the background during startup with a subtle bottom-left counter on the splash screen (e.g., Loading Flathub 150/830), "Discover" tab features Flathub CDN + crisp vector fallback icons, Dolphin-style Directory browser with Places sidebar/breadcrumbs/preview, and matching Dock icon on the home "Add Apps & Games" card.
+
+NEW IN v0.4.4
+- Streaming Top Tab & Auto-Classification: dedicated "Streaming" tab placed right after Apps for Netflix, Plex, YouTube/VacuumTube, Twitch, Spotify, Kodi, Jellyfin, and cloud gaming apps instead of cluttering Apps.
+- Process Detection, Force Close & Focus-Plus-Minimize: improved Linux PID, Flatpak child-PID, .desktop Exec, and wmctrl WM_CLASS detection; launching an already-open app minimizes BuildSlateDE and focuses its window cleanly; Force Close recursively kills process trees and Flatpak instances.
+- Create Custom Art "Basic Linux Icons": pick from crisp built-in vector Linux & gaming icons (Terminal, Gamepad, Wine/Proton, Folder, Gear, Joystick, Media, Browser, Flatpak, Steam, Music, Monitor, Code, Power) with full Zoom, Stretch X/Y, and Background Presets.
+- Card Action Bar & General Layout Refinements: action bar tools reordered Settings -> Music -> Red/Grey Force Close -> Favorites -> Pinned, with Fix Match moved beside Save Title inside General.
+- Top Navigation Tabs Reordering & Hidden Tabs Layout: fixed Hidden Tabs label alignment above unchecked tabs; tap A to check/uncheck or hold A to grab and Left/Right to reorder right inside Settings.
+- Smooth Dock FLIP Sliding & Storefront-Identical Custom Tab Picker: smooth horizontal slide animation when reordering dock pins, plus full-screen Storefront-style Custom Tab picker with Steam, GOG, Epic, App, Streaming, Emulators, and Non-Steam filters.
+- Details-Style Prepare Card Setup & Expanded Add Apps & Games Store: open Details-style setup card with clear Display Title, Top Tabs, Box/Logo, and Theme Music (or Off) completion gates; full paged Flathub catalog with Sort dropdown and embedded Directory browser tab.
+
+NEW IN v0.4.3
+- Live Power / Force Close Button: each card's action bar now includes a live Power button (glowing red when a matching process is open, muted grey when idle) backed by upgraded Linux PID/cmdline/Flatpak/wmctrl process matching.
+- Custom Art Creator Fixes: fixed base64 save support, independent X/Y stretch sliders, and unzoom down to 10%.
+- Prepare Card Studio & Multi-Tab Card Placement: redesigned Details-style Box Art / Hero Banner / Game Logo / Theme Music tabs with true preview/grid aspect ratios, plus multi-select tab placement checkboxes inside each card's Options menu.
+- Top Navigation Tabs Reordering & Row Navigation: checked tabs appear first, unchecked tabs below; hold or press Y to reorder tabs and step naturally with Up/Down across wrapped chip rows.
+- Storefront-Style Custom Tab Picker, Expanded Discover Catalog with Icons & Info Overlay, Bottom Wide/Thin OSK with L3 One-Shot Shift, Correct Epic Shield SVG & Empty-Pinned Dock Alignment, Sorted Card Music Fade-In Options, and 2.0s Hold-B Mapper Exit.
+
+NEW IN v0.4.2
+- Running Tasks Manager & Force Stop: inspect open apps and games in Settings > Running Tasks with Focus Window and Force Close, plus Force Stop right next to Fix Match in each card's Manage tab and on the Launch overlay alongside Return to Launcher.
+- Focus Already-Open Apps: launching an already-running app or game brings its open window to the front instead of stalling on Loading.
+- Settings 2 Navigation & Highlighting: crimson Confirm-to-Edit active highlight, cleanly wrapped multi-toggle tab chips, reachable Switch to Classic & Close footer buttons, and topmost Console Boot Jingles modal layering.
+- Custom Top Navigation Tabs & Recent Filter: create custom filter tabs and assign games/apps in Settings > Layout, plus hide Starred Favorites from the Recent row.
+- Faster & Editable Prepare Card Wizard: parallel theme music search, Box/Hero/Logo slot editing, SteamGridDB candidate cycling, and custom local artwork upload.
+- Add an App & Discover Registry Expansion: live Flathub v2 + curated Linux store across All, Apps, Games, Emulators, Utilities, and Browsers.
+- Authentic GOG & Epic Dock Icons, Clean Pin/Star Persistence, Dual Left/Right Back Paddles in Controller Mapper, and Y-button Move restricted cleanly to Starred Favorites & Dock-pinned items.
+
+NEW IN v0.4.1
+- Top Navigation Tabs: Non-Steam and Emulators tabs added with Settings > Layout visibility toggles.
+- Settings 2 Confirm-to-Edit Controller Navigation: press A to edit settings options before Left/Right modifies values, plus reachable Switch to Classic and Close sidebar buttons.
+- Discover Store: live Flathub v2 catalog across All, Apps, Games, Emulators, Utilities, and Browsers with installed app filtering.
+- Prepare Card Import Wizard: customize Title, Game/App type, SteamGridDB Art, and Theme Music when importing native software.
+- Focus Isolation: discards input when launcher window loses focus.
+- Global Topmost Guide Menu: reliable z-index 10002 drawer accessible during launched sessions.
+- Cinematic Floating Cover Hero Launch Overlay.
+- 32 Console Boot Jingles with Enable All button.
+- Full-Screen Storefront Library for Steam, GOG, and Epic with authentic dock SVGs.
+- Decoupled Green Pin-to-Dock vs Gold Star Favorites with shelf divider boundary enforcement.
+
+NEW IN v0.3.5
+- Guide Side Overlay (Mapped Guide Button): press your controller's mapped Guide button to slide open Quick Controls for Linux Master System Volume, Launcher Music/SFX sliders, active background tasks, Virtual Mouse toggle, and On-Screen Keyboard (OSK).
+- Controller On-Screen Keyboard (OSK): automatically appears when focusing any text/search field (also toggleable from the Guide drawer) with full D-Pad/Stick/A/B/X(Backspace)/Y(Space) support.
+- Back-Paddle Mouse Mode: choose between Hold Back Paddle, Paddle Toggle Switch, or Select + Right-Stick Modifier in Settings > Controls & Guide. Move the cursor with Right Stick, click with A or LT, right-click with RT, scroll with Left Stick, and adjust Virtual Cursor Speed.
+- Steam, GOG & Epic Storefront Hubs: open the new Steam, GOG, Epic, and Scan Apps quick hubs directly in the bottom Dock or Settings > Library. Link Steam (17-digit SteamID64 or auto-detect local Steam login), GOG, or Epic (Heroic / gogdl / legendary), sync owned catalogs, toggle uninstalled titles on Home shelves, and Install/Uninstall or Hide/Restore games from Details > Manage.
+- Native Linux App Scanner: auto-discover installed .desktop apps, Flatpaks, and Snaps, filter by source or search, toggle Game vs. App, and import directly into your library.
+- Smoother Left-to-Right Scrolling & Polish: pauses heavy animated card/background videos while scrubbing horizontally across rows, adds Hidden Games & Apps manager + Cache Prefetch summary in Settings > Library, and supports full controller focus across Guide, OSK, Scanner, and Storefront modals.
+
+NEW IN v0.3.4
+- Background Suspension on Launch: launching a game or app now pauses launcher music, SFX, background videos, and navigation cleanly until the launched window closes or Hold Select (2.5s) returns Home.
+- Per-App Controller Input Bridge: translate controller Stick/D-Pad to Arrow keys, A/B to Enter/Escape, plus optional Right Stick virtual mouse + LT/RT clicks inside apps like YouTube (configurable globally in Settings > Controls and per card in Options > General).
+- Controller Tester Improvements: faster 2.5s Hold-B exit timer, cleaner header without redundant "Active" readout, and improved D-Pad detection across buttons, hat switches, raw axes, and multi-slot drivers.
+- Smoother Analog Stick Holds & Animations: drift-free directional repeat loop, 4 new card opening animations (Depth Rise, Curtain Drop, Side Glide, 3D Unfold), extra splash greeting hold time, and jitter-free splash text zoom.
+
+NEW IN v0.3.1
+- Steam-Style Controller Tester & Click-to-Rebind Mapper: inspect raw Gamepad buttons/axes live in Settings > Controls and remap mismatched indices.
+- Trigger, Bumper, D-Pad & Hold-Select Fixes: LB/RB switch filter tabs, Start opens Settings, toggle D-Pad navigation On/Off (with Linux hat-switch support), and hold Select for 2.5s to exit running apps or games back to Home.
+- Smooth Zero-Stutter Scrolling: unified 200ms/92ms rAF directional repeat loop with analog release hysteresis eliminates mid-scroll pauses.
+- Taller Card Menu Height & Card Limits: switch Card Menu Height (Compact, Standard, Tall, Cinema), set Max Visible Cards per row (5–30 or Unlimited), edit Display Title with a controller, and enjoy fixed Slide/Flip card animations.
+
+NEW IN v0.3.0
+- Dynamic Startup Greetings: every login greets you with a new formal, funny, weird, or classic greeting.
+- PlayStation-Inspired Two-Note Splash Sounds: switch between PS1 Dream, PS2 Cosmos, PS3 Orchestra, PSP Harmony, or toggle startup sound On/Off in Settings > Audio.
+- Custom Startup Movies & Audio: import Steam Big Picture / Deck startup movies (.webm, .mp4, .gif) and custom login sounds (.mp3, .wav, .ogg) directly in Settings.
+- Smooth 0.5s Card Music Fade-In & 3s Post-Splash Audio Gate: card theme music fades in smoothly after the splash screen completes.
+
+WHAT IT SHOWS
+- Every installed Steam game plus synced Steam/GOG/Epic owned catalogs.
+- Everything you added to Steam as a non-Steam game: GOG games running through
+  Proton, EmuDeck / ES-DE shortcuts, standalone emulators. Entries whose path
+  contains "gog" are tagged GOG; ones that look like emulators are tagged Emulator.
+- ES-DE if it is installed, plus YouTube (TV Leanback mode), Twitch, Flatpaks, Snaps, and native .desktop apps.
+- Games you add yourself via the visual Dolphin-style file browser or Native App Scanner.
+After changing things in Steam/Heroic, open Settings > Rescan library or the Storefront Hub.
+
+CONTROLS
+Controller (8BitDo in XInput mode)   Keyboard
+D-pad / left stick: move              Arrow keys
+A: select / launch / grab (Edit)      Enter
+B: back / cancel                      Esc
+Y: favourite (dock) / Space (OSK)     S
+X: pin card / Backspace (OSK)         X
+Guide button: Guide & Quick Controls  —
+Back Paddle / Select+RStick: Mouse    —
+Start: settings                       T
+Select (tap / hold 2.5s): FS / Exit   F
+LB / RB: switch filter tabs / page    Q / E
+Pencil button / menu                  P (toggle Edit Mode)
+
+TROUBLESHOOTING
+Send launcher.log from ~/.config/custom-launcher/ (press Ctrl+H in Dolphin).
+Your settings, custom rows, and added games live in ~/.config/custom-launcher/config.json.

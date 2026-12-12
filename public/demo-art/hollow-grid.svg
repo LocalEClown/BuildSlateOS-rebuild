@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="60%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="900" fill="url(#g)"/>
+  <path d="M190,260 C190,150 410,150 410,260 L410,430 C410,540 190,540 190,430 Z" fill="#e2e8f0" opacity="0.16"/>
+  <circle cx="245" cy="360" r="24" fill="#e2e8f0" opacity="0.65"/>
+  <circle cx="355" cy="360" r="24" fill="#e2e8f0" opacity="0.65"/>
+  <text x="300" y="785" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="42" font-weight="800" letter-spacing="5">HOLLOW KNIGHT</text>
+</svg>

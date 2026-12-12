@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Double-click wrapper for Couch DE Native Linux Desktop Environment Installer
+# Opens an interactive terminal when launched from Dolphin/Files so progress and results are visible.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ -t 1 ]]; then
+  exec "$HERE/install-de.sh" "$@"
+fi
+
+CMD="bash \"$HERE/install-de.sh\"; echo ''; read -r -p 'Press Enter to close...'"
+if command -v konsole >/dev/null 2>&1; then
+  exec konsole -e bash -c "$CMD"
+elif command -v ptyxis >/dev/null 2>&1; then
+  exec ptyxis -- bash -c "$CMD"
+elif command -v gnome-terminal >/dev/null 2>&1; then
+  exec gnome-terminal -- bash -c "$CMD"
+elif command -v xterm >/dev/null 2>&1; then
+  exec xterm -e bash -c "$CMD"
+else
+  exec "$HERE/install-de.sh" "$@"
+fi

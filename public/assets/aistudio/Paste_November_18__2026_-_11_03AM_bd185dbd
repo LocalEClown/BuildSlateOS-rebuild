@@ -1,0 +1,976 @@
+help me build my own launcher/overlay, similar to Steam Big Picture, or Winhanced, or Plasma Bigscreen. I want something very simple, sleek looking and customaziable. You can suggest me diffrent OSes to do that in
+
+Planning a custom launcher overlay, weighing operating system options.
+
+Weighing a recommended stack and one clarifying question.
+
+Here’s how I’d think about it. The OS choice mostly decides how much work you take on, so start there.
+
+OS options
+
+Linux (my top pick for a first build)
+
+Bazzite or any Arch-based distro, running your launcher as a fullscreen app or its own Wayland session. This is how SteamOS’s “gamescope session” works, and you can copy that approach.
+You control everything, including the compositor, controller input and boot-to-launcher. Plasma Bigscreen and Steam Big Picture both run well here.
+Gamescope gives you a proper overlay layer, frame limiting and upscaling for free.
+Downside: some games and anti-cheat won’t run.
+
+Windows 11
+
+Best game compatibility, and it’s what Winhanced targets.
+The launcher is a normal fullscreen app that replaces the shell on boot. You can set it as the shell via a registry key or Assigned Access.
+A true in-game overlay is the hard part. Hooking DirectX or Vulkan is fragile and anti-cheat tends to hate it. A launcher/home screen is much easier than an overlay.
+
+Windows + Linux dual boot is a reasonable middle ground: Linux for the console-like experience, Windows for the games that need it.
+
+Recommended stack
+
+For “simple, sleek, customizable,” I’d go with:
+
+Tauri (Rust + web UI) or Electron. You get CSS-level theming, so customization is just editing a theme file. Tauri is much lighter on RAM.
+Gamepad API for controller navigation, since the browser engine handles it natively. You add focus-based D-pad navigation, which is the core feel of a couch UI.
+Game library: scan Steam (libraryfolders.vdf and the appmanifests), Epic, GOG and manual .exe entries. Or lean on existing tools like Heroic’s config or Playnite’s database.
+Launching: spawn the game process, and for Steam games use steam://rungameid/<id>.
+Customization: a JSON/TOML config plus a theme folder (colors, blur, layout density, background). That alone gets you most of the “make it mine” feel.
+
+If you’d rather go native and not use web tech, Qt/QML (what Plasma Bigscreen uses) is the other strong choice, especially on Linux.
+
+How I’d phase it
+Fullscreen home screen with a grid of game tiles, controller-navigable.
+Library scanning and launching.
+Theming and settings.
+Overlay features (volume, quick menu, return-to-launcher), which is the hard part and best done last.
+
+Want me to scaffold the first version? To do that I need to know which OS you’re targeting (Windows, Linux, or both) and whether you’re okay with a web-tech UI (Tauri) or want something fully native. I’ll build the home screen with controller support from there.
+
+so here is what id like it to do:
+1- open with a nice splash screen animation that is both customizable and can be suffled.
+2- have a very minimalist overlay where i can have both games and apps next to eachother, almost like a chromecast would.
+3- i want the customization that winhanced has to chose the images from STEAMBD and music when on a game, with the "how long to beat" info and everything
+4- i need it to be linked to my steam games, amazon games, GOG games, epic games etc
+5- i want it to be a 10foot interface, where i can controle next to everything with my 8BitDo controler
+6- i need apps like youtube and twitch to also be able to be used with an controller like on a chromecast or a console
+
+I might have more in the future but that is the basics
+
+Thought for 29s
+
+Choosing a default operating system for the build.
+
+Scaffolding the cross-platform app without installing dependencies.
+
+Designing the splash and home screen layout.
+
+Writing the controller navigation and launch hooks.
+
+Writing the settings overlay and music toggle.
+
+I’m starting with a controller-driven UI prototype covering your first three points (splash, mixed games/apps row, per-game info and music), built so the library and app integrations can plug in afterwards. I’m assuming Windows, since Amazon Games and Epic are Windows-first, with Tauri as the later wrapper.
+
+Request
+Description
+
+Write index.html, styles.css, app.js and README for the 10-foot launcher prototype
+
+Request
+Description
+Syntax-check app.js and send the files to the user
+Request
+node --check app.js && echo OK
+Response
+OK
+Shared 4 files
+Open index.html in Chrome or Edge. Press a controller button once so the browser detects it.
+
+The prototype covers your first two points, plus the controller part of the fifth. The rest are stubbed or still to build. I only syntax-checked the script, I haven’t run it in a browser or with a controller.
+
+Working now (with placeholder games):
+
+Splash: three animations (bloom, lines, orbit), with a “shuffle” mode that picks one at random each launch. Style, text and duration are configurable.
+Home screen: one Chromecast-style row with games and apps side by side, filtered All/Games/Apps with the bumpers. The background shifts to the focused item’s colour, and the HowLongToBeat hours show for games.
+Controller input: D-pad or stick to move, A to launch, B to go back, Y or Start for settings, LB/RB to switch filters. Put the 8BitDo in XInput mode so the buttons map correctly.
+Settings: splash style, accent colour and music on/off, saved between sessions.
+
+Not built yet, in the order I’d tackle them:
+
+A Tauri wrapper so it runs fullscreen and can actually launch things.
+Library scanners for Steam, Epic, GOG and Amazon. Playnite already aggregates all four, so reading its library could save you writing four scanners.
+SteamGridDB art and HowLongToBeat data. HowLongToBeat has no official API, so it needs a community scraper.
+YouTube and Twitch with a controller. YouTube’s TV site (youtube.com/tv) should work in a webview. Twitch has no TV interface, so it needs custom navigation scripting and is the hardest item.
+The in-game overlay, saved for last.
+
+The README has the details and file paths for each.
+
+Want me to start on the Tauri wrapper and the Steam scanner next, or would you rather tweak the look first?
+
+Index
+Code
+·HTML
+Styles
+Code
+·CSS
+App
+JS
+README
+Document
+·MD
+
+can you crate a mockup for me to try on this pc?
+
+Thought for 3s
+
+Planning a mockup to run on their PC.
+
+Combining files into a single openable page.
+
+I’ll bundle everything into one self-contained file you can double-click to open, and add a fullscreen toggle for the TV feel.
+
+Request
+node --check app.js && node -e '
+const fs=require("fs");
+let h=fs.readFileSync("index.html","utf8");
+h=h.replace(/<link rel="stylesheet" href="styles.css">/,()=>"<style>\n"+fs.readFileSync("styles.css","utf8")+"\n</style>");
+h=h.replace(/<script src="app.js"><\/script>/,()=>"<script>\n"+fs.readFileSync("app.js","utf8")+"\n</script>");
+fs.writeFileSync("launcher-mockup.html",h);
+console.log(h.length,"bytes");
+' && grep -c 'href="styles.css"\|src="app.js"' launcher-mockup.html
+Response
+22367 bytes
+0
+
+I bundled the launcher into one file, launcher-mockup.html, that runs by double-clicking it in Chrome or Edge. It needs no install or internet. I haven’t opened it in a browser myself, only syntax-checked the script.
+
+When it opens you’ll see a random splash animation, then the games-and-apps row with placeholder titles (Hades, YouTube, Twitch, Witcher 3 and others).
+
+Controller: press any button once so the browser picks up your 8BitDo. It needs to be in XInput mode, which on most 8BitDo models means holding the right start/pairing combo for X mode. The D-pad or stick moves, A “launches” (it only shows a toast in the mockup), and LB/RB switches between All, Games and Apps.
+Settings: Y or Start opens them. You can change the splash style (shuffle or a fixed one), the accent colour, and music on or off, and replay the splash. They’re saved between runs.
+Fullscreen: F on the keyboard or the Select button on the controller toggles it, which gives the best view of the TV layout.
+Keyboard: arrow keys, Enter, Esc, Q/E for the filters, and S for settings also work.
+
+The tiles are colour gradients for now because real cover art needs the SteamGridDB step.
+
+Tell me what feels off once you’ve tried it (tile size, spacing, splash timing, colours) and I’ll adjust it before we move on to the Tauri wrapper and the library scanning.
+
+App
+JS
+Index
+Code
+·HTML
+Launcher mockup
+Code
+·HTML
+
+great, can you make me 3 other muckups that are diffrent so i can see which ones i prefer?
+
+Thought for 1m 8s
+
+Sketching three self-contained HTML layouts.
+
+Planning one shared core for the three HTML variants.
+
+Settling the three layouts’ details and the shared build.
+
+Writing the build step that checks each variant’s script.
+
+Designing the three layouts’ scripts and styles.
+
+Splitting the launcher code into the shared core and variant scripts.
+
+Tuning the carousel scroll and styling the active row.
+
+Writing the square-style layout’s list and detail scripts.
+
+Writing the shared core’s input and launch handling.
+
+Styling the light and dark layout variants.
+
+Writing the carousel row’s scroll and focus script.
+
+Fixing the carousel’s scroll offset around the padding.
+
+I’ll build three genuinely different layouts on a shared core, so input, splash and data are identical and only the design changes.
+
+Request
+Description
+
+Shared core plus three layouts: cinematic rows, minimal dock (light), sidebar list
+
+Request
+Description
+Inline into single HTML files, syntax-check, send to user
+
+Comparing two variants for a variable-scope bug.
+
+Checking variable names against the core file for clashes.
+
+Request
+cd /home/claude/mockups && node -e '
+const fs=require("fs"),cp=require("child_process");
+const css=fs.readFileSync("core.css","utf8"), js=fs.readFileSync("core.js","utf8");
+const map={"a-cinematic":"launcher-A-cinematic","b-dock":"launcher-B-dock","c-sidebar":"launcher-C-sidebar"};
+for(const [src,out] of Object.entries(map)){
+  let h=fs.readFileSync(src+".html","utf8");
+  h=h.replace("/*CORE_CSS*/",()=>css).replace("/*CORE_JS*/",()=>js);
+  fs.writeFileSync(out+".html",h);
+  const m=h.match(/<script>([\s\S]*)<\/script>/);
+  fs.writeFileSync(".chk-"+out+".js",m[1]);
+  try{cp.execSync("node --check .chk-"+out+".js",{stdio:"pipe"});console.log(out,"syntax OK",h.length)}
+  catch(e){console.log(out,"ERR",e.stderr.toString())}
+}
+'; rm -f .chk-*.js; ls *.html
+Response
+launcher-A-cinematic syntax OK 15407
+launcher-B-dock syntax OK 13877
+launcher-C-sidebar syntax OK 16314
+a-cinematic.html
+b-dock.html
+c-sidebar.html
+launcher-A-cinematic.html
+launcher-B-dock.html
+launcher-C-sidebar.html
+Shared 3 files
+Three layouts to compare. Double-click each to open in Chrome or Edge.
+
+Here are three layouts that differ in structure, not just colour. I only syntax-checked the code, so I haven’t seen them rendered or tried a controller.
+
+A, Cinematic (Apple TV / Netflix style): a big hero title with a Play button, and two rows underneath, Games and Apps. Up/down switches rows and left/right moves within a row. It’s the busiest of the three but shows the most at once.
+B, Dock (the most minimal): a light, frosted theme with one large icon card in the centre and a macOS-style dock at the bottom. Games are rounded squares and apps are circles, and the background tints to the focused item. Left/right is all you need.
+C, Sidebar (Plasma Bigscreen / Xbox feel): a vertical list on the left with a large detail panel on the right showing art, description, the HowLongToBeat times and a big Play button. It has sharper corners and a green accent. Up/down moves through the list and LB/RB or left/right switches tabs.
+
+All three share the same controls: A to launch, Y to cycle the accent colour, X to replay the shuffled splash, and Select or F for fullscreen. Keyboard works too, with arrows, Enter, Q/E, S, X and F.
+
+Tell me which one you prefer, or which parts of each you like, such as A’s two rows with B’s light look. I’ll merge them, then move on to the Tauri wrapper and library scanning.
+
+Launcher A cinematic
+Code
+·HTML
+Launcher B dock
+Code
+·HTML
+Launcher C sidebar
+Code
+·HTML
+
+i like the dock one alot, just not the color
+
+Thought for 12s
+
+Weighing a dark theme option against a toggle.
+
+Adding cycling between several color themes.
+
+Wiring Start button to a theme cycle.
+
+The dock layout is the one I’ll build on. Since I don’t know which colour you want instead, I’ll add a theme switch with four options so you can pick by eye.
+
+Request
+node -e '
+const fs=require("fs"),cp=require("child_process");
+let h=fs.readFileSync("b-dock-v2.html","utf8");
+h=h.replace("/*CORE_CSS*/",()=>fs.readFileSync("core.css","utf8")).replace("/*CORE_JS*/",()=>fs.readFileSync("core.js","utf8"));
+fs.writeFileSync("launcher-B-dock-v2.html",h);
+fs.writeFileSync(".chk.js",h.match(/<script>([\s\S]*)<\/script>/)[1]);
+cp.execSync("node --check .chk.js");console.log("syntax OK",h.length);
+'; rm -f .chk.js
+Response
+syntax OK 15641
+
+I kept the dock layout and added four colour themes you can switch between live. I only syntax-checked it, so I haven’t seen it rendered.
+
+Press Start on the controller (or T on the keyboard) to cycle through them:
+
+Dark (the default): a charcoal base that picks up a soft tint from each game’s colour.
+Midnight: a deep navy base.
+OLED black: pure black with only a faint tint.
+Light: the original pastel version, kept for comparison.
+
+The accent colour (the ring on the selected icon) still cycles with Y, and your theme choice is saved between runs.
+
+Which theme is closest to what you want? If none are, tell me what you didn’t like about the original colour (too pastel, too bright, the tint changing per game) and what you’d prefer. I can lock in a single palette with a fixed colour instead of the per-game tint.
+
+Launcher B dock v2
+Code
+·HTML
+
+can you mix the first mock up you did and this one? I like the idea of having a dock for my favorites and settings, and then a horizontal menu with cards like on steam big picture or winhanced
+
+Thought for 47s
+
+Combining the two mockups into one design.
+
+Laying out the dock and the card rail.
+
+Working out how the dock hands focus to the card rail.
+
+Settling the settings overlay and keyboard hints.
+
+Wiring the splash style setting into the core file.
+
+Wiring up focus, favorites and persistence for the dock.
+
+Rendering the dock’s icons and separator.
+
+Adding favorites, settings overlay and keyboard handling.
+
+Settling the vertical spacing and the rail’s position.
+
+I’ll combine them: the card rail with info panel and filter tabs from the first mockup, the dock from this one with favourites plus a settings icon, and a full settings screen. That needs two small hooks in the shared core, one for the splash style and one so this version can remap buttons.
+
+Request
+Description
+
+Card rail and info from mockup 1, dock with favourites and settings from dock v2, themes and settings screen
+
+Reviewing the startup and focus code for errors.
+
+Checking how the focus condition’s operators group.
+
+Request
+node -e '
+const fs=require("fs"),cp=require("child_process");
+let h=fs.readFileSync("mix.html","utf8");
+h=h.replace("/*CORE_CSS*/",()=>fs.readFileSync("core.css","utf8")).replace("/*CORE_JS*/",()=>fs.readFileSync("core.js","utf8"));
+fs.writeFileSync("launcher-mix.html",h);
+fs.writeFileSync(".chk.js",h.match(/<script>([\s\S]*)<\/script>/)[1]);
+cp.execSync("node --check .chk.js");console.log("syntax OK",h.length);
+' && rm -f .chk.js && cat > .smoke.js <<'EOF'
+// Minimal DOM-free logic smoke test of pure helpers is not possible; just confirm key symbols exist
+const s=require("fs").readFileSync("launcher-mix.html","utf8");
+for (const k of ["onActionFirst","renderDock","toggleFav","openSettings","splashStyle","dockEntries"]) console.log(k, s.includes(k));
+EOF
+node .smoke.js; rm -f .smoke.js
+Response
+syntax OK 25868
+onActionFirst true
+renderDock true
+toggleFav true
+openSettings true
+splashStyle true
+dockEntries true
+
+launcher-mix.html is built: the card rail from the first mockup with the dock from the second. I only syntax-checked it, so I haven’t seen it rendered or tried a controller.
+
+Layout
+
+The horizontal row of cards is centred, with the selected card enlarged. Above it are the title, source and HowLongToBeat times, and the All/Games/Apps filter sits at the top left.
+The dock at the bottom holds your favourites, then a divider, then a settings gear. Games are rounded squares and apps are circles.
+
+Controls
+
+Left/right moves along the cards.
+Down drops into the dock and up (or B) returns to the cards.
+A launches. On the gear it opens settings.
+Y adds or removes a favourite, and favourites get a ★ on their card. Your picks are saved between runs. I started you with Hades, Celeste, YouTube and Twitch.
+Start (or T) opens settings, where you can change the splash style (shuffle or one fixed), theme (Dark, Midnight, OLED black, Light), and accent colour, and replay the splash. B closes it.
+LB/RB switches the filter and Select (or F) toggles fullscreen.
+
+One change from the earlier versions: Y now means favourite instead of cycling the accent, so accent and theme live in settings.
+
+Two things aren’t in yet. The tiles are still colour gradients rather than cover art, and per-game music is left out of settings until real tracks and the art feed exist, so there’s no dead toggle.
+
+How do the card size, dock spacing and default Dark theme feel? Once you’re happy with the look, I can start the Tauri wrapper and the Steam library scan.
+
+Launcher mix
+Code
+·HTML
+
+can you make the times to beat smaller and in the bottom under the game? Also the cards should be vertical like on steam big picture
+
+Thought for 21s
+
+Placing playtime beneath the focused game card.
+
+Moving playtime text and trimming game info chips.
+
+Sizing the cards for shorter screens.
+
+Settling the card size and spacing for the focused game.
+
+Applying the planned CSS and markup edits to the card layout.
+
+Two changes: cards become tall posters (sized to the screen height so they fit on a laptop too), and the times move to a small line directly under the selected card.
+
+Checking the tile styling and settings chips.
+Request
+node -e '
+const fs=require("fs"),cp=require("child_process");
+let h=fs.readFileSync("mix.html","utf8");
+h=h.replace("/*CORE_CSS*/",()=>fs.readFileSync("core.css","utf8")).replace("/*CORE_JS*/",()=>fs.readFileSync("core.js","utf8"));
+fs.writeFileSync("launcher-mix.html",h);
+fs.writeFileSync(".chk.js",h.match(/<script>([\s\S]*)<\/script>/)[1]);
+cp.execSync("node --check .chk.js");console.log("syntax OK",h.length);
+'; rm -f .chk.js; grep -c "updateTtb" launcher-mix.html
+Response
+syntax OK 27212
+2
+
+I updated launcher-mix.html with both changes. I only syntax-checked it, so I haven’t seen how the spacing looks on screen.
+
+Vertical cards: the cards are now tall posters (2:3, like Steam Big Picture capsules), with the name at the bottom over a dark fade. Their size scales with your screen height so they still fit on a smaller display.
+Times to beat: they’re now one small line (Main, Extra, 100%) directly under the selected card, instead of the big chips next to the title. The line fades out for apps, for games with no data, and while you’re in the dock or settings.
+
+The title above the cards moved up to make room for the taller posters. Does the dock still feel clear of the card and times? If it’s cramped on your screen, tell me roughly your display size and I’ll adjust the spacing.
+
+Launcher mix
+Code
+·HTML
+
+love it. remove the top bar saying "all" and games etc, unless i press up in the menu to open this menu that is hidden, then if i press back down to the vertial cards it dissapears
+
+Thought for 18s
+
+Wiring up the top bar’s hidden filters.
+
+Deciding live filter behavior and clock visibility.
+
+Making the filter bar flash on shoulder presses.
+
+Wiring the top zone’s filter keys and focus styling.
+
+Filters will now stay hidden. Pressing up from the cards slides them in, and going back down hides them again.
+
+Request
+node -e '
+const fs=require("fs"),cp=require("child_process");
+let h=fs.readFileSync("mix.html","utf8");
+h=h.replace("/*CORE_CSS*/",()=>fs.readFileSync("core.css","utf8")).replace("/*CORE_JS*/",()=>fs.readFileSync("core.js","utf8"));
+fs.writeFileSync("launcher-mix.html",h);
+fs.writeFileSync(".chk.js",h.match(/<script>([\s\S]*)<\/script>/)[1]);
+cp.execSync("node --check .chk.js");console.log("syntax OK",h.length);
+'; rm -f .chk.js; grep -c 'zone === "top"' launcher-mix.html
+Response
+syntax OK 28316
+3
+
+I updated launcher-mix.html so the All/Games/Apps bar is hidden by default. I only syntax-checked it, so I haven’t seen the slide animation in a browser.
+
+Up from the cards slides the filter bar in, and the cards dim while you’re in it.
+Left/right in the bar switches the filter, and the cards underneath update straight away.
+Down (or B or A) hides the bar again and puts you back on the cards.
+LB/RB still changes the filter from the cards. The bar peeks in for about a second and a half so you can see which one you landed on, then hides itself.
+
+The clock stays visible in the top right. The hint at the bottom now reads “Dock / Filters” for the up and down buttons.
+
+Want the clock hidden too, so the screen is only the cards and dock until you ask for more?
+
+Launcher mix
+Code
+·HTML
+
+id like if there was a small animation where you selected up from the card where the rest of the overlay gets smaller and a little dimmer to highlight the new menu
+
+Thought for 15s
+
+Adding scale and dimming for the top zone.
+
+Adding a blur and transition to the dimmed elements.
+
+Wrapping the fixed UI in a transforming container.
+
+Wrapping the UI and adding the dim layer in the HTML.
+
+The rest of the screen will ease back, shrinking slightly and dimming with a soft blur, while the filter bar stays sharp on top.
+
+Request
+node -e '
+const fs=require("fs"),cp=require("child_process");
+let h=fs.readFileSync("mix.html","utf8");
+h=h.replace("/*CORE_CSS*/",()=>fs.readFileSync("core.css","utf8")).replace("/*CORE_JS*/",()=>fs.readFileSync("core.js","utf8"));
+fs.writeFileSync("launcher-mix.html",h);
+fs.writeFileSync(".chk.js",h.match(/<script>([\s\S]*)<\/script>/)[1]);
+cp.execSync("node --check .chk.js");
+// structure check: ui wrapper opens once and closes before #dim
+const body=h.slice(h.indexOf("<body>"));
+const open=(body.match(/<div id="ui">/g)||[]).length;
+const seg=body.slice(body.indexOf("<div id=\"ui\">"),body.indexOf("<div id=\"dim\">"));
+const opens=(seg.match(/<div\b/g)||[]).length, closes=(seg.match(/<\/div>/g)||[]).length;
+console.log("syntax OK; ui wrappers:",open,"div balance in ui:",opens-closes);
+'; rm -f .chk.js
+Response
+syntax OK; ui wrappers: 1 div balance in ui: 0
+
+I updated launcher-mix.html with the animation. I only syntax-checked it and confirmed the markup is balanced, so I haven’t watched it run in a browser.
+
+When you press up from the cards, the filter bar slides down from the top. At the same moment the cards, title and dock shrink to about 92% and dim, with a slight blur, so the bar stands out. Pressing down reverses it and everything eases back to full size. The short peek you get when changing filters with LB/RB doesn’t trigger this, so it only plays when you actually enter the menu.
+
+On the Light theme the dimming is a softer blue-grey instead of black, so it doesn’t look heavy.
+
+If you want it more or less dramatic, I can change how far it shrinks (92% now) or how dark it goes. Is it close to what you had in mind?
+
+Launcher mix
+Code
+·HTML
+
+please remove the "steam - Favorite" on top of the game name in the top left, no need for it as its already on the came card
+
+Deciding whether to drop the source line.
+
+Deciding to hide the source line entirely.
+
+Request
+node -e '
+const fs=require("fs"),cp=require("child_process");
+let h=fs.readFileSync("mix.html","utf8");
+h=h.replace("/*CORE_CSS*/",()=>fs.readFileSync("core.css","utf8")).replace("/*CORE_JS*/",()=>fs.readFileSync("core.js","utf8"));
+fs.writeFileSync("launcher-mix.html",h);
+fs.writeFileSync(".chk.js",h.match(/<script>([\s\S]*)<\/script>/)[1]);
+cp.execSync("node --check .chk.js");console.log("syntax OK, leftover refs:",(h.match(/info-source/g)||[]).length);
+'; rm -f .chk.js
+Response
+syntax OK, leftover refs: 0
+
+I removed that line from launcher-mix.html, so only the game name shows in the top left. I only syntax-checked it, so I haven’t seen it in a browser. The source badge and the ★ are still on the card itself. I removed the “System” label above the Settings title too, for consistency.
+
+Launcher mix
+Code
+·HTML
+
+can you do the same type of animation when i drop down from the cards and select something in the dock?
+
+Thought for 18s
+
+Moving the dock out of the scaled container.
+
+Checking the dock’s layering above the dimmer.
+
+Adding a label and flourish for the dock.
+
+Wiring the dock’s label and dimming into the page.
+
+Moving the dock’s markup next to the dimmer.
+
+The dock will get the same treatment. Because the dock has to stay sharp while everything else recedes, I’m moving it out of the dimmed layer, and adding a small name label above the selected icon since the title behind it will be dimmed.
+
+I updated launcher-mix.html so dropping down into the dock plays the same effect as the filter menu. I only syntax-checked it and confirmed the dock now sits outside the dimmed layer, so I haven’t watched it run in a browser.
+
+When you press down from the cards, the cards, title and hints shrink to about 92% and dim with a soft blur. The dock stays sharp and grows slightly, rising a few pixels, so it reads as the focus. Pressing up (or B) eases everything back.
+
+I added one thing you didn’t ask for: a small name label floats above the selected dock icon (the game or app name, or “Settings” on the gear). With the title behind it dimmed, you’d otherwise have to squint to see what’s selected.
+
+Want me to take the label out, or leave it?
+
+Launcher mix
+Code
+·HTML
+
+the label on the top is great, just now the label also shows up where the card names shows up. Also the clock doesnt blur with the rest
+
+I read the first part as the name appearing twice in the dock view, once in the floating label and once in the big title at the top left. I’ll hide the title while the dock is selected and keep the label, and move the clock into the layer that recedes.
+
+Request
+node -e '
+const fs=require("fs"),cp=require("child_process");
+let h=fs.readFileSync("mix.html","utf8");
+h=h.replace("/*CORE_CSS*/",()=>fs.readFileSync("core.css","utf8")).replace("/*CORE_JS*/",()=>fs.readFileSync("core.js","utf8"));
+fs.writeFileSync("launcher-mix.html",h);
+fs.writeFileSync(".chk.js",h.match(/<script>([\s\S]*)<\/script>/)[1]);
+cp.execSync("node --check .chk.js");
+const body=h.slice(h.indexOf("<body>"));
+const ui=body.slice(body.indexOf("<div id=\"ui\">"),body.indexOf("<div id=\"dim\">"));
+const bal=(ui.match(/<div\b/g)||[]).length-(ui.match(/<\/div>/g)||[]).length;
+console.log("syntax OK; ui balance:",bal,"; clock in ui:",ui.includes("id=\"clock\""),"; clock count:",(body.match(/id="clock"/g)||[]).length);
+'; rm -f .chk.js
+Response
+syntax OK; ui balance: 0 ; clock in ui: true ; clock count: 1
+
+I updated launcher-mix.html with both fixes. I only syntax-checked it and confirmed the clock now sits in the layer that recedes, so I haven’t watched it run in a browser.
+
+Clock: it now shrinks, dims and blurs together with the cards and title when the filter menu or the dock is open. Before, it stayed sharp on top of the dimming.
+Duplicate name: I wasn’t sure which one you meant, so I assumed the big title at the top left was repeating the name shown in the dock label. That title now fades out while the dock is selected, leaving only the label above the icon. It fades back in when you return to the cards.
+
+If you meant something else, for example the label overlapping the names printed on the cards, tell me and I’ll look at that instead. I can also bring the top-left title back in the dock if you want both.
+
+Launcher mix
+Code
+·HTML
+
+remove the shortcuts in the bottom, add the game/apps art from steambd with the music and video background like in winhenced
+
+Thought for 2m 6s
+
+Planning removal of the hints bar and art fetching.
+
+Checking whether browser CORS would block the art fetch.
+
+Weighing a backend helper against Steam’s static image CDN.
+
+Planning the cover-art fallback chain and video support.
+
+Weighing a media fallback chain and a helper script.
+
+Planning a helper script and optional video downloads.
+
+Layering hero art, video and scrim behind the UI.
+
+Wiring poster art into tiles and dock icons.
+
+Wiring music playback with a retry on first input.
+
+Writing the helper script that fetches cover art and videos.
+
+Adding library overrides and the new background layers to mix.html.
+
+Wiring poster fallbacks and preloading around the current selection.
+
+Wiring hero art, video and music into the background.
+
+Wiring background music with a fade and retry.
+
+Wiring the settings toggles into background refresh.
+
+Styling the tiles and dock with cover art.
+
+Writing the helper script that fetches art and handles offline mode.
+
+Writing the HTML edits for the hints bar and background layers.
+
+Writing the edits that wire in the art and music helpers.
+
+Adding art and music hooks to the launcher’s script.
+
+Adding the settings rows and the retry on first input.
+
+Writing the fetch-art helper script and testing it offline.
+
+Checking the helper script’s download and lookup logic.
+
+I’ll remove the shortcut bar and build the art, video and music support into the launcher. Pulling from SteamGridDB needs your API key and can’t run from a plain HTML file, since the browser blocks those requests. So I’m splitting it: the launcher shows whatever art, video and music it finds, and a small script you run once on your PC downloads it all.
+
+Request
+Description
+
+Remove bottom shortcuts; posters, hero background, video background, music with settings toggles
+
+Request
+Description
+fetch-art.mjs (SteamGridDB + Steam trailers), games.example.json, ART-SETUP.md
+Request
+Description
+Syntax-check launcher and script, test library.js generation offline, send files
+
+Planning the launcher’s structure and file loading.
+
+Checking how local files load for the launcher.
+
+Wiring library overrides into the launcher’s item list.
+
+Adding hero background, video, and music controls.
+
+Dropping the hints bar and checking Steam trailer sources.
+
+Checking the SteamGridDB and trailer APIs’ response formats.
+
+Dropping yt-dlp and keeping music to local files or direct URLs.
+
+Request
+
+https://www.steamgriddb.com/api/v2
+
+Error
+
+Claude can only open links from the conversation or ones you approve, so this link wasn't opened.
+
+Results
+> ## Documentation Index
+docs.anysite.io
+92275 recent games on steam failing to download trailer
+forums.launchbox-app.com
+www.moritzjung.dev
+www.moritzjung.dev
+docs.anysite.io
+docs.anysite.io
+DEV Community
+dev.to
+steamdb.info
+steamdb.info
+Alle diskussioner > Steam-fora > Help and Tips > Trådoplysninger
+steamcommunity.com
+steam trailers unavailable due to new steam api changes
+launchbox.featurebase.app
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+Steam Trailer Requirements
+www.wayline.io
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+steamdb.info
+Rising Storm 2: Vietnam
+steamdb.info
+
+remove the shortcuts in the bottom, add the game/apps art from steambd with the music and video background like in winhenced
+
+Checking the project files before continuing.
+
+Picking up where I left off. I’ll recheck the files and look at the Steam trailer format, since the search hinted that Steam changed it.
+
+Request
+cd /home/claude/mockups && ls -la && grep -c 'id="hints"' mix.html; which ffmpeg node python3; node --version
+Response
+total 168
+drwxr-xr-x 2 root root  4096 Nov 16 21:51 .
+drwxr-xr-x 9 root root  4096 Nov 16 21:33 ..
+-rw-r--r-- 1 root root  6283 Nov 16 21:33 a-cinematic.html
+-rw-r--r-- 1 root root  6508 Nov 16 21:36 b-dock-v2.html
+-rw-r--r-- 1 root root  4755 Nov 16 21:33 b-dock.html
+-rw-r--r-- 1 root root  7190 Nov 16 21:34 c-sidebar.html
+-rw-r--r-- 1 root root  2507 Nov 16 21:33 core.css
+-rw-r--r-- 1 root root  6817 Nov 16 21:39 core.js
+-rw-r--r-- 1 root root 15409 Nov 16 21:34 launcher-A-cinematic.html
+-rw-r--r-- 1 root root 15645 Nov 16 21:36 launcher-B-dock-v2.html
+-rw-r--r-- 1 root root 13881 Nov 16 21:34 launcher-B-dock.html
+-rw-r--r-- 1 root root 16316 Nov 16 21:34 launcher-C-sidebar.html
+-rw-r--r-- 1 root root 29601 Nov 16 21:51 launcher-mix.html
+-rw-r--r-- 1 root root 20300 Nov 16 21:50 mix.html
+1
+/usr/local/bin/ffmpeg
+/opt/node22/bin/node
+/usr/local/bin/python3
+v22.23.4
+Read launchbox.featurebase.app
+https://launchbox.featurebase.app/p/steam-trailers-unavailable-due-to-new-steam-api-changes
+Results
+steamgriddb_api 0.3.1
+docs.rs
+A .NET implementation of API version 2 for SteamGridDB written completely in C#. SteamGridDB API v3 is planned, no ETA
+www.github.com
+go.dev
+beta.pkg.go.dev
+SteamGridDB API
+npmjs.org
+Getting started and Using the library
+github.com
+artwork setup
+mintlify.wiki
+steamgriddb_api 0.3.1
+docs.rs
+docs.rs
+docs.rs
+A Java wrapper for SteamGridDB's API
+www.github.com
+www-0.nuget.org
+www-0.nuget.org
+steamgriddb_api 0.3.0
+docs.rs
+# SteamGridDB for Raycast
+www.raycast.com
+Ecosyste.ms: Awesome
+awesome.ecosyste.ms
+github.com
+www.github.com
+www.pkgstats.com
+www.pkgstats.com
+steamgriddb api
+rust-digger.code-maven.com
+A Python API wrapper for SteamGridDB.com
+github-redirect.dependabot.com
+steamgriddb_api 0.3.1
+docs.rs
+
+Switching the download method to HLS streaming.
+
+Choosing the tools and fields for the script.
+
+Steam no longer serves direct trailer files, only streams. So the script will need ffmpeg to save trailers. Now I’ll confirm the SteamGridDB endpoint shapes from a client library.
+
+Read docs.rs
+https://docs.rs/crate/steamgriddb_api/0.3.1/source/src/images.rs
+Read docs.rs
+https://docs.rs/crate/steamgriddb_api/0.3.1/source/src/client.rs
+Read docs.rs
+https://docs.rs/crate/steamgriddb_api/0.3.1/source/src/search.rs
+The API shapes are confirmed. I'll read the current launcher file so the edits land accurately.
+
+Planning edits to the settings code.
+
+Adding hero layers inside the background container.
+
+Wiring the video and scrim layers into the backdrop.
+
+Handling the video-timing race condition.
+
+Adding background music with fade and autoplay handling.
+
+Adding a one-time blocked-audio toast and unlock hook.
+
+Adding poster art and settings toggles to the tiles.
+
+Wiring library data and hiding the old hints.
+
+Applying the final edits and checking the settings wiring.
+
+Wiring the media refresh and blocked-audio toast.
+
+Adding poster art with cached image loading.
+
+Writing the fetch script for artwork and metadata.
+
+Defining the fetch script’s artwork search and download steps.
+
+Planning the test run for the launcher and fetch script.
+
+Reviewing the menu focus styling.
+
+Wiring the video and hero backdrop logic.
+
+Checking how the scrim and video interact.
+
+Fixing a music race when a track repeats mid-fade.
+
+Wiring the music and settings toggles into saved state.
+
+I have what I need. Now I’ll update the launcher: remove the shortcut bar and add poster art, hero backdrop, trailer video and music, all loaded from a library.js the script generates.
+
+The launcher side is done. Next is the download script that fetches the art and trailers and writes library.js.
+
+The script's offline mode works: it found the right files and rejected the bad id. Now I'll render the launcher in a headless browser.
+Behaviour checks out: the video and music start on Hades, fade out on a game without them, return when you come back, and both toggles work. There were no console errors. Now I'll check how it looks.
+
+Checking the home screen’s video background and cards.
+
+Checking trailer scrim and card contrast on the home screen.
+
+Shared 4 files
+Put all four in one folder. Start with ART-SETUP.md.
+
+The shortcut bar is gone, and the launcher now supports poster art, hero backgrounds, trailer video and music. The art and trailer downloader hasn’t been run against the real SteamGridDB or Steam servers, because I can’t reach them from here. I tested everything else in a headless browser with stand-in images, video and audio.
+
+What changed in the launcher
+
+Shortcuts removed. Nothing is at the bottom now. Y for favourite and Start for settings are no longer shown on screen, but they still work, and the gear in the dock opens settings.
+Poster art: cards and dock icons show the poster (game names on the cards are hidden when art is present, since the posters usually have the title printed on them). Anything without art keeps the colour-and-letter card.
+Background: the hero art fades in behind the screen, and after about a second the trailer fades in over it, muted. It all recedes with the dim effect like before.
+Music: it crossfades as you move between games. Moving to a game without music fades it out.
+Settings: there are new Background video and Music toggles.
+
+Getting your real art
+Browsers block web pages from calling SteamGridDB, so fetch-art.mjs runs on your PC instead.
+
+Copy games.example.json to games.json and edit it to list your games.
+Run node fetch-art.mjs with your SteamGridDB key.
+It downloads the posters, heroes and trailers into a media folder and writes library.js, which the launcher picks up.
+
+ART-SETUP.md has the full steps. Until you run it, the launcher just shows its placeholder games.
+
+What to know
+
+Trailers: Steam recently stopped offering direct trailer files and now streams them, so the script saves them with ffmpeg. If a trailer can’t be saved, it says why and carries on, and you can drop your own video.mp4 into the game’s folder.
+Music: neither SteamGridDB nor Steam provides music, so you supply the tracks (for example from soundtracks you own). The script can also download from a direct audio link you put in games.json.
+Browser sound lock: browsers only allow sound after a first key press, so you may see “Press any key to turn on music” once at startup.
+
+Which games do you want in games.json? If you give me the list, I can fill it in with the right Steam IDs.
+
+Launcher mix
+Code
+·HTML
+Fetch art
+MJS
+Games.example
+Code
+·JSON
+ART SETUP
+Document
+·MD
+
+Thought for 2m 15s
+
+Building the first release with a desktop launcher.
+
+Planning a terminal-free way to add games.
+
+Picking launch methods for added Windows games.
+
+Wiring up the in-app reload after adding a game.
+
+Choosing between kdialog-based pickers and an in-app browser.
+
+Designing a controller-friendly in-app file browser.
+
+Settling how launch commands and artwork get chosen for added games.
+
+Guarding keyboard input so typing works in the name box.
+
+Wiring the settings actions to the add and remove flows.
+
+Wiring custom game launches and saved configuration updates.
+
+Packaging the launcher with a one-click installer.
+
+Adding an info dialog and version display to the settings.
+
+Adding a log file and rescan option to the launcher.
+
+Wiring the add-game card into the library reload.
+
+Building the file browser’s list dialog and its folder navigation.
+
+Wiring the name prompt to submit and cancel the add.
+
+Guarding list and name zones so accent and theme keys are swallowed.
+
+Finishing the installer’s desktop entry and file copy.
+
+Rewriting the whole launcher file with the changes combined.
+
+Adding strict config checks so invalid files are not overwritten.
+
+Wiring custom game launches through the Wine and desktop-file helpers.
+
+Finishing the installer’s file copy and desktop entry.
+
+Finishing the installer’s desktop entry, trust setting and file copy.
+
+Writing the setup guide and testing the installer and the add-game flow.
+
+v0.1 means a desktop icon, an in-app way to add EXEs and other non-Steam games that works with the controller, and a one-time installer you double-click so you never need a terminal. I’ll also add a log file, since you can’t see terminal output when a launcher fails on real hardware.
+
+Writing the full v0.1 helper now.
+The installer works. Test two: the add, remove and launch behaviour through the API, run from the installed copy.
+Reviewing the keyboard walkthrough of the Add a game flow
+Correcting the mislabelled "APP" tag on the new card
+
+I’ve packaged Launcher v0.1 for Fedora KDE as launcher-linux-v0.1.tar.gz. It installs with one double-click and gives you a desktop icon. I haven’t been able to run it on a real Fedora machine, so you’ll be the first to try it there.
+
+Install it (no terminal)
+
+Right-click the file and choose “Extract here”.
+Double-click Install Launcher. If Plasma asks, choose Launch.
+Double-click the new Launcher icon on your desktop.
+
+If the double-click does nothing, SETUP.txt in the folder explains a fallback. That file also lists the controls, since the on-screen shortcut hints are gone.
+
+What it does
+
+It shows your Steam games plus everything you added to Steam as non-Steam games, so your GOG games and emulator shortcuts appear too. It also shows ES-DE if it’s installed, and YouTube and Twitch.
+Add a game is the last card in the row (also in Settings). You browse with the D-pad through your home folder, /mnt and external drives, pick a .exe, .sh, AppImage or program, name it, and it appears in the row. Windows .exe files need Wine or umu-launcher installed, and you get a clear message if neither is.
+A grid.jpg picture placed next to a game shows up as its poster. Settings also lets you rescan the library, remove an added game, and see the version.
+It writes a log file, launcher.log (in the hidden .config/custom-launcher folder), since you can’t see terminal output.
+
+Tested
+
+In a fake home folder, the installer, the desktop file’s launch line, adding, launching and removing games, and the whole Add a game flow from the controller-style navigation all worked, with no errors.
+A broken config.json is left untouched with an error message.
+
+The first things that could go wrong on your PC
+
+Whether your real Steam files match the format I tested with, especially the non-Steam shortcut list.
+Whether the 8BitDo is detected in the browser, and whether Steam running in the background grabs the controller (if it acts like a mouse, check Steam’s controller settings).
+Whether a game window comes to the front over the fullscreen launcher, and whether the launcher is back after you quit.
+YouTube and Twitch in a Chromium window with a controller. This is untested and is the weakest part.
+
+If anything fails, send me launcher.log and a line about what you did. Not in v0.1: auto-start at login, the in-game overlay, Epic/Amazon/Battle.net, SteamGridDB art and HowLongToBeat times.
+
+Launcher
+PY
+Launcher linux v0.1.tar
+GZ
