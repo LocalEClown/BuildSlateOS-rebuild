@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.25"
+VERSION = "0.7.26"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -16015,6 +16015,10 @@ class Handler(BaseHTTPRequestHandler):
                 osd_rem_ms = max(0, int((_OSD_BANNER_UNTIL - time.monotonic()) * 1000.0)) if _OSD_BANNER_TEXT else 0
                 osd_obj = {"text": _OSD_BANNER_TEXT, "expiresInMs": osd_rem_ms} if osd_rem_ms > 0 else None
             focused_tgt = _get_focused_launched_target(True) if _has_active_launch_session() else None
+            try:
+                gside = str(((load_config().get("ui") or {}).get("guideSide")) or "right").strip().lower()
+            except Exception:
+                gside = "right"
             return self._json(200, {
                 "ok": True,
                 "running": _has_active_launch_session(),
@@ -16023,6 +16027,7 @@ class Handler(BaseHTTPRequestHandler):
                 "launchPhase": bphase,
                 "guideToggleSeq": gseq,
                 "guideOpen": gopen,
+                "guideSide": "left" if gside == "left" else "right",
                 "nativeGuideLayer": bool(_OVERLAY_GUIDE_LAYER and _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
                 "osdBanner": osd_obj,
                 "mouseModeActive": mm_on,

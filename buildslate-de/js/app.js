@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.25 application runtime */
+/* Main BuildSlateDE v0.7.26 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -595,6 +595,9 @@
   }
 
   function computeUiScaleValue() {
+    if (IS_GUIDE_OVERLAY_ONLY) {
+      return 1;
+    }
     const modeStr = String((ui && ui.uiScale) ?? "auto").trim().toLowerCase();
     if (modeStr !== "auto" && modeStr !== "") {
       const parsed = Number(modeStr);
@@ -651,7 +654,7 @@
     const root = document.documentElement;
     activeUiScale = computeUiScaleValue();
     root.style.setProperty("--ui-scale", String(activeUiScale));
-    const nextZoom = String(activeUiScale);
+    const nextZoom = IS_GUIDE_OVERLAY_ONLY ? "" : String(activeUiScale);
     if (nextZoom !== lastAppliedZoom) {
       lastAppliedZoom = nextZoom;
       root.style.zoom = nextZoom;
@@ -7384,7 +7387,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.25";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.26";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7413,7 +7416,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.25";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.26";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8603,12 +8606,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.25"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.25"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.26"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.26"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.25";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.26";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8623,7 +8626,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.25"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.26"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9064,7 +9067,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.25");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.26");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -11406,7 +11409,9 @@
     const ov = $("#guide-overlay");
     if (ov) {
       ov.querySelectorAll(".keyfocus").forEach((el) => el.classList.remove("keyfocus"));
-      ov.classList.add("hidden");
+      if (!IS_GUIDE_OVERLAY_ONLY) {
+        ov.classList.add("hidden");
+      }
     }
     syncPerformancePolling();
     if (window.LIBRARY && window.LIBRARY.live && !opts.fromBackendSync) {
@@ -17578,7 +17583,9 @@
     });
     window.addEventListener("focus", () => {
       lastWindowFocusAt = performance.now();
-      syncLiveGuideNow();
+      if (!(IS_GUIDE_OVERLAY_ONLY && isInputServiceActive())) {
+        syncLiveGuideNow();
+      }
       if (!IS_GUIDE_OVERLAY_ONLY && !launchedSession && !guideOpen) {
         syncInputServiceOwner("launcher", "window-focus");
       }
@@ -17590,7 +17597,9 @@
         setBackgroundVideosPaused(true);
       } else {
         lastWindowFocusAt = performance.now();
-        syncLiveGuideNow();
+        if (!(IS_GUIDE_OVERLAY_ONLY && isInputServiceActive())) {
+          syncLiveGuideNow();
+        }
         syncModalBackdropPerfState();
         syncS2AnimPreview(false);
         if (!IS_GUIDE_OVERLAY_ONLY && !launchedSession && !guideOpen) {
@@ -17600,8 +17609,8 @@
       }
     });
     initModalPerfObserver();
-    runSplash();
     if (!IS_GUIDE_OVERLAY_ONLY) {
+      runSplash();
       setTimeout(() => checkSteamSilentConfigPrompt(false), 3200);
     }
     startInputServiceStream();

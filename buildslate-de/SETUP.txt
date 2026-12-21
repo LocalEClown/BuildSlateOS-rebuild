@@ -1,7 +1,7 @@
-COUCH DE v0.7.25  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.26  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.25-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.26-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,11 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.26 — FLICKER-FREE DOCKED QUICK GUIDE OVERLAY & CRISP SCALING
+- Docked Side-Panel Wayland Layer Surface: converted the Quick Guide Wayland overlay from a full-screen transparent 4-edge WebView into an explicit-width opaque side-panel docked to the user's chosen Guide side (`right` or `left`), leaving the live game/app completely untouched on the rest of the screen.
+- Eliminated Popping & Glitching Over Games: disabled WebKitGTK `ON_DEMAND` GPU/SHM compositing mode-switching (`HardwareAccelerationPolicy.NEVER`), removed CSS transitions & DOM hide/show races inside `overlay=guide`, skipped splash & focus-triggered sync races, and stopped redundant Wayland configure/resize calls on re-open.
+- Fixed Oversized/Zoomed-In Quick Guide: removed CSS `root.style.zoom` inside the overlay WebView (which broke `position: fixed` scaling in WebKitGTK 6.0) and replaced it with calibrated native WebKit page zoom (`set_zoom_level`) matched to monitor width so the 490px Quick Guide fits crisply on 720p projectors, 1080p TVs, and scaled displays.
 
 NEW IN v0.7.25 — GTK4 OVERLAY DAEMON HOLD FIX & IN-APP UPDATE LAYER-SHELL INSTALL
 - Fixed GTK4 Overlay Host Exiting Immediately at Startup: added `gtk_app.hold()`, `set_hide_on_close(True)`, `GLib.unix_signal_add()` signal handling, optional `pycairo` guard, and `hexpand`/`vexpand` on the Guide WebView so `buildslate-de-overlay.py` stays alive permanently on Fedora KDE Plasma 6 Wayland even when both HUD and Guide start hidden — enabling the transparent Quick Guide overlay over apps and the above-fullscreen Performance HUD.

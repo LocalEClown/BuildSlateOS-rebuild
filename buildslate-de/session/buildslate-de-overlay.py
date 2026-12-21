@@ -347,6 +347,7 @@ class _BackendPoller:
         }
         self.guide_open = False
         self.guide_seq = 0
+        self.guide_side = "right"
         self.osd_text = ""
         self.osd_until = 0.0
         self._last_perf_fetch = 0.0
@@ -392,6 +393,8 @@ class _BackendPoller:
                     with self.lock:
                         self.guide_open = bool(ls.get("guideOpen"))
                         self.guide_seq = int(ls.get("guideToggleSeq") or 0)
+                        gs = str(ls.get("guideSide") or "right").strip().lower()
+                        self.guide_side = "left" if gs == "left" else "right"
                         osd = ls.get("osdBanner")
                         if isinstance(osd, dict) and osd.get("text"):
                             exp = float(osd.get("expiresInMs") or 0) / 1000.0
@@ -426,7 +429,7 @@ class _BackendPoller:
         with self.lock:
             now = time.monotonic()
             osd = self.osd_text if now < self.osd_until else ""
-            return dict(self.perf), bool(self.guide_open), int(self.guide_seq), osd
+            return dict(self.perf), bool(self.guide_open), int(self.guide_seq), osd, str(self.guide_side or "right")
 
 
 def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
@@ -443,6 +446,47 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
     Gtk4LayerShell.set_margin(win, edge.BOTTOM, 14 if bottom else 0)
     Gtk4LayerShell.set_margin(win, edge.LEFT, 14 if left else 0)
     Gtk4LayerShell.set_margin(win, edge.RIGHT, 14 if right else 0)
+
+
+def _compute_drawer_metrics(mon_w: int, mon_h: int):
+    """Compute (drawer_width_px, mon_height_px, webkit_zoom) so the ~490px Quick Guide fits crisply on any screen."""
+    w = int(mon_w) if mon_w and mon_w > 300 else 1920
+    h = int(mon_h) if mon_h and mon_h > 200 else 1080
+    drawer_w = max(340, min(430, int(round(w * 0.25))))
+    # Native WebKit zoom keeps effective layout width right at ~500px (matching .guide-drawer's 490px design)
+    # without relying on CSS root.style.zoom (which glitches position:fixed inside WebKitGTK).
+    zoom = round(max(0.68, min(0.86, drawer_w / 500.0)), 2)
+    return drawer_w, h, zoom
+
+
+def _compute_gtk4_drawer_geometry(Gdk):
+    """Compute a clean, crisp side-drawer width, monitor height, and WebKit zoom for the docked Wayland Guide panel."""
+    mon_w, mon_h = 1920, 1080
+    try:
+        disp = Gdk.Display.get_default()
+        if disp is not None:
+            mons = disp.get_monitors()
+            if mons is not None and mons.get_n_items() > 0:
+                mon = mons.get_item(0)
+                if mon is not None:
+                    geo = mon.get_geometry()
+                    if geo and geo.width > 300 and geo.height > 200:
+                        mon_w = int(geo.width)
+                        mon_h = int(geo.height)
+    except Exception:
+        pass
+    return _compute_drawer_metrics(mon_w, mon_h)
+
+
+def _apply_gtk4_guide_anchors(Gtk4LayerShell, win, side: str):
+    edge = Gtk4LayerShell.Edge
+    is_left = (str(side or "right").lower() == "left")
+    Gtk4LayerShell.set_anchor(win, edge.TOP, True)
+    Gtk4LayerShell.set_anchor(win, edge.BOTTOM, True)
+    Gtk4LayerShell.set_anchor(win, edge.LEFT, is_left)
+    Gtk4LayerShell.set_anchor(win, edge.RIGHT, not is_left)
+    for ed in (edge.TOP, edge.BOTTOM, edge.LEFT, edge.RIGHT):
+        Gtk4LayerShell.set_margin(win, ed, 0)
 
 
 def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api_token: str = "") -> int:
@@ -488,6 +532,11 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     css = b"""
     window.bs-hud-win {
       background-color: transparent;
+      background-image: none;
+      box-shadow: none;
+    }
+    window.bs-guide-win {
+      background-color: #0f131c;
       background-image: none;
       box-shadow: none;
     }
@@ -574,10 +623,18 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
 
         guide_win = None
         guide_wv = None
+        init_drawer_size = (0, 0)
+        init_drawer_zoom = 0.82
         if WebKit is not None and Gtk4LayerShell is not None:
+            drawer_w, mon_h, drawer_zoom = _compute_gtk4_drawer_geometry(Gdk)
+            init_drawer_size = (drawer_w, mon_h)
+            init_drawer_zoom = drawer_zoom
             guide_win = Gtk.ApplicationWindow(application=gtk_app, title="BuildSlateDE Quick Guide Overlay")
-            guide_win.add_css_class("bs-hud-win")
+            guide_win.add_css_class("bs-guide-win")
             guide_win.set_decorated(False)
+            guide_win.set_resizable(False)
+            guide_win.set_default_size(drawer_w, mon_h)
+            guide_win.set_size_request(drawer_w, -1)
             try:
                 guide_win.set_hide_on_close(True)
             except Exception:
@@ -587,21 +644,15 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             Gtk4LayerShell.set_namespace(guide_win, "buildslate-de-guide")
             Gtk4LayerShell.set_exclusive_zone(guide_win, -1)
             Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.NONE)
-            for ed in (
-                Gtk4LayerShell.Edge.TOP,
-                Gtk4LayerShell.Edge.BOTTOM,
-                Gtk4LayerShell.Edge.LEFT,
-                Gtk4LayerShell.Edge.RIGHT,
-            ):
-                Gtk4LayerShell.set_anchor(guide_win, ed, True)
+            _apply_gtk4_guide_anchors(Gtk4LayerShell, guide_win, "right")
+
             g_settings = WebKit.Settings()
             g_settings.set_enable_javascript(True)
             g_settings.set_media_playback_requires_user_gesture(False)
+            # Disable GPU compositing mode switching on the docked side panel so WebKitGTK 6.0
+            # never flickers or pops in/out over live fullscreen OpenGL/Vulkan games on KWin Wayland.
             try:
-                dmabuf_off = os.environ.get("COUCH_DE_WEBKIT_NO_DMABUF") == "1" or os.environ.get("WEBKIT_DISABLE_DMABUF_RENDERER") == "1"
-                g_settings.set_hardware_acceleration_policy(
-                    WebKit.HardwareAccelerationPolicy.ON_DEMAND if dmabuf_off else WebKit.HardwareAccelerationPolicy.ALWAYS
-                )
+                g_settings.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
             except Exception:
                 pass
             g_ucm = WebKit.UserContentManager()
@@ -618,18 +669,30 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 except Exception:
                     pass
             guide_wv = WebKit.WebView(settings=g_settings, user_content_manager=g_ucm)
-            rgba_tr = Gdk.RGBA()
-            rgba_tr.parse("rgba(0,0,0,0)")
+            rgba_bg = Gdk.RGBA()
+            rgba_bg.parse("#0f131c")
             try:
-                guide_wv.set_background_color(rgba_tr)
+                guide_wv.set_background_color(rgba_bg)
             except Exception:
                 pass
+            try:
+                guide_wv.set_zoom_level(drawer_zoom)
+            except Exception:
+                pass
+
+            def _on_guide_load_changed(wv, load_event):
+                try:
+                    if load_event == WebKit.LoadEvent.FINISHED:
+                        wv.set_zoom_level(state["guide_zoom"])
+                except Exception:
+                    pass
 
             def _on_guide_crash(wv, reason):
                 print(f"[buildslate-de-overlay] Guide WebView terminated ({reason}), reloading...", file=sys.stderr, flush=True)
                 GLib.timeout_add(300, lambda: (wv.load_uri(_guide_launch_url(base_url, api_token)), False)[1])
 
             try:
+                guide_wv.connect("load-changed", _on_guide_load_changed)
                 guide_wv.connect("web-process-terminated", _on_guide_crash)
             except Exception:
                 pass
@@ -641,15 +704,23 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             guide_win.set_visible(False)
 
         print(
-            f"[buildslate-de-overlay] GTK4 activate ready (layerShell={Gtk4LayerShell is not None}, guideWebKit={guide_win is not None})",
+            f"[buildslate-de-overlay] GTK4 activate ready (layerShell={Gtk4LayerShell is not None}, guideWebKit={guide_win is not None}, drawer={init_drawer_size[0]}x{init_drawer_size[1]}@{init_drawer_zoom})",
             file=sys.stderr,
             flush=True,
         )
 
-        state = {"pos": "top-right", "hud_vis": False, "guide_vis": False, "last_sig": ""}
+        state = {
+            "pos": "top-right",
+            "guide_side": "right",
+            "guide_size": init_drawer_size,
+            "guide_zoom": init_drawer_zoom,
+            "hud_vis": False,
+            "guide_vis": False,
+            "last_sig": "",
+        }
 
         def _refresh():
-            perf, g_open, _g_seq, osd_txt = poller.snapshot()
+            perf, g_open, _g_seq, osd_txt, g_side = poller.snapshot()
             hud_on = bool(perf.get("hudEnabled")) or bool(osd_txt)
             pos = str(perf.get("hudPosition") or "top-right")
             if Gtk4LayerShell is not None and pos != state["pos"]:
@@ -698,15 +769,23 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 hud_win.set_visible(False)
 
             if guide_win is not None and Gtk4LayerShell is not None:
+                if g_side != state["guide_side"]:
+                    state["guide_side"] = g_side
+                    _apply_gtk4_guide_anchors(Gtk4LayerShell, guide_win, g_side)
                 if g_open and not state["guide_vis"]:
                     state["guide_vis"] = True
-                    Gtk4LayerShell.set_layer(guide_win, Gtk4LayerShell.Layer.OVERLAY)
-                    Gtk4LayerShell.set_exclusive_zone(guide_win, -1)
+                    dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk)
+                    if (dw, mh) != state["guide_size"]:
+                        state["guide_size"] = (dw, mh)
+                        guide_win.set_default_size(dw, mh)
+                        guide_win.set_size_request(dw, -1)
+                    if dz != state["guide_zoom"]:
+                        state["guide_zoom"] = dz
                     Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
                     guide_win.set_visible(True)
-                    guide_win.present()
                     if guide_wv is not None:
                         try:
+                            guide_wv.set_zoom_level(state["guide_zoom"])
                             guide_wv.grab_focus()
                         except Exception:
                             pass
@@ -786,6 +865,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
 
     css = b"""
     window.bs-hud-win { background-color: rgba(0, 0, 0, 0); background-image: none; }
+    window.bs-guide-win { background-color: #0f131c; background-image: none; }
     box.bs-hud-bar {
       background-color: rgba(11, 15, 24, 0.88);
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -880,24 +960,56 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     hud_win.connect("realize", _make_ct)
     hud_win.connect("size-allocate", lambda *_: (_make_ct(), _apply_gtk3_pos(state["pos"])))
 
+    def _compute_gtk3_drawer_geometry():
+        mon_w, mon_h = 1920, 1080
+        try:
+            disp = Gdk.Display.get_default()
+            mon = disp.get_primary_monitor() or disp.get_monitor(0) if disp else None
+            geo = mon.get_geometry() if mon else None
+            if geo and geo.width > 300 and geo.height > 200:
+                mon_w, mon_h = int(geo.width), int(geo.height)
+        except Exception:
+            pass
+        return _compute_drawer_metrics(mon_w, mon_h)
+
+    def _apply_gtk3_guide_anchors(win, side: str):
+        if GtkLayerShell is None:
+            return
+        edge = GtkLayerShell.Edge
+        is_left = (str(side or "right").lower() == "left")
+        GtkLayerShell.set_anchor(win, edge.TOP, True)
+        GtkLayerShell.set_anchor(win, edge.BOTTOM, True)
+        GtkLayerShell.set_anchor(win, edge.LEFT, is_left)
+        GtkLayerShell.set_anchor(win, edge.RIGHT, not is_left)
+        for ed in (edge.TOP, edge.BOTTOM, edge.LEFT, edge.RIGHT):
+            GtkLayerShell.set_margin(win, ed, 0)
+
     guide_win = None
     gwv = None
+    init_g3_size = (0, 0)
+    init_g3_zoom = 0.82
     if WebKit2 is not None and GtkLayerShell is not None:
+        dw3, mh3, dz3 = _compute_gtk3_drawer_geometry()
+        init_g3_size = (dw3, mh3)
+        init_g3_zoom = dz3
         guide_win = Gtk.Window(title="BuildSlateDE Quick Guide Overlay")
-        guide_win.get_style_context().add_class("bs-hud-win")
+        guide_win.get_style_context().add_class("bs-guide-win")
         guide_win.set_decorated(False)
-        guide_win.set_app_paintable(True)
-        if screen is not None and screen.get_rgba_visual() is not None:
-            guide_win.set_visual(screen.get_rgba_visual())
+        guide_win.set_resizable(False)
+        guide_win.set_default_size(dw3, mh3)
+        guide_win.set_size_request(dw3, -1)
         GtkLayerShell.init_for_window(guide_win)
         GtkLayerShell.set_layer(guide_win, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_namespace(guide_win, "buildslate-de-guide")
         GtkLayerShell.set_exclusive_zone(guide_win, -1)
         GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.NONE)
-        for ed in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
-            GtkLayerShell.set_anchor(guide_win, ed, True)
+        _apply_gtk3_guide_anchors(guide_win, "right")
         gset = WebKit2.Settings()
         gset.set_enable_javascript(True)
+        try:
+            gset.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
+        except Exception:
+            pass
         g_ucm = WebKit2.UserContentManager()
         boot_js = _build_token_bootstrap_js(api_token)
         if boot_js:
@@ -913,19 +1025,36 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 pass
         gwv = WebKit2.WebView.new_with_user_content_manager(g_ucm)
         gwv.set_settings(gset)
-        rgba_tr = Gdk.RGBA(0, 0, 0, 0)
-        gwv.set_background_color(rgba_tr)
+        rgba_bg = Gdk.RGBA()
+        rgba_bg.parse("#0f131c")
         try:
+            gwv.set_background_color(rgba_bg)
+            gwv.set_zoom_level(dz3)
+        except Exception:
+            pass
+        try:
+            gwv.connect(
+                "load-changed",
+                lambda wv, ev: wv.set_zoom_level(state["guide_zoom"]) if ev == WebKit2.LoadEvent.FINISHED else None,
+            )
             gwv.connect("web-process-terminated", lambda wv, reason: GLib.timeout_add(300, lambda: (wv.load_uri(_guide_launch_url(base_url, api_token)), False)[1]))
         except Exception:
             pass
         gwv.load_uri(_guide_launch_url(base_url, api_token))
         guide_win.add(gwv)
 
-    state = {"pos": "top-right", "hud_vis": False, "guide_vis": False, "last_sig": ""}
+    state = {
+        "pos": "top-right",
+        "guide_side": "right",
+        "guide_size": init_g3_size,
+        "guide_zoom": init_g3_zoom,
+        "hud_vis": False,
+        "guide_vis": False,
+        "last_sig": "",
+    }
 
     def _refresh():
-        perf, g_open, _g_seq, osd_txt = poller.snapshot()
+        perf, g_open, _g_seq, osd_txt, g_side = poller.snapshot()
         hud_on = bool(perf.get("hudEnabled")) or bool(osd_txt)
         pos = str(perf.get("hudPosition") or "top-right")
         if pos != state["pos"]:
@@ -969,15 +1098,23 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             hud_win.hide()
 
         if guide_win is not None and GtkLayerShell is not None:
+            if g_side != state["guide_side"]:
+                state["guide_side"] = g_side
+                _apply_gtk3_guide_anchors(guide_win, g_side)
             if g_open and not state["guide_vis"]:
                 state["guide_vis"] = True
-                GtkLayerShell.set_layer(guide_win, GtkLayerShell.Layer.OVERLAY)
-                GtkLayerShell.set_exclusive_zone(guide_win, -1)
+                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry()
+                if (dw3, mh3) != state["guide_size"]:
+                    state["guide_size"] = (dw3, mh3)
+                    guide_win.set_default_size(dw3, mh3)
+                    guide_win.set_size_request(dw3, -1)
+                if dz3 != state["guide_zoom"]:
+                    state["guide_zoom"] = dz3
                 GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
                 guide_win.show_all()
-                guide_win.present()
                 if gwv is not None:
                     try:
+                        gwv.set_zoom_level(state["guide_zoom"])
                         gwv.grab_focus()
                     except Exception:
                         pass
@@ -1077,7 +1214,7 @@ def run_qt6(base_url: str, api_token: str = "") -> int:
         win.move(int(x), int(y))
 
     def _refresh():
-        perf, _g_open, _g_seq, osd_txt = poller.snapshot()
+        perf, _g_open, _g_seq, osd_txt, _g_side = poller.snapshot()
         hud_on = bool(perf.get("hudEnabled")) or bool(osd_txt)
         pos = str(perf.get("hudPosition") or "top-right")
         if hud_on:

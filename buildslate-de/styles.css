@@ -2329,18 +2329,31 @@ body.launching-mode #dock {
 }
 html:has(body.guide-overlay-only),
 body.guide-overlay-only {
-  background: transparent !important;
-  background-color: transparent !important;
+  background: var(--panel) !important;
+  background-color: var(--panel) !important;
   overflow: hidden !important;
 }
 body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#osk-modal):not(#power-modal):not(#toast) {
   display: none !important;
 }
-body.guide-overlay-only .guide-overlay {
-  background: rgba(5, 7, 12, 0.34);
+body.guide-overlay-only .guide-overlay,
+body.guide-overlay-only .guide-overlay.hidden {
+  display: flex !important;
+  background: var(--panel) !important;
+  transition: none !important;
 }
 body.guide-overlay-only .guide-drawer {
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  background: var(--panel) !important;
+  box-shadow: none !important;
+  transform: none !important;
+  transition: none !important;
+}
+body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
+  border-left: none;
+  border-right: 2px solid color-mix(in srgb, var(--accent2) 60%, var(--accent));
 }
 .guide-drawer {
   width: min(490px, 92vw);
