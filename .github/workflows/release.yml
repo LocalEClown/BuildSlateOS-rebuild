@@ -25,12 +25,23 @@ jobs:
           npm ci --legacy-peer-deps
           npm run build
 
+      - name: Read BuildSlateDE Version
+        id: ver
+        run: |
+          APP_VER="$(sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' buildslate-de/launcher.py | head -n 1)"
+          APP_VER="${APP_VER:-0.7.24}"
+          echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
+          echo "Resolved BuildSlateDE version: v$APP_VER"
+
       - name: Create Linux Release Tarball & SHA-256 Checksum
         run: |
+          APP_VER="${{ steps.ver.outputs.version }}"
           chmod +x install.sh \
             "buildslate-de/Install Desktop Environment" \
+            "buildslate-de/Update Desktop Environment" \
             "buildslate-de/Install Launcher" \
             buildslate-de/install-de.sh \
+            buildslate-de/update-de.sh \
             buildslate-de/install.py \
             buildslate-de/launcher.py \
             buildslate-de/session/buildslate-de-session \
@@ -43,18 +54,19 @@ jobs:
             buildslate-input/buildslate-input \
             buildslate-input/install-gui.py \
             buildslate-input/install-input-system.sh
-          tar --exclude='__pycache__' --exclude='*.pyc' -czf buildslate-de-linux.tar.gz buildslate-de buildslate-input install.sh package.json server.ts dist
-          sha256sum buildslate-de-linux.tar.gz > buildslate-de-linux.tar.gz.sha256
+          TAR_NAME="buildslate-de-v${APP_VER}-linux.tar.gz"
+          tar --exclude='__pycache__' --exclude='*.pyc' -czf "$TAR_NAME" buildslate-de buildslate-input install.sh package.json server.ts dist
+          sha256sum "$TAR_NAME" > "${TAR_NAME}.sha256"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.7.21-${{ github.run_number }}
-          name: BuildSlateDE v0.7.21 (Automated Release)
-          body: "Automated release from BuildSlateDE Google AI Studio export (v0.7.21, Step 3B buildslate-input integration & SHA-256 checksum)."
+          tag_name: v${{ steps.ver.outputs.version }}-${{ github.run_number }}
+          name: BuildSlateDE v${{ steps.ver.outputs.version }} (Automated Release)
+          body: "Automated release of BuildSlateDE v${{ steps.ver.outputs.version }} with SHA-256 checksum."
           files: |
-            buildslate-de-linux.tar.gz
-            buildslate-de-linux.tar.gz.sha256
+            buildslate-de-v${{ steps.ver.outputs.version }}-linux.tar.gz
+            buildslate-de-v${{ steps.ver.outputs.version }}-linux.tar.gz.sha256
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
