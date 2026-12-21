@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.22 application runtime */
+/* Main BuildSlateDE v0.7.23 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -3282,6 +3282,149 @@
     zone = sgdbKeyPrevZone || "rows";
     if (zone === "settings") renderActiveSettings();
     else updateFocusVisuals();
+  }
+
+  /* ---------- Developer Mode: GitHub Update Repository Modal ---------- */
+  let updateRepoModalOpen = false;
+  let updateRepoPrevZone = "settings";
+  let updateRepoFocusIdx = 0;
+  let updateRepoStatus = {
+    repo: "LocalEClown/BuildSlateOS-rebuild",
+    defaultRepo: "LocalEClown/BuildSlateOS-rebuild",
+    isCustom: false,
+    source: "default",
+    repoUrl: "https://github.com/LocalEClown/BuildSlateOS-rebuild",
+  };
+
+  function getUpdateRepoTargets() {
+    const modal = $("#update-repo-modal");
+    return getModalTargets(modal, "button:not(:disabled), input:not(:disabled)");
+  }
+
+  function updateUpdateRepoFocusRing(resetInitial = false) {
+    if (!updateRepoModalOpen) return;
+    const targets = getUpdateRepoTargets();
+    if (!targets.length) return;
+    if (resetInitial || updateRepoFocusIdx < 0 || updateRepoFocusIdx >= targets.length) {
+      const inpIdx = targets.findIndex((el) => el.id === "update-repo-input");
+      updateRepoFocusIdx = inpIdx >= 0 ? inpIdx : 0;
+    }
+    targets.forEach((el, idx) => {
+      const on = idx === updateRepoFocusIdx;
+      el.classList.toggle("keyfocus", on);
+      if (on) {
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (el.tagName === "BUTTON") el.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function renderUpdateRepoStatus(st, fillInput = false) {
+    const box = $("#update-repo-status-box");
+    const resetBtn = $("#update-repo-reset-btn");
+    const inp = $("#update-repo-input");
+    if (st && typeof st === "object") {
+      updateRepoStatus = {
+        repo: String(st.repo || "LocalEClown/BuildSlateOS-rebuild"),
+        defaultRepo: String(st.defaultRepo || "LocalEClown/BuildSlateOS-rebuild"),
+        isCustom: Boolean(st.isCustom),
+        source: String(st.source || "default"),
+        repoUrl: String(st.repoUrl || `https://github.com/${st.repo || "LocalEClown/BuildSlateOS-rebuild"}`),
+      };
+    }
+    if (fillInput && inp) {
+      inp.value = updateRepoStatus.repo;
+    }
+    if (box) {
+      box.classList.remove("ok", "warn");
+      box.classList.add(updateRepoStatus.isCustom ? "warn" : "ok");
+      const modeTxt = updateRepoStatus.source === "env"
+        ? "Environment override (BUILDSLATE_UPDATE_REPO)"
+        : updateRepoStatus.isCustom
+          ? "Custom GitHub repository (saved in ~/.config/buildslate-de/config.json)"
+          : "Default BuildSlateDE repository";
+      box.textContent = `Active: ${updateRepoStatus.repo} (${updateRepoStatus.repoUrl}) — ${modeTxt}.`;
+    }
+    if (resetBtn) {
+      resetBtn.disabled = !updateRepoStatus.isCustom || updateRepoStatus.source === "env";
+    }
+    if (updateRepoModalOpen) updateUpdateRepoFocusRing(false);
+    if (zone === "settings") renderActiveSettings();
+  }
+
+  async function refreshUpdateRepoConfig(fillInput = false) {
+    try {
+      const r = await fetch("/api/desktop/update/config");
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok) {
+        renderUpdateRepoStatus(j, fillInput);
+        return j;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function openUpdateRepoModal() {
+    const modal = $("#update-repo-modal");
+    if (!modal) return;
+    if (!updateRepoModalOpen) updateRepoPrevZone = zone;
+    updateRepoModalOpen = true;
+    modal.classList.remove("hidden");
+    const cur = (window.DesktopShell && typeof window.DesktopShell.getUpdateRepoInfo === "function")
+      ? window.DesktopShell.getUpdateRepoInfo()
+      : updateRepoStatus;
+    renderUpdateRepoStatus(cur, true);
+    refreshUpdateRepoConfig(true);
+    updateUpdateRepoFocusRing(true);
+  }
+
+  function closeUpdateRepoModal() {
+    if (!updateRepoModalOpen) return;
+    updateRepoModalOpen = false;
+    $("#update-repo-modal")?.classList.add("hidden");
+    zone = updateRepoPrevZone || "settings";
+    if (zone === "settings") renderActiveSettings();
+    else updateFocusVisuals();
+  }
+
+  async function saveUpdateRepoConfig(rawValue, checkAfter = false) {
+    const saveBtn = $("#update-repo-save-btn");
+    const checkBtn = $("#update-repo-save-check-btn");
+    const resetBtn = $("#update-repo-reset-btn");
+    if (saveBtn) saveBtn.disabled = true;
+    if (checkBtn) checkBtn.disabled = true;
+    if (resetBtn) resetBtn.disabled = true;
+    try {
+      let res;
+      if (window.DesktopShell && typeof window.DesktopShell.setUpdateRepo === "function") {
+        res = await window.DesktopShell.setUpdateRepo(rawValue);
+      } else {
+        const r = await fetch("/api/desktop/update/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ repo: rawValue }),
+        });
+        const j = await r.json().catch(() => ({}));
+        res = (r.ok && j.ok) ? { ok: true, data: j } : { ok: false, error: j.error || "Could not save GitHub repository" };
+      }
+      if (res && res.ok && res.data) {
+        renderUpdateRepoStatus(res.data, true);
+        toast(res.data.message || `Update repository saved (${res.data.repo}).`);
+        if (checkAfter && window.DesktopShell && typeof window.DesktopShell.checkUpdates === "function") {
+          closeUpdateRepoModal();
+          window.DesktopShell.checkUpdates();
+        }
+      } else {
+        toast((res && res.error) || "Invalid GitHub repository. Use owner/repo or https://github.com/owner/repo.");
+      }
+    } catch (e) {
+      toast("Could not save GitHub repository.");
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+      if (checkBtn) checkBtn.disabled = false;
+      if (resetBtn) resetBtn.disabled = !updateRepoStatus.isCustom || updateRepoStatus.source === "env";
+      if (updateRepoModalOpen) updateUpdateRepoFocusRing(false);
+    }
   }
 
   /* ---------- v0.7.21 Controller Input Service (buildslate-input) Self-Check Modal ---------- */
@@ -7241,11 +7384,12 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.22";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.23";
+    const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
       label: "System Update",
-      desc: `Installed: v${ver} · Repository: LocalEClown/BuildSlateOS-rebuild`,
+      desc: `Installed: v${ver} · Repository: ${repo}`,
       actionLabel: "Check Updates",
       actionVariant: "default",
       disabled: false,
@@ -7269,7 +7413,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.22";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.23";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8459,12 +8603,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.22"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.22"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.23"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.23"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.22";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.23";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8479,7 +8623,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.22"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.23"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8537,6 +8681,24 @@
         if (ui.editLock) { toast("Edit Lock is enabled"); return; }
         closeSettings();
         window.LiveEditor.toggle(true);
+      },
+    },
+    {
+      group: "developer",
+      requiresDev: true,
+      label: "GitHub Update Repository",
+      desc: "Change the GitHub repository used for checking and installing BuildSlateDE updates",
+      getDesc: () => {
+        const info = (window.DesktopShell && typeof window.DesktopShell.getUpdateRepoInfo === "function")
+          ? window.DesktopShell.getUpdateRepoInfo()
+          : updateRepoStatus;
+        const tag = info.isCustom ? "Custom" : "Default";
+        return `Active (${tag}): ${info.repo} · Checks Releases, Tags, and default branch updates on GitHub.`;
+      },
+      action: true,
+      getActionLabel: () => "Modify",
+      run: () => {
+        openUpdateRepoModal();
       },
     },
   ];
@@ -8902,7 +9064,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.22");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.23");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -12980,6 +13142,33 @@
       return;
     }
 
+    if (updateRepoModalOpen) {
+      if (a === "back") {
+        window.LauncherAudio.playSfx("back", ui.audio);
+        closeUpdateRepoModal();
+        return;
+      }
+      const targets = getUpdateRepoTargets();
+      if (targets.length && (a === "up" || a === "down" || a === "left" || a === "right")) {
+        const nextIdx = findSpatialTarget(targets, updateRepoFocusIdx, a);
+        if (nextIdx !== updateRepoFocusIdx) {
+          updateRepoFocusIdx = nextIdx;
+          window.LauncherAudio.playSfx("move", ui.audio);
+          updateUpdateRepoFocusRing(false);
+        }
+        return;
+      }
+      if (a === "confirm") {
+        const tgt = targets[updateRepoFocusIdx];
+        if (tgt) {
+          window.LauncherAudio.playSfx("confirm", ui.audio);
+          if (tgt.tagName === "INPUT") openOsk(tgt);
+          else tgt.click();
+        }
+      }
+      return;
+    }
+
     if (inputSelfCheckModalOpen) {
       if (a === "back") {
         window.LauncherAudio.playSfx("back", ui.audio);
@@ -15522,7 +15711,7 @@
   const MODAL_PERF_ROOT_IDS = [
     "settings", "settings2", "devmode-modal", "gd-modal", "fb-modal", "list-modal", "name-modal",
     "card-modal", "row-modal", "ct-modal", "add-app-modal", "prepare-card-modal", "storefront-modal",
-    "sf-drive-modal", "downloads-modal", "confirm-action-modal", "steamcmd-modal", "sgdb-key-modal", "input-selfcheck-modal", "vpn-setup-modal",
+    "sf-drive-modal", "downloads-modal", "confirm-action-modal", "steamcmd-modal", "sgdb-key-modal", "update-repo-modal", "input-selfcheck-modal", "vpn-setup-modal",
     "sf-oauth-modal", "jingles-modal", "custom-tab-modal", "osk-modal", "power-modal", "de-hub-modal",
     "de-windows-modal", "guide-overlay", "de-lock-screen", "launch-active-overlay", "edit-drawer",
   ];
@@ -16363,6 +16552,21 @@
     $("#sgdb-key-close-btn")?.addEventListener("click", closeSgdbKeyModal);
     $("#sgdb-key-modal")?.addEventListener("click", (e) => {
       if (e.target && e.target.id === "sgdb-key-modal") closeSgdbKeyModal();
+    });
+    $("#update-repo-close-btn")?.addEventListener("click", closeUpdateRepoModal);
+    $("#update-repo-modal")?.addEventListener("click", (e) => {
+      if (e.target && e.target.id === "update-repo-modal") closeUpdateRepoModal();
+    });
+    $("#update-repo-reset-btn")?.addEventListener("click", () => {
+      saveUpdateRepoConfig("", false);
+    });
+    $("#update-repo-save-btn")?.addEventListener("click", () => {
+      const inp = $("#update-repo-input");
+      saveUpdateRepoConfig(String((inp && inp.value) || "").trim(), false);
+    });
+    $("#update-repo-save-check-btn")?.addEventListener("click", () => {
+      const inp = $("#update-repo-input");
+      saveUpdateRepoConfig(String((inp && inp.value) || "").trim(), true);
     });
     $("#input-selfcheck-close-btn")?.addEventListener("click", closeInputSelfCheckModal);
     $("#input-selfcheck-modal")?.addEventListener("click", (e) => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.22 — Native Linux Desktop Environment Installer
+# BuildSlateDE v0.7.23 — Native Linux Desktop Environment Installer
 # Installs BuildSlateDE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
 # Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, Wayland-only systems,
@@ -172,6 +172,9 @@ if [[ "$ROLLBACK" -eq 1 ]]; then
   for ex in \
     "$INSTALL_ROOT/launcher.py" \
     "$INSTALL_ROOT/install-de.sh" \
+    "$INSTALL_ROOT/update-de.sh" \
+    "$INSTALL_ROOT/Install Desktop Environment" \
+    "$INSTALL_ROOT/Update Desktop Environment" \
     "$INSTALL_ROOT/session/buildslate-de-session" \
     "$INSTALL_ROOT/session/buildslate-de-inner" \
     "$INSTALL_ROOT/session/buildslate-de-shell.py" \
@@ -247,7 +250,7 @@ else
 fi
 
 mkdir -p "$INSTALL_ROOT/js" "$INSTALL_ROOT/session"
-for f in launcher.py index.html styles.css icon.svg SETUP.txt install-de.sh install.py; do
+for f in launcher.py index.html styles.css icon.svg SETUP.txt install-de.sh update-de.sh install.py "Install Launcher" "Install Desktop Environment" "Update Desktop Environment"; do
   if [[ -f "$HERE/$f" ]]; then
     install -m 644 "$HERE/$f" "$INSTALL_ROOT/$f"
   fi
@@ -266,11 +269,17 @@ chmod -R a+rX "$INSTALL_ROOT"
 for ex in \
   "$INSTALL_ROOT/launcher.py" \
   "$INSTALL_ROOT/install-de.sh" \
+  "$INSTALL_ROOT/update-de.sh" \
+  "$INSTALL_ROOT/install.py" \
+  "$INSTALL_ROOT/Install Launcher" \
+  "$INSTALL_ROOT/Install Desktop Environment" \
+  "$INSTALL_ROOT/Update Desktop Environment" \
   "$INSTALL_ROOT/session/buildslate-de-session" \
   "$INSTALL_ROOT/session/buildslate-de-inner" \
   "$INSTALL_ROOT/session/buildslate-de-shell.py" \
   "$INSTALL_ROOT/session/buildslate-de-overlay.py" \
-  "$INSTALL_ROOT/session/buildslate-de-recovery.py"; do
+  "$INSTALL_ROOT/session/buildslate-de-recovery.py" \
+  "$INSTALL_ROOT/session/buildslate-de-app-runner"; do
   [[ -f "$ex" ]] && chmod 755 "$ex"
 done
 
@@ -301,7 +310,7 @@ if [[ -n "$INPUT_SRC" ]]; then
   fi
 fi
 
-NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.22)"
+NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.23)"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   write_pending_update_marker "$NEW_VER" "$PREV_VER"
 fi
@@ -323,7 +332,7 @@ fi
 echo ""
 "$SESSION_BIN" --check || true
 echo ""
-echo "BuildSlateDE v0.7.22 is now installed as a Native Linux Desktop Environment!"
+echo "BuildSlateDE v0.7.23 is now installed as a Native Linux Desktop Environment!"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   echo "Previous version (v${PREV_VER}) was saved in $PREV_ROOT (settings in ~/.config were not touched)."
 fi

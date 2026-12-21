@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Double-click wrapper for BuildSlateDE In-Place Desktop Environment Updater
+# Opens an interactive terminal when launched from Dolphin/Files so progress and results are visible.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ -t 1 ]]; then
+  exec bash "$HERE/update-de.sh" "$@"
+fi
+
+CMD="bash \"$HERE/update-de.sh\"; echo ''; read -r -p 'Press Enter to close...'"
+if command -v konsole >/dev/null 2>&1; then
+  exec konsole -e bash -c "$CMD"
+elif command -v ptyxis >/dev/null 2>&1; then
+  exec ptyxis -- bash -c "$CMD"
+elif command -v gnome-terminal >/dev/null 2>&1; then
+  exec gnome-terminal -- bash -c "$CMD"
+elif command -v xterm >/dev/null 2>&1; then
+  exec xterm -e bash -c "$CMD"
+else
+  exec bash "$HERE/update-de.sh" "$@"
+fi

@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.22"
+VERSION = "0.7.23"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -8414,11 +8414,110 @@ def _desktop_session_info():
         "needsElevation": inst_info["needsElevation"],
         "isRecoveryBoot": inst_info["isRecoveryBoot"],
         "security": _get_security_status(cfg),
+        "updateRepo": _get_update_repo(cfg)["repo"],
+        "defaultUpdateRepo": DEFAULT_UPDATE_REPO,
+        "updateRepoCustom": _get_update_repo(cfg)["isCustom"],
     }
 
 
+DEFAULT_UPDATE_REPO = "LocalEClown/BuildSlateOS-rebuild"
+_GH_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_GH_REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+_ALLOWED_UPDATE_HOSTS = frozenset({
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "codeload.github.com",
+    "raw.githubusercontent.com",
+    "api.github.com",
+})
+
+
+def _normalize_github_repo(raw_value):
+    """Validate and normalize a GitHub repository string to strict 'owner/repo' form."""
+    s = str(raw_value or "").strip()
+    if not s:
+        return ""
+    if any(ch.isspace() or ord(ch) < 33 or ord(ch) > 126 for ch in s):
+        raise ValueError("GitHub repository cannot contain spaces or control characters.")
+    if "://" in s or s.lower().startswith("github.com/") or s.lower().startswith("www.github.com/"):
+        parsed = urlparse(s if "://" in s else ("https://" + s))
+        host = (parsed.hostname or "").lower()
+        if host not in ("github.com", "www.github.com"):
+            raise ValueError("Only github.com repositories are supported for updates.")
+        path_parts = [p for p in (parsed.path or "").split("/") if p]
+    else:
+        path_parts = [p for p in s.strip("/").split("/") if p]
+    if len(path_parts) < 2:
+        raise ValueError("Use 'owner/repo' or 'https://github.com/owner/repo' format.")
+    owner = path_parts[0].strip()
+    repo = path_parts[1].strip()
+    if repo.lower().endswith(".git"):
+        repo = repo[:-4]
+    if not owner or not repo or repo in (".", "..") or ".." in repo:
+        raise ValueError("Invalid GitHub repository name.")
+    if not _GH_OWNER_RE.match(owner) or not _GH_REPO_RE.match(repo):
+        raise ValueError("Invalid GitHub owner/repository characters.")
+    return "%s/%s" % (owner, repo)
+
+
+def _get_update_repo(cfg=None):
+    c = cfg if isinstance(cfg, dict) else load_config()
+    de_cfg = c.get("desktop_env") if isinstance(c.get("desktop_env"), dict) else {}
+    env_raw = (os.environ.get("BUILDSLATE_UPDATE_REPO") or "").strip()
+    cfg_raw = str(de_cfg.get("updateRepo") or "").strip()
+    source = "default"
+    repo = DEFAULT_UPDATE_REPO
+    for candidate, src in ((env_raw, "env"), (cfg_raw, "config")):
+        if not candidate:
+            continue
+        try:
+            norm = _normalize_github_repo(candidate)
+            if norm:
+                repo = norm
+                source = src
+                break
+        except ValueError:
+            continue
+    return {
+        "repo": repo,
+        "defaultRepo": DEFAULT_UPDATE_REPO,
+        "isCustom": repo.lower() != DEFAULT_UPDATE_REPO.lower(),
+        "source": source,
+        "repoUrl": "https://github.com/%s" % repo,
+    }
+
+
+def _is_allowed_update_url(url, repo=""):
+    raw = str(url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return False
+    if parsed.scheme.lower() != "https":
+        return False
+    host = (parsed.hostname or "").lower()
+    if host not in _ALLOWED_UPDATE_HOSTS:
+        return False
+    path_low = (parsed.path or "").lower()
+    repo_low = str(repo or "").strip().lower()
+    if repo_low:
+        if host in ("github.com", "codeload.github.com", "raw.githubusercontent.com"):
+            if not path_low.startswith("/" + repo_low + "/"):
+                return False
+        elif host == "api.github.com":
+            if not path_low.startswith("/repos/" + repo_low + "/"):
+                return False
+    return True
+
+
 def _desktop_parse_semver(tag):
-    m = re.match(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?", str(tag or "").strip())
+    raw = str(tag or "").strip()
+    m = re.match(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?", raw, re.I)
+    if not m:
+        m = re.search(r"(?:^|[^0-9])v?(\d+)\.(\d+)(?:\.(\d+))?", raw, re.I)
     if not m:
         return (0, 0, 0)
     return tuple(int(m.group(i) or 0) for i in (1, 2, 3))
@@ -8450,6 +8549,8 @@ _ALLOWED_UPDATE_URL_PREFIXES = (
     "https://objects.githubusercontent.com/",
     "https://release-assets.githubusercontent.com/",
     "https://codeload.github.com/",
+    "https://raw.githubusercontent.com/",
+    "https://api.github.com/",
 )
 
 
@@ -8610,43 +8711,247 @@ def _verify_update_archive_sha256(archive_path, asset_url="", checksum_url="", a
     }
 
 
-def _desktop_check_update():
-    cur_tag = "v" + VERSION
-    latest = cur_tag
-    name = "BuildSlateDE %s (LocalEClown/BuildSlateOS-rebuild)" % cur_tag
-    body = "Unified version syncing across Settings, Control Center, library API, and native Linux launcher."
-    url = "https://github.com/LocalEClown/BuildSlateOS-rebuild"
-    fallback_asset = "https://github.com/LocalEClown/BuildSlateOS-rebuild/archive/refs/heads/main.tar.gz"
-    asset_url = fallback_asset
+def _github_api_get_json(url, timeout=10.0):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "BuildSlateDE/" + VERSION,
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw), 200, ""
+    except urllib.error.HTTPError as e:
+        code = int(getattr(e, "code", 0) or 0)
+        detail = ""
+        try:
+            err_body = json.loads(e.read().decode("utf-8", errors="replace"))
+            if isinstance(err_body, dict) and err_body.get("message"):
+                detail = str(err_body["message"])
+        except Exception:
+            pass
+        return None, code, detail or ("HTTP %d" % code)
+    except Exception as e:
+        return None, 0, str(e)
+
+
+def _format_semver_tag(ver_tuple, raw_tag=""):
+    s = str(raw_tag or "").strip()
+    if s and _desktop_parse_semver(s) == ver_tuple:
+        if re.match(r"^v?\d+\.\d+", s, re.I):
+            return s if s.lower().startswith("v") else ("v" + s)
+    return "v%d.%d.%d" % ver_tuple
+
+
+def _probe_branch_launcher_update(repo, default_branch="main"):
+    """Fallback probe: inspect buildslate-de/launcher.py VERSION on the repo's default branch."""
+    branch = re.sub(r"[^A-Za-z0-9._/-]", "", str(default_branch or "main")).strip("/") or "main"
+    raw_launcher_url = "https://raw.githubusercontent.com/%s/%s/buildslate-de/launcher.py" % (repo, branch)
+    req = urllib.request.Request(raw_launcher_url, headers={"User-Agent": "BuildSlateDE/" + VERSION})
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            head = resp.read(6144).decode("utf-8", errors="replace")
+    except Exception as e:
+        return None, str(e)
+    m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', head, re.M)
+    if not m:
+        return None, "No VERSION found in branch launcher.py"
+    ver_str = m.group(1).strip()
+    ver_tuple = _desktop_parse_semver(ver_str)
+    if ver_tuple <= (0, 0, 0):
+        return None, "Unrecognized branch VERSION"
+    tag = "v" + ver_str.lstrip("vV")
+    asset_url = "https://github.com/%s/archive/refs/heads/%s.tar.gz" % (repo, branch)
     checksum_url = ""
     checksum_name = ""
+    tar_name = "buildslate-de-%s-linux.tar.gz" % tag
+    sha_probe = "https://raw.githubusercontent.com/%s/%s/%s.sha256" % (repo, branch, tar_name)
     try:
-        req = urllib.request.Request(
-            "https://api.github.com/repos/LocalEClown/BuildSlateOS-rebuild/releases/latest",
-            headers={"User-Agent": "BuildSlateDE/" + VERSION, "Accept": "application/vnd.github+json"},
-        )
-        with urllib.request.urlopen(req, timeout=3.5) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            if isinstance(data, dict):
-                if data.get("tag_name"):
-                    latest = str(data["tag_name"])
-                if data.get("name"):
-                    name = str(data["name"])
-                if data.get("body"):
-                    body = str(data["body"])
-                if data.get("html_url"):
-                    url = str(data["html_url"])
-                assets = data.get("assets")
-                asset_url = _pick_update_release_asset(assets, fallback_asset)
-                checksum_url, checksum_name = _pick_update_checksum_asset(assets, asset_url)
+        sreq = urllib.request.Request(sha_probe, headers={"User-Agent": "BuildSlateDE/" + VERSION})
+        with urllib.request.urlopen(sreq, timeout=5.0) as sresp:
+            sha_txt = sresp.read(4096).decode("utf-8", errors="replace")
+            if _parse_sha256_text(sha_txt, asset_filename=tar_name):
+                asset_url = "https://github.com/%s/raw/%s/%s" % (repo, branch, tar_name)
+                checksum_url = sha_probe
+                checksum_name = tar_name + ".sha256"
     except Exception:
         pass
-    if _desktop_parse_semver(latest) < _desktop_parse_semver(cur_tag):
+    return {
+        "semver": ver_tuple,
+        "tag": tag,
+        "name": "BuildSlateDE %s (%s @ %s)" % (tag, repo, branch),
+        "body": "Latest commit on %s branch of %s." % (branch, repo),
+        "htmlUrl": "https://github.com/%s/tree/%s" % (repo, branch),
+        "assetUrl": asset_url,
+        "checksumUrl": checksum_url,
+        "checksumName": checksum_name,
+        "source": "branch",
+        "isPrerelease": False,
+    }, ""
+
+
+def _desktop_check_update():
+    repo_info = _get_update_repo()
+    repo = repo_info["repo"]
+    cur_tag = "v" + VERSION
+    cur_semver = _desktop_parse_semver(cur_tag)
+    repo_url = "https://github.com/%s" % repo
+    fallback_asset = "https://github.com/%s/archive/refs/heads/main.tar.gz" % repo
+
+    best = None
+    any_github_reachable = False
+    last_http_code = 0
+    last_err = ""
+
+    # 1. Query GitHub Releases list (includes pre-releases & catches custom tag naming)
+    rel_list, rel_code, rel_err = _github_api_get_json(
+        "https://api.github.com/repos/%s/releases?per_page=15" % repo,
+        timeout=10.0,
+    )
+    if rel_code == 200 and isinstance(rel_list, list):
+        any_github_reachable = True
+        for rel in rel_list:
+            if not isinstance(rel, dict) or rel.get("draft"):
+                continue
+            tag_raw = str(rel.get("tag_name") or "").strip()
+            name_raw = str(rel.get("name") or "").strip()
+            sv = _desktop_parse_semver(tag_raw)
+            if sv == (0, 0, 0):
+                sv = _desktop_parse_semver(name_raw)
+            is_pre = bool(rel.get("prerelease"))
+            assets = rel.get("assets")
+            tag_fallback = (
+                ("https://github.com/%s/archive/refs/tags/%s.tar.gz" % (repo, urllib.parse.quote(tag_raw, safe="")))
+                if tag_raw else fallback_asset
+            )
+            a_url = _pick_update_release_asset(assets, tag_fallback)
+            c_url, c_name = _pick_update_checksum_asset(assets, a_url)
+            cand = {
+                "semver": sv,
+                "tag": _format_semver_tag(sv, tag_raw) if sv > (0, 0, 0) else (tag_raw or cur_tag),
+                "name": name_raw or ("BuildSlateDE %s (%s)" % (tag_raw or cur_tag, repo)),
+                "body": str(rel.get("body") or ""),
+                "htmlUrl": str(rel.get("html_url") or repo_url),
+                "assetUrl": a_url,
+                "checksumUrl": c_url,
+                "checksumName": c_name,
+                "source": "release",
+                "isPrerelease": is_pre,
+            }
+            if best is None:
+                best = cand
+            else:
+                if cand["semver"] > best["semver"] or (
+                    cand["semver"] == best["semver"] and best["isPrerelease"] and not cand["isPrerelease"]
+                ):
+                    best = cand
+    else:
+        last_http_code = rel_code
+        last_err = rel_err
+
+    # 2. If no published Releases beat current version, also check Git tags
+    if best is None or best["semver"] <= cur_semver:
+        tag_list, tag_code, tag_err = _github_api_get_json(
+            "https://api.github.com/repos/%s/tags?per_page=20" % repo,
+            timeout=10.0,
+        )
+        if tag_code == 200 and isinstance(tag_list, list):
+            any_github_reachable = True
+            for t in tag_list:
+                if not isinstance(t, dict):
+                    continue
+                tname = str(t.get("name") or "").strip()
+                sv = _desktop_parse_semver(tname)
+                if sv <= (0, 0, 0):
+                    continue
+                if best is None or sv > best["semver"]:
+                    best = {
+                        "semver": sv,
+                        "tag": _format_semver_tag(sv, tname),
+                        "name": "BuildSlateDE %s (%s tag)" % (_format_semver_tag(sv, tname), repo),
+                        "body": "Tagged release %s on %s." % (tname, repo),
+                        "htmlUrl": "https://github.com/%s/releases/tag/%s" % (repo, urllib.parse.quote(tname, safe="")),
+                        "assetUrl": "https://github.com/%s/archive/refs/tags/%s.tar.gz" % (repo, urllib.parse.quote(tname, safe="")),
+                        "checksumUrl": "",
+                        "checksumName": "",
+                        "source": "tag",
+                        "isPrerelease": False,
+                    }
+        elif not any_github_reachable and tag_err:
+            last_http_code = tag_code or last_http_code
+            last_err = tag_err
+
+    # 3. Also check default branch buildslate-de/launcher.py (handles repos updated directly on main without GitHub Releases)
+    if best is None or best["semver"] <= cur_semver:
+        default_branch = "main"
+        repo_meta, meta_code, meta_err = _github_api_get_json(
+            "https://api.github.com/repos/%s" % repo,
+            timeout=8.0,
+        )
+        if meta_code == 200 and isinstance(repo_meta, dict):
+            any_github_reachable = True
+            default_branch = str(repo_meta.get("default_branch") or "main").strip() or "main"
+        elif not any_github_reachable and meta_err:
+            last_http_code = meta_code or last_http_code
+            last_err = meta_err
+
+        branch_cand, _branch_err = _probe_branch_launcher_update(repo, default_branch=default_branch)
+        if branch_cand is not None:
+            any_github_reachable = True
+            if best is None or branch_cand["semver"] > best["semver"]:
+                best = branch_cand
+
+    if not any_github_reachable:
+        if last_http_code == 404:
+            err_msg = "GitHub repository '%s' was not found (404). Check the URL in Settings -> Developer -> GitHub Update Repository." % repo
+        elif last_http_code == 403:
+            err_msg = "GitHub API rate limit reached (403) while checking %s. Try again in a few minutes." % repo
+        else:
+            err_msg = "Could not reach GitHub (%s): %s" % (repo, last_err or "network error")
+        log("Update check failed for %s: %s" % (repo, err_msg))
+        return {
+            "ok": False,
+            "repo": repo,
+            "defaultRepo": DEFAULT_UPDATE_REPO,
+            "isCustomRepo": repo_info["isCustom"],
+            "currentVersion": cur_tag,
+            "latestVersion": cur_tag,
+            "updateAvailable": False,
+            "htmlUrl": repo_url,
+            "error": err_msg,
+        }
+
+    if best is None or best["semver"] < cur_semver:
         latest = cur_tag
-        name = "BuildSlateDE %s (LocalEClown/BuildSlateOS-rebuild)" % cur_tag
-    update_available = _desktop_parse_semver(latest) > _desktop_parse_semver(cur_tag)
+        name = "BuildSlateDE %s (%s)" % (cur_tag, repo)
+        body = "You are running the latest available BuildSlateDE build."
+        url = repo_url
+        asset_url = fallback_asset
+        checksum_url = ""
+        checksum_name = ""
+        source = "none"
+        is_pre = False
+    else:
+        latest = best["tag"]
+        name = best["name"]
+        body = best["body"]
+        url = best["htmlUrl"]
+        asset_url = best["assetUrl"]
+        checksum_url = best["checksumUrl"]
+        checksum_name = best["checksumName"]
+        source = best["source"]
+        is_pre = best["isPrerelease"]
+
+    update_available = _desktop_parse_semver(latest) > cur_semver
     return {
         "ok": True,
+        "repo": repo,
+        "defaultRepo": DEFAULT_UPDATE_REPO,
+        "isCustomRepo": repo_info["isCustom"],
+        "source": source,
+        "isPrerelease": is_pre,
         "currentVersion": cur_tag,
         "latestVersion": latest,
         "updateAvailable": update_available,
@@ -8688,9 +8993,11 @@ _DE_RUNTIME_FILES = (
     "icon.svg",
     "SETUP.txt",
     "install-de.sh",
+    "update-de.sh",
     "install.py",
     "Install Launcher",
     "Install Desktop Environment",
+    "Update Desktop Environment",
 )
 
 
@@ -8727,9 +9034,11 @@ def _chmod_de_tree_exec(target_dir):
     for rel in (
         "launcher.py",
         "install-de.sh",
+        "update-de.sh",
         "install.py",
         "Install Launcher",
         "Install Desktop Environment",
+        "Update Desktop Environment",
         "session/buildslate-de-session",
         "session/buildslate-de-inner",
         "session/buildslate-de-shell.py",
@@ -9058,14 +9367,18 @@ def _desktop_apply_update(req_body=None):
             return dict(_DE_UPDATE_STATE)
 
     body = req_body if isinstance(req_body, dict) else {}
+    repo = _get_update_repo()["repo"]
+    default_fallback_asset = "https://github.com/%s/archive/refs/heads/main.tar.gz" % repo
     info = _desktop_check_update()
     target_version = str(body.get("latestVersion") or info.get("latestVersion") or ("v" + VERSION))
-    asset_url = str(body.get("assetUrl") or info.get("assetUrl") or "https://github.com/LocalEClown/BuildSlateOS-rebuild/archive/refs/heads/main.tar.gz").strip()
-    if not asset_url.startswith(_ALLOWED_UPDATE_URL_PREFIXES):
-        asset_url = "https://github.com/LocalEClown/BuildSlateOS-rebuild/archive/refs/heads/main.tar.gz"
+    asset_url = str(body.get("assetUrl") or info.get("assetUrl") or default_fallback_asset).strip()
+    if not _is_allowed_update_url(asset_url, repo=repo):
+        asset_url = str(info.get("assetUrl") or default_fallback_asset).strip()
+        if not _is_allowed_update_url(asset_url, repo=repo):
+            asset_url = default_fallback_asset
 
     checksum_url = str(body.get("checksumUrl") or info.get("checksumUrl") or "").strip()
-    if checksum_url and not checksum_url.startswith(_ALLOWED_UPDATE_URL_PREFIXES):
+    if checksum_url and not _is_allowed_update_url(checksum_url, repo=repo):
         checksum_url = ""
     allow_unverified = body.get("allowUnverified") is True
     confirmed_sha256 = str(body.get("confirmedSha256") or "").strip().lower()
@@ -9078,7 +9391,7 @@ def _desktop_apply_update(req_body=None):
         progressPct=10,
         downloadedBytes=0,
         totalBytes=0,
-        message="Downloading BuildSlateDE %s from LocalEClown/BuildSlateOS-rebuild…" % target_version,
+        message="Downloading BuildSlateDE %s from %s…" % (target_version, repo),
         error="",
         latestVersion=target_version,
         assetUrl=asset_url,
@@ -15612,6 +15925,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, **_resolve_install_info()})
         if path == "/api/desktop/session":
             return self._json(200, _desktop_session_info())
+        if path == "/api/desktop/update/config":
+            return self._json(200, {"ok": True, **_get_update_repo()})
         if path == "/api/desktop/update/check":
             return self._json(200, _desktop_check_update())
         if path == "/api/desktop/update/status":
@@ -16239,6 +16554,46 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(code, payload)
         if path == "/api/desktop/displays":
             return self._json(200, _desktop_apply_display(req))
+        if path == "/api/desktop/update/config":
+            raw_repo = req.get("repo")
+            if raw_repo is None:
+                raw_repo = req.get("updateRepo")
+            if raw_repo is None or not isinstance(raw_repo, str):
+                return self._json(400, {"ok": False, "error": "repo must be a string"})
+            cleaned = raw_repo.strip()
+            if not cleaned or cleaned.lower() in ("default", "reset"):
+                norm_repo = ""
+            else:
+                try:
+                    norm_repo = _normalize_github_repo(cleaned)
+                except ValueError as e:
+                    return self._json(400, {"ok": False, "error": str(e)})
+            def _save_update_repo(d):
+                de = d.get("desktop_env")
+                if not isinstance(de, dict):
+                    de = {}
+                if norm_repo and norm_repo.lower() != DEFAULT_UPDATE_REPO.lower():
+                    de["updateRepo"] = norm_repo
+                else:
+                    de.pop("updateRepo", None)
+                d["desktop_env"] = de
+            try:
+                update_user_config(_save_update_repo)
+            except (ValueError, OSError) as e:
+                return self._json(500, {"ok": False, "error": str(e)})
+            info = _get_update_repo()
+            with _DE_UPDATE_LOCK:
+                if not _DE_UPDATE_STATE.get("running"):
+                    _DE_UPDATE_STATE["stage"] = "idle"
+                    _DE_UPDATE_STATE["message"] = ""
+                    _DE_UPDATE_STATE["error"] = ""
+            msg = (
+                "Update repository set to %s." % info["repo"]
+                if info["isCustom"]
+                else "Update repository reset to default (%s)." % info["repo"]
+            )
+            log("[update-config]", msg)
+            return self._json(200, {"ok": True, "message": msg, **info})
         if path == "/api/desktop/update/apply":
             return self._json(200, _desktop_apply_update(req))
 

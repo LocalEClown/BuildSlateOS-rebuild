@@ -93,7 +93,7 @@
       <div class="panel-head">
         <div>
           <h2 id="settings-heading">Settings</h2>
-          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.22</p>
+          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.23</p>
         </div>
         <div class="panel-head-acts">
           <button type="button" id="settings-to-modern-btn" class="ed-mini">SteamOS View</button>
@@ -115,7 +115,7 @@
       <aside class="s2-sidebar" aria-label="Settings categories">
         <div class="s2-brand">
           <h2 id="s2-heading">Settings</h2>
-          <span class="s2-ver tabular" id="s2-version-badge">v0.7.22</span>
+          <span class="s2-ver tabular" id="s2-version-badge">v0.7.23</span>
         </div>
         <nav id="s2-nav" class="s2-nav" role="tablist"></nav>
         <div id="s2-anim-preview" class="s2-anim-preview hidden" aria-label="Animation preview">
@@ -898,6 +898,33 @@
     </div>
   </div>
 
+  <!-- Developer Mode: GitHub Update Repository Modal -->
+  <div id="update-repo-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="update-repo-title">
+    <div class="panel devmode-panel helper-setup-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="update-repo-title">GitHub Update Repository</h2>
+          <p class="settings-sub" id="update-repo-sub">Choose which GitHub repository BuildSlateDE checks for releases, tags, and branch updates. Only github.com repositories are allowed.</p>
+        </div>
+        <button type="button" id="update-repo-close-btn" class="ed-mini">Close (B)</button>
+      </div>
+      <div id="update-repo-status-box" class="helper-status-box">Loading GitHub update repository…</div>
+      <div class="helper-step-row helper-step-col">
+        <div class="helper-form-grid">
+          <label class="helper-field" style="grid-column: 1 / -1;">
+            <span>GitHub Repository (owner/repo or https://github.com/owner/repo)</span>
+            <input id="update-repo-input" type="text" placeholder="LocalEClown/BuildSlateOS-rebuild (press A for On-Screen Keyboard)" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div class="devmode-acts">
+          <button type="button" id="update-repo-reset-btn" class="ed-btn">Reset Default</button>
+          <button type="button" id="update-repo-save-btn" class="ed-btn">Save Repo</button>
+          <button type="button" id="update-repo-save-check-btn" class="ed-btn primary">Save &amp; Check Updates</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Standalone Controller Input Service (buildslate-input) Self-Check Modal -->
   <div id="input-selfcheck-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="input-selfcheck-title">
     <div class="panel devmode-panel helper-setup-panel input-selfcheck-panel">
@@ -1155,7 +1182,7 @@
       <aside class="s2-sidebar" aria-label="Desktop system categories">
         <div class="s2-brand">
           <h2 id="de-hub-heading">Control Center</h2>
-          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.22</span>
+          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.23</span>
         </div>
         <nav id="de-hub-nav" class="s2-nav" role="tablist"></nav>
         <div class="s2-sidebar-foot">

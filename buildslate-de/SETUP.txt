@@ -1,11 +1,13 @@
-COUCH DE v0.7.22  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.23  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.22-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.23-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
    (Pass --autologin=$USER for instant boot straight into BuildSlateDE on SDDM/GDM.)
+   Already installed? Double-click "Update Desktop Environment" (or run ./update-de.sh)
+   right next to the installer to update in place without uninstalling or touching ~/.config!
 3. Log out of your current desktop. At your Linux login screen (SDDM / GDM / LightDM),
    select "BuildSlateDE (Wayland)" (or "BuildSlateDE (X11 Fallback)" if Xorg is installed) and sign in!
    Run `buildslate-de-session --check` anytime to verify your Wayland/X11 stack.
@@ -22,6 +24,11 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.23 — DEVELOPER MODE GITHUB REPO SETTING, FIXED GITHUB UPDATE DETECTION & IN-PLACE UPDATER
+- Configurable GitHub Update Repository (Developer Mode): enable Developer Mode in Settings -> Developer -> GitHub Update Repository to view or change the GitHub repo (owner/repo or https://github.com/owner/repo) with Reset Default and Save & Check Updates.
+- Reliable GitHub Update Discovery: fixed silent failures where `/releases/latest` 404s or timeouts reported "Up to date". Now checks published Releases (including pre-releases and non-standard tag names), Git tags, and the repository's default branch `buildslate-de/launcher.py`, and surfaces real GitHub errors clearly.
+- In-Place Desktop Environment Updater Next to the Installer: added `Update Desktop Environment` and `update-de.sh` right beside `Install Desktop Environment` / `install-de.sh` so you can upgrade existing System (`/opt/buildslate-de`) and App-Mode installs in place with automatic `.prev` backup and zero uninstalling or settings loss (plus `--online` / `--check` support).
 
 NEW IN v0.7.22 — STEP 3B FIXES: GUIDE BUTTON, POST-GAME OWNERSHIP RECOVERY & LIVE SELF-CHECK
 - Guide Button Fix: aligned `guide_sync` SSE event fields (`open`/`guideOpen`, `seq`/`guideToggleSeq`, `nativeGuideLayer`) so pressing Guide reliably opens and closes the Quick Guide drawer in launcher menus and over games without getting stuck.

@@ -1,4 +1,4 @@
-/* BuildSlateDE v0.7.22 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.23 — Native Linux Desktop Environment Shell Controller
  * Control Center mirrors Settings 2's exact 3-pane layout, card UI, and
  * controller/keyboard state machine (nav <-> nav-foot <-> cards <-> editing),
  * plus SHA-256 verified in-app GitHub update launch + session relogin/restart.
@@ -76,8 +76,44 @@
   };
 
   function currentVersion() {
-    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.22";
+    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.23";
     return String(raw).replace(/^v/i, "");
+  }
+
+  function currentUpdateRepo() {
+    return String(
+      (state.updateInfo && state.updateInfo.repo)
+      || (state.session && state.session.updateRepo)
+      || "LocalEClown/BuildSlateOS-rebuild"
+    );
+  }
+
+  function getUpdateRepoInfo() {
+    const repo = currentUpdateRepo();
+    const defaultRepo = String((state.session && state.session.defaultUpdateRepo) || "LocalEClown/BuildSlateOS-rebuild");
+    return {
+      repo,
+      defaultRepo,
+      isCustom: repo.toLowerCase() !== defaultRepo.toLowerCase(),
+      repoUrl: `https://github.com/${repo}`,
+    };
+  }
+
+  async function setUpdateRepo(repoStr) {
+    const r = await apiPost("/api/desktop/update/config", { repo: String(repoStr ?? "") });
+    if (r.ok && r.data && r.data.ok) {
+      if (!state.session) state.session = {};
+      state.session.updateRepo = r.data.repo || "LocalEClown/BuildSlateOS-rebuild";
+      state.session.defaultUpdateRepo = r.data.defaultRepo || "LocalEClown/BuildSlateOS-rebuild";
+      state.session.updateRepoCustom = Boolean(r.data.isCustom);
+      state.updateInfo = null;
+      if (!state.updateStatus || !state.updateStatus.running) {
+        state.updateStatus = null;
+      }
+      notifyUpdateChange();
+      return { ok: true, data: r.data };
+    }
+    return { ok: false, error: (r.data && r.data.error) || "Could not update GitHub repository" };
   }
 
   function escHtml(str) {
@@ -288,7 +324,7 @@
   }
 
   function getUpdateCardUiState() {
-    const ver = String(currentVersion() || "0.7.22").replace(/^v/i, "");
+    const ver = String(currentVersion() || "0.7.23").replace(/^v/i, "");
     const curTag = `v${ver}`;
     const upd = state.updateInfo || null;
     const ust = state.updateStatus || null;
@@ -374,13 +410,14 @@
       };
     }
 
-    let desc = `Installed: ${curTag} · Repository: LocalEClown/BuildSlateOS-rebuild`;
+    const activeRepo = currentUpdateRepo();
+    let desc = `Installed: ${curTag} · Repository: ${activeRepo}`;
     if (stage === "error" && ust && (ust.error || ust.message)) {
       desc = String(ust.error || ust.message);
     } else if (ust && ust.message) {
       desc = String(ust.message);
     } else if (upd) {
-      desc = `Up to date: ${upd.latestVersion || curTag} (Installed: ${upd.currentVersion || curTag})`;
+      desc = `Up to date: ${upd.latestVersion || curTag} (Installed: ${upd.currentVersion || curTag} · ${activeRepo})`;
     }
 
     return {
@@ -419,7 +456,7 @@
 
   function getRollbackInfo() {
     const s = state.session || {};
-    const runningVer = String(s.runningVersion || currentVersion() || "0.7.22").replace(/^v/i, "");
+    const runningVer = String(s.runningVersion || currentVersion() || "0.7.23").replace(/^v/i, "");
     const installedVer = String(s.installedVersion || runningVer).replace(/^v/i, "");
     const prevRaw = s.previousVersion ? String(s.previousVersion).replace(/^v/i, "") : "";
     const installType = String(s.installType || (s.isDesktopSession ? "system" : "app"));
@@ -736,25 +773,37 @@
 
   async function checkUpdates() {
     if (state.updateStatus && state.updateStatus.running) return;
+    const activeRepo = currentUpdateRepo();
     state.updateStatus = {
       ok: true,
       running: true,
       stage: "checking",
       progressPct: 15,
-      message: "Checking LocalEClown/BuildSlateOS-rebuild releases on GitHub…",
+      message: `Checking ${activeRepo} on GitHub…`,
     };
     notifyUpdateChange();
     const res = await apiGet("/api/desktop/update/check");
     if (res && res.ok) {
+      if (res.repo && state.session) {
+        state.session.updateRepo = res.repo;
+        state.session.updateRepoCustom = Boolean(res.isCustomRepo);
+      }
       state.updateInfo = res;
+      const srcLabel = res.source === "branch"
+        ? " (main branch)"
+        : res.source === "tag"
+          ? " (git tag)"
+          : res.isPrerelease
+            ? " (pre-release)"
+            : "";
       state.updateStatus = {
         ok: true,
         running: false,
         stage: "checked",
         progressPct: 0,
         message: res.updateAvailable
-          ? `New release ${res.latestVersion} is ready (Installed: ${res.currentVersion})`
-          : `Up to date: ${res.latestVersion} (Current: ${res.currentVersion})`,
+          ? `New release ${res.latestVersion}${srcLabel} is ready from ${res.repo || activeRepo} (Installed: ${res.currentVersion})`
+          : `Up to date: ${res.latestVersion} (Current: ${res.currentVersion} · ${res.repo || activeRepo})`,
       };
       state.hooks.toast(
         res.updateAvailable
@@ -762,7 +811,8 @@
           : `Up to date (${res.latestVersion})`
       );
     } else {
-      const errText = (res && res.error) || "Could not reach GitHub update server";
+      const errText = (res && res.error) || `Could not reach GitHub (${activeRepo})`;
+      state.updateInfo = null;
       state.updateStatus = {
         ok: false,
         running: false,
@@ -782,6 +832,7 @@
     const assetUrl = String((opts && opts.assetUrl) || (state.updateInfo && state.updateInfo.assetUrl) || "");
     const checksumUrl = String((opts && opts.checksumUrl) || (state.updateInfo && state.updateInfo.checksumUrl) || "");
     const latestVersion = String((opts && opts.latestVersion) || (state.updateInfo && state.updateInfo.latestVersion) || `v${currentVersion()}`);
+    const activeRepo = currentUpdateRepo();
 
     state.updateStatus = {
       ok: true,
@@ -791,7 +842,7 @@
       latestVersion,
       message: allowUnverified
         ? "Installing unverified release (confirmed by user)…"
-        : "Launching SHA-256 verified update from LocalEClown/BuildSlateOS-rebuild…",
+        : `Launching SHA-256 verified update from ${activeRepo}…`,
     };
     notifyUpdateChange();
     state.hooks.toast(allowUnverified ? "Installing release without checksum…" : "Downloading & verifying BuildSlateDE update…");
@@ -937,7 +988,7 @@
       const rbUi = getRollbackCardUiState();
       const cards = [
         {
-          sectionHeader: "System Update (LocalEClown/BuildSlateOS-rebuild)",
+          sectionHeader: `System Update (${currentUpdateRepo()})`,
           label: updUi.label,
           desc: updUi.desc,
           progressPct: updUi.progressPct,
@@ -2662,6 +2713,8 @@
     showNotifPopup,
     checkUpdates,
     launchUpdate,
+    getUpdateRepoInfo,
+    setUpdateRepo,
     getUpdateCardUiState,
     getSecurityCardUiState,
     getRollbackInfo,

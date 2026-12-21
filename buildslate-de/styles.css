@@ -6486,6 +6486,8 @@ body.settings-over-modal #settings2 {
   z-index: 10030;
 }
 #steamcmd-modal,
+#sgdb-key-modal,
+#update-repo-modal,
 #vpn-setup-modal,
 #input-selfcheck-modal {
   z-index: 10020;
