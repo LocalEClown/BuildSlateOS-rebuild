@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.37"
+VERSION = "0.7.38"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -16905,11 +16905,11 @@ class Handler(BaseHTTPRequestHandler):
                 _ui_cfg = (load_config().get("ui") or {})
                 gside = str(_ui_cfg.get("guideSide") or "right").strip().lower()
                 ui_scale_pref = str(_ui_cfg.get("uiScale") or "auto").strip().lower()
-                guide_scale_pref = str(_ui_cfg.get("guideScale") or "auto").strip().lower()
+                guide_scale_pref = "0.55"
             except Exception:
                 gside = "right"
                 ui_scale_pref = "auto"
-                guide_scale_pref = "auto"
+                guide_scale_pref = "0.55"
             return self._json(200, {
                 "ok": True,
                 "running": _has_active_launch_session(),
@@ -16920,7 +16920,7 @@ class Handler(BaseHTTPRequestHandler):
                 "guideOpen": gopen,
                 "guideSide": "left" if gside == "left" else "right",
                 "uiScale": ui_scale_pref or "auto",
-                "guideScale": guide_scale_pref or "auto",
+                "guideScale": guide_scale_pref,
                 "shellMetrics": shell_metrics,
                 "nativeGuideLayer": _effective_native_guide_layer(),
                 "osdBanner": osd_obj,
@@ -17740,8 +17740,8 @@ class Handler(BaseHTTPRequestHandler):
                 sw = max(320, min(16384, int(req.get("screenW") or 0)))
                 sh = max(240, min(16384, int(req.get("screenH") or 0)))
                 sc = round(max(0.5, min(1.5, float(req.get("scale") or 0.85))), 2)
-                dw = int(req.get("drawerWidthPx") or round(490.0 * sc))
-                dw = max(280, min(int(round(sw * 0.95)), dw))
+                dw = int(req.get("drawerWidthPx") or round(440.0 * 0.55))
+                dw = max(200, min(int(round(sw * 0.95)), dw))
                 with _active_lock:
                     _SHELL_METRICS.clear()
                     _SHELL_METRICS.update({"screenW": sw, "screenH": sh, "scale": sc, "drawerWidthPx": dw})
@@ -17752,12 +17752,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/desktop/guide-scale":
             try:
-                raw_gs = str(req.get("guideScale") or "auto").strip().lower()
-                if raw_gs in ("", "auto"):
-                    norm_gs = "auto"
-                else:
-                    val_gs = max(0.40, min(1.25, float(raw_gs)))
-                    norm_gs = "%.2f" % val_gs
+                norm_gs = "0.55"
 
                 def save_gs(d):
                     u = d.get("ui") if isinstance(d.get("ui"), dict) else {}

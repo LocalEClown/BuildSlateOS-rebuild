@@ -351,7 +351,7 @@ class _BackendPoller:
         self.guide_seq = 0
         self.guide_side = "right"
         self.ui_scale = "auto"
-        self.guide_scale = "auto"
+        self.guide_scale = "0.55"
         self.shell_metrics = None
         self.osd_text = ""
         self.osd_until = 0.0
@@ -404,8 +404,8 @@ class _BackendPoller:
                         self.guide_side = "left" if gs == "left" else "right"
                         us = str(ls.get("uiScale") or "auto").strip().lower()
                         self.ui_scale = us or "auto"
-                        gsc = str(ls.get("guideScale") or "auto").strip().lower()
-                        self.guide_scale = gsc or "auto"
+                        gsc = str(ls.get("guideScale") or "0.55").strip().lower()
+                        self.guide_scale = gsc or "0.55"
                         sm = ls.get("shellMetrics")
                         self.shell_metrics = dict(sm) if isinstance(sm, dict) else None
                         osd = ls.get("osdBanner")
@@ -450,7 +450,7 @@ class _BackendPoller:
 
     def get_guide_scale(self) -> str:
         with self.lock:
-            return str(self.guide_scale or "auto")
+            return str(self.guide_scale or "0.55")
 
     def get_shell_metrics(self):
         with self.lock:
@@ -473,54 +473,65 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
     Gtk4LayerShell.set_margin(win, edge.RIGHT, 14 if right else 0)
 
 
-def _compute_drawer_metrics(mon_w: int, mon_h: int, ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "auto"):
-    """Compute steady drawer width (base UI scale) and independent WebKit zoom level (guideScale)."""
+LOCKED_GUIDE_SCALE = 0.55
+GUIDE_BASE_CSS_WIDTH = 440.0
+GUIDE_MIN_DRAWER_WIDTH = 200
+GUIDE_SLIDE_DURATION_MS = 240
+GUIDE_SLIDE_IN_SETTLE_MS = 115
+
+
+def plan_guide_reveal_timing(was_mapped: bool, duration_ms: int = GUIDE_SLIDE_DURATION_MS) -> dict:
+    """Wait briefly after mapping an unmapped Wayland layer surface so KWin fade & WebKit paint finish off-screen before sliding in."""
+    dur = max(120, min(600, int(duration_ms or GUIDE_SLIDE_DURATION_MS)))
+    delay_ms = 0 if was_mapped else GUIDE_SLIDE_IN_SETTLE_MS
+    return {
+        "delay_ms": delay_ms,
+        "duration_ms": dur,
+        "post_reveal_focus_ms": delay_ms + dur + 30,
+    }
+
+
+def _compute_drawer_metrics(mon_w: int, mon_h: int, ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "0.55"):
+    """Compute proportional narrower drawer width (440px CSS * guideScale) and locked WebKit zoom level (0.55x)."""
     w = int(mon_w) if mon_w and mon_w > 300 else 1920
     h = int(mon_h) if mon_h and mon_h > 200 else 1080
-    drawer_w = None
     use_h = h
-    base_scale = None
+    sw_for_limit = w
+    dw_hint = 0
     if isinstance(shell_metrics, dict):
         try:
             sw = int(shell_metrics.get("screenW") or 0)
             sh = int(shell_metrics.get("screenH") or 0)
-            sc = float(shell_metrics.get("scale") or 0)
-            dw = int(shell_metrics.get("drawerWidthPx") or 0)
-            if sw >= 320 and sh >= 240 and 0.5 <= sc <= 1.5:
-                base_scale = round(sc, 2)
-                drawer_w = dw if (280 <= dw <= int(round(sw * 0.95))) else max(280, min(int(round(490.0 * base_scale)), int(round(sw * 0.92))))
-                use_h = h if (mon_h and mon_h > 200) else sh
+            dw_hint = int(shell_metrics.get("drawerWidthPx") or 0)
+            if sw >= 320 and sh >= 240:
+                sw_for_limit = sw
+                if not (mon_h and mon_h > 200):
+                    use_h = sh
         except Exception:
-            base_scale = None
-            drawer_w = None
-    if base_scale is None:
-        mode_str = str(ui_scale_pref or "auto").strip().lower()
-        if mode_str and mode_str != "auto":
-            try:
-                parsed = float(mode_str)
-                if 0.5 <= parsed <= 1.5:
-                    base_scale = round(parsed, 2)
-            except Exception:
-                base_scale = None
-    if base_scale is None:
-        ratio = min(w / 1920.0, h / 1080.0)
-        base_scale = round(max(0.55, min(0.95, 0.45 + 0.4 * ratio)), 2)
-    if drawer_w is None:
-        drawer_w = max(280, min(int(round(490.0 * base_scale)), int(round(w * 0.92))))
+            dw_hint = 0
 
-    guide_zoom = base_scale
-    g_str = str(guide_scale_pref or "auto").strip().lower()
-    if g_str and g_str != "auto":
+    guide_zoom = LOCKED_GUIDE_SCALE
+    g_str = str(guide_scale_pref or "").strip().lower()
+    if g_str and g_str not in ("auto", "default"):
         try:
             parsed_g = float(g_str)
             if 0.4 <= parsed_g <= 1.25:
                 guide_zoom = round(parsed_g, 2)
         except Exception:
             pass
+
+    target_w = max(
+        GUIDE_MIN_DRAWER_WIDTH,
+        min(int(round(GUIDE_BASE_CSS_WIDTH * guide_zoom)), int(round(sw_for_limit * 0.92))),
+    )
+    if GUIDE_MIN_DRAWER_WIDTH <= dw_hint <= int(round(sw_for_limit * 0.95)) and abs(dw_hint - target_w) <= 8:
+        drawer_w = dw_hint
+    else:
+        drawer_w = target_w
     return drawer_w, use_h, guide_zoom
 
 
-def _compute_gtk4_drawer_geometry(Gdk, ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "auto"):
+def _compute_gtk4_drawer_geometry(Gdk, ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "0.55"):
     """Compute steady .guide-drawer width, monitor height, and WebKit zoom level."""
     mon_w, mon_h = 1920, 1080
     try:
@@ -547,10 +558,10 @@ def _compute_gtk4_drawer_geometry(Gdk, ui_scale_pref: str = "auto", shell_metric
 
 def _guide_metrics_js(drawer_w: int, mon_h: int, scale: float, shell_metrics=None) -> str:
     sm = shell_metrics if isinstance(shell_metrics, dict) else {}
-    base_sc = float(sm.get("scale") or scale or 0.85)
+    base_sc = float(sm.get("scale") or scale or LOCKED_GUIDE_SCALE)
     payload = {
         "scale": round(base_sc, 2),
-        "guideScale": round(float(scale or base_sc or 0.85), 2),
+        "guideScale": round(float(scale or LOCKED_GUIDE_SCALE), 2),
         "drawerWidthPx": int(drawer_w),
         "screenW": int(sm.get("screenW") or 0),
         "screenH": int(sm.get("screenH") or mon_h or 1080),
@@ -757,14 +768,14 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             except Exception:
                 pass
             try:
-                guide_wv.set_zoom_level(float(init_drawer_zoom or 0.85))
+                guide_wv.set_zoom_level(float(init_drawer_zoom or LOCKED_GUIDE_SCALE))
             except Exception:
                 pass
 
             def _on_guide_load_changed(wv, load_event):
                 try:
                     if load_event in (WebKit.LoadEvent.COMMITTED, WebKit.LoadEvent.FINISHED):
-                        wv.set_zoom_level(float(state["guide_zoom"] or 0.85))
+                        wv.set_zoom_level(float(state["guide_zoom"] or LOCKED_GUIDE_SCALE))
                     if load_event == WebKit.LoadEvent.FINISHED:
                         dw_cur, mh_cur, dz_cur = state["guide_size"][0], state["guide_size"][1], state["guide_zoom"]
                         extra_js = "window.__onGuideLayerShown && window.__onGuideLayerShown();" if state["guide_vis"] else ""
@@ -904,26 +915,30 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     kb_name = plan_guide_layer_keyboard_mode(True)
                     kb_mode = getattr(Gtk4LayerShell.KeyboardMode, kb_name, Gtk4LayerShell.KeyboardMode.ON_DEMAND)
                     Gtk4LayerShell.set_keyboard_mode(guide_win, kb_mode)
+                    focus_delay_ms = 270
                     if guide_rev is not None:
                         was_mapped = bool(guide_win.get_visible())
+                        timing = plan_guide_reveal_timing(was_mapped=was_mapped)
+                        focus_delay_ms = timing["post_reveal_focus_ms"]
                         if not was_mapped:
                             guide_rev.set_transition_duration(0)
                             guide_rev.set_reveal_child(False)
-                            guide_rev.set_transition_duration(240)
+                            guide_rev.set_transition_duration(timing["duration_ms"])
                             guide_win.set_visible(True)
-                            def _begin_slide_in(_gen=anim_gen):
+                            def _begin_slide_in(_gen=anim_gen, _dur=timing["duration_ms"]):
                                 if state["guide_anim_gen"] == _gen and state["guide_vis"] and guide_rev is not None:
+                                    guide_rev.set_transition_duration(_dur)
                                     guide_rev.set_reveal_child(True)
                                 return False
-                            GLib.timeout_add(16, _begin_slide_in)
+                            GLib.timeout_add(timing["delay_ms"], _begin_slide_in)
                         else:
-                            guide_rev.set_transition_duration(240)
+                            guide_rev.set_transition_duration(timing["duration_ms"])
                             guide_rev.set_reveal_child(True)
                     else:
                         guide_win.set_visible(True)
                     if guide_wv is not None:
                         try:
-                            guide_wv.set_zoom_level(float(dz or 0.85))
+                            guide_wv.set_zoom_level(float(dz or LOCKED_GUIDE_SCALE))
                             guide_wv.evaluate_javascript(
                                 "window.__NATIVE_GUIDE_ZOOM__=true;" + _guide_metrics_js(dw, mh, dz, sm) + "window.__onGuideLayerShown && window.__onGuideLayerShown();",
                                 -1, None, None, None, None, None,
@@ -941,7 +956,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                                 except Exception:
                                     pass
                             return False
-                        GLib.timeout_add(275, _post_reveal_focus)
+                        GLib.timeout_add(focus_delay_ms, _post_reveal_focus)
                 elif g_open and state["guide_vis"]:
                     sm = poller.get_shell_metrics()
                     dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk, poller.get_ui_scale(), shell_metrics=sm, guide_scale_pref=poller.get_guide_scale())
@@ -951,7 +966,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         guide_win.set_size_request(dw, -1)
                         if guide_wv is not None:
                             guide_wv.set_size_request(dw, -1)
-                    if abs(float(dz) - float(state["guide_zoom"] or 0.85)) >= 0.005:
+                    if abs(float(dz) - float(state["guide_zoom"] or LOCKED_GUIDE_SCALE)) >= 0.005:
                         state["guide_zoom"] = dz
                         if guide_wv is not None:
                             try:
@@ -1158,7 +1173,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     hud_win.connect("realize", _make_ct)
     hud_win.connect("size-allocate", lambda *_: (_make_ct(), _apply_gtk3_pos(state["pos"])))
 
-    def _compute_gtk3_drawer_geometry(ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "auto"):
+    def _compute_gtk3_drawer_geometry(ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "0.55"):
         mon_w, mon_h = 1920, 1080
         try:
             disp = Gdk.Display.get_default()
@@ -1233,14 +1248,14 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         rgba_bg.parse("#0f131c")
         try:
             gwv.set_background_color(rgba_bg)
-            gwv.set_zoom_level(float(init_g3_zoom or 0.85))
+            gwv.set_zoom_level(float(init_g3_zoom or LOCKED_GUIDE_SCALE))
         except Exception:
             pass
         try:
             gwv.connect(
                 "load-changed",
                 lambda wv, ev: (
-                    wv.set_zoom_level(float(state["guide_zoom"] or 0.85))
+                    wv.set_zoom_level(float(state["guide_zoom"] or LOCKED_GUIDE_SCALE))
                     if ev in (WebKit2.LoadEvent.COMMITTED, WebKit2.LoadEvent.FINISHED) else None,
                     wv.run_javascript(
                         "window.__NATIVE_GUIDE_ZOOM__=true;"
@@ -1356,26 +1371,30 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 kb_name3 = plan_guide_layer_keyboard_mode(True)
                 kb_mode3 = getattr(GtkLayerShell.KeyboardMode, kb_name3, GtkLayerShell.KeyboardMode.ON_DEMAND)
                 GtkLayerShell.set_keyboard_mode(guide_win, kb_mode3)
+                focus_delay3 = 270
                 if grev is not None:
                     was_mapped = bool(guide_win.get_visible())
+                    timing3 = plan_guide_reveal_timing(was_mapped=was_mapped)
+                    focus_delay3 = timing3["post_reveal_focus_ms"]
                     if not was_mapped:
                         grev.set_transition_duration(0)
                         grev.set_reveal_child(False)
-                        grev.set_transition_duration(240)
+                        grev.set_transition_duration(timing3["duration_ms"])
                         guide_win.show_all()
-                        def _begin_slide3(_gen=anim_gen):
+                        def _begin_slide3(_gen=anim_gen, _dur=timing3["duration_ms"]):
                             if state["guide_anim_gen"] == _gen and state["guide_vis"] and grev is not None:
+                                grev.set_transition_duration(_dur)
                                 grev.set_reveal_child(True)
                             return False
-                        GLib.timeout_add(16, _begin_slide3)
+                        GLib.timeout_add(timing3["delay_ms"], _begin_slide3)
                     else:
-                        grev.set_transition_duration(240)
+                        grev.set_transition_duration(timing3["duration_ms"])
                         grev.set_reveal_child(True)
                 else:
                     guide_win.show_all()
                 if gwv is not None:
                     try:
-                        gwv.set_zoom_level(float(dz3 or 0.85))
+                        gwv.set_zoom_level(float(dz3 or LOCKED_GUIDE_SCALE))
                         gwv.run_javascript("window.__NATIVE_GUIDE_ZOOM__=true;" + _guide_metrics_js(dw3, mh3, dz3, sm3) + "window.__onGuideLayerShown && window.__onGuideLayerShown();", None, None, None)
                     except Exception:
                         pass
@@ -1390,7 +1409,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                             except Exception:
                                 pass
                         return False
-                    GLib.timeout_add(275, _post_reveal_focus3)
+                    GLib.timeout_add(focus_delay3, _post_reveal_focus3)
             elif g_open and state["guide_vis"]:
                 sm3 = poller.get_shell_metrics()
                 dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(poller.get_ui_scale(), shell_metrics=sm3, guide_scale_pref=poller.get_guide_scale())
@@ -1400,7 +1419,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     guide_win.set_size_request(dw3, -1)
                     if gwv is not None:
                         gwv.set_size_request(dw3, -1)
-                if abs(float(dz3) - float(state["guide_zoom"] or 0.85)) >= 0.005:
+                if abs(float(dz3) - float(state["guide_zoom"] or LOCKED_GUIDE_SCALE)) >= 0.005:
                     state["guide_zoom"] = dz3
                     if gwv is not None:
                         try:

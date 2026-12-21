@@ -1,7 +1,7 @@
-COUCH DE v0.7.37  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.38  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.37-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.38-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,10 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.38 — LOCKED 0.55x NARROWER QUICK GUIDE BAR & SMOOTH EDGE SLIDE-IN
+- Locked 0.55x Scale & Narrower Quick Guide Drawer: removed the temporary Guide Bar Scale slider, locked Quick Guide scale cleanly to 0.55x, tightened the base CSS drawer width from 490px to 440px with balanced padding, and fixed drawer width calculation across both the Wayland overlay and fallback launcher so the physical bar scales proportionally to a sleek 242px on 1080p instead of staying stretched at 417px.
+- Smooth Symmetric Slide-In Animation: added a compositor/WebKit settle phase after mapping the unmapped Wayland layer surface (`plan_guide_reveal_timing`) so KWin's initial surface fade and 0.55x WebKit layout finish off-screen before `Gtk.Revealer` glides cleanly in from the edge (matching slide-out), and upgraded the fallback DOM overlay to use `translate3d(±100%, 0, 0)` pre-frame staging (`guide-anim-prep` / `guide-anim-out`).
 
 NEW IN v0.7.37 — ZERO-FLASH QUICK GUIDE OVERLAY, INPUT LOCKUP FIX & INSTALLED VERSION SELF-CHECK
 - Eliminated ~200ms Black Screen Flash on Guide Button Press: switched the Wayland layer-shell Quick Guide keyboard mode from `KeyboardMode.EXCLUSIVE` to `KeyboardMode.ON_DEMAND` (and deferred focus acquisition until reveal) so KDE `kwin_wayland` never tears down compositor direct-scanout or locks desktop seats; made GTK4/GTK3 shell raise/fullscreen state and KWin layering scripts idempotent (stopping redundant `fullScreen`/`keepAbove` toggles); excluded overlay windows from active-window capture; and avoided double WM focus bounces when toggling Quick Guide over Home or games.

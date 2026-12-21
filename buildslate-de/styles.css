@@ -2322,7 +2322,15 @@ body.launching-mode #dock {
   background: rgba(5, 7, 12, 0.76);
   display: flex;
   justify-content: flex-end;
-  transition: opacity .22s ease;
+  opacity: 1;
+  transition: opacity .24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.guide-overlay.guide-anim-prep,
+.guide-overlay.guide-anim-out {
+  opacity: 0;
+}
+.guide-overlay.guide-anim-out {
+  pointer-events: none;
 }
 .guide-overlay.hidden {
   display: none !important;
@@ -2372,7 +2380,7 @@ body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   box-shadow: inset -2px 0 24px color-mix(in srgb, var(--accent2) 14%, transparent) !important;
 }
 .guide-drawer {
-  width: min(490px, 92vw);
+  width: min(440px, 92vw);
   height: 100%;
   background: var(--panel);
   border-left: 2px solid color-mix(in srgb, var(--accent2) 60%, var(--accent));
@@ -2381,18 +2389,21 @@ body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   flex-direction: column;
   padding: 0;
   overflow: hidden;
-  transform: translateX(0);
-  transition: transform .25s cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  transition: transform .24s cubic-bezier(0.16, 1, 0.3, 1);
 }
-.guide-overlay.hidden .guide-drawer {
-  transform: translateX(100%);
+.guide-overlay.hidden .guide-drawer,
+.guide-overlay.guide-anim-prep .guide-drawer,
+.guide-overlay.guide-anim-out .guide-drawer {
+  transform: translate3d(100%, 0, 0);
 }
 .guide-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 14px;
-  padding: 24px 28px 18px;
+  gap: 12px;
+  padding: 20px 20px 16px;
   border-bottom: 1.5px solid color-mix(in srgb, var(--accent2) 45%, var(--glass-b));
   flex: none;
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--panel)), color-mix(in srgb, var(--accent2) 18%, var(--panel)));
@@ -2405,7 +2416,7 @@ body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   min-width: 0;
 }
 .guide-head h2 {
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--fg);
 }
@@ -2419,8 +2430,8 @@ body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 18px 28px 30px;
-  scroll-padding-block: 18px;
+  padding: 16px 20px 26px;
+  scroll-padding-block: 16px;
 }
 .guide-view {
   display: flex;
@@ -2590,20 +2601,12 @@ body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
 }
 .guide-row input[type="range"] {
   flex: 1;
-  max-width: 180px;
+  max-width: 152px;
   accent-color: var(--accent2);
-}
-.guide-scale-val {
-  flex: none;
-  min-width: 78px;
-  text-align: right;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--accent);
 }
 body:not(.guide-overlay-only) .guide-drawer {
   zoom: var(--guide-rel-zoom, 1);
-  width: min(calc(490px / var(--guide-rel-zoom, 1)), calc(92vw / var(--guide-rel-zoom, 1)));
+  width: min(440px, calc(92vw / var(--guide-rel-zoom, 1)));
 }
 .guide-row select {
   padding: 6px 12px;
@@ -5744,8 +5747,10 @@ body.settings-over-modal #settings2 {
   border-right: 2px solid color-mix(in srgb, var(--accent2) 60%, var(--accent));
   box-shadow: 24px 0 64px rgba(0, 0, 0, 0.7), inset -2px 0 24px color-mix(in srgb, var(--accent2) 14%, transparent);
 }
-.guide-overlay.side-left.hidden .guide-drawer {
-  transform: translateX(-100%);
+.guide-overlay.side-left.hidden .guide-drawer,
+.guide-overlay.side-left.guide-anim-prep .guide-drawer,
+.guide-overlay.side-left.guide-anim-out .guide-drawer {
+  transform: translate3d(-100%, 0, 0);
 }
 .guide-head-acts {
   display: flex;
@@ -5768,7 +5773,7 @@ body.settings-over-modal #settings2 {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
-  padding: 10px 24px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--glass-b);
   background: rgba(255, 255, 255, 0.02);
   flex: none;

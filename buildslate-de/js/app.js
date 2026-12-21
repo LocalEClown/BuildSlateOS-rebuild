@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.37 application runtime */
+/* Main BuildSlateDE v0.7.38 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -639,63 +639,24 @@
   let localGuideScalePushAt = 0;
   let guideScaleSyncTimer = null;
 
+  const LOCKED_GUIDE_SCALE = 0.55;
+  const GUIDE_BASE_CSS_WIDTH = 440;
+  const GUIDE_MIN_DRAWER_PX = 200;
+
   function computeGuideScaleInfo() {
     const baseScale = computeUiScaleValue();
-    const raw = String((ui && ui.guideScale) ?? "auto").trim().toLowerCase();
-    if (raw !== "auto" && raw !== "") {
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed) && parsed >= 0.4 && parsed <= 1.25) {
-        return { isAuto: false, baseScale, scale: Math.round(parsed * 100) / 100 };
-      }
-    }
-    return { isAuto: true, baseScale, scale: baseScale };
+    return { isAuto: false, locked: true, baseScale, scale: LOCKED_GUIDE_SCALE };
   }
 
   function renderGuideScaleControl() {
-    const rangeEl = $("#guide-scale-range");
-    const valEl = $("#guide-scale-val");
-    const resetEl = $("#guide-scale-reset-btn");
-    if (!rangeEl && !valEl && !resetEl) return;
-    const info = computeGuideScaleInfo();
-    const pct = Math.max(40, Math.min(115, Math.round(info.scale * 100)));
-    if (rangeEl) rangeEl.value = String(pct);
-    if (valEl) {
-      valEl.textContent = info.isAuto ? `Auto (${info.scale.toFixed(2)}x)` : `${info.scale.toFixed(2)}x`;
-    }
-    if (resetEl) {
-      resetEl.classList.toggle("primary", info.isAuto);
-    }
+    /* Temporary scale slider removed; Quick Guide is locked at 0.55x. */
   }
 
-  function pushGuideScaleToBackend(rawVal, immediate = false) {
-    if (!(window.LIBRARY && window.LIBRARY.live)) return;
-    clearTimeout(guideScaleSyncTimer);
-    const send = () => {
-      fetch("/api/desktop/guide-scale", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ guideScale: rawVal }),
-      }).catch(() => {});
-    };
-    if (immediate) send();
-    else guideScaleSyncTimer = setTimeout(send, 40);
-  }
-
-  function setGuideScaleSetting(rawVal, opts = {}) {
+  function setGuideScaleSetting(_rawVal, opts = {}) {
     const commit = opts.commit !== false;
-    const s = String(rawVal ?? "auto").trim().toLowerCase();
-    if (s === "auto" || s === "") {
-      ui.guideScale = "auto";
-    } else {
-      const n = Number(s);
-      ui.guideScale = Number.isFinite(n)
-        ? Math.max(0.4, Math.min(1.25, Math.round(n * 100) / 100)).toFixed(2)
-        : "auto";
-    }
+    ui.guideScale = LOCKED_GUIDE_SCALE.toFixed(2);
     localGuideScalePushAt = Date.now();
-    renderGuideScaleControl();
     applyStyles();
-    pushGuideScaleToBackend(ui.guideScale, commit);
     scheduleSave();
     if (commit) {
       persistUiConfig();
@@ -707,8 +668,9 @@
     const sw = Math.max(320, Math.round(Number(window.innerWidth) || 1920));
     const sh = Math.max(240, Math.round(Number(window.innerHeight) || 1080));
     const sc = Math.round(Number(scaleVal || activeUiScale || 0.85) * 100) / 100;
-    const dw = Math.max(280, Math.min(Math.round(490 * sc), Math.round(sw * 0.92)));
-    const sig = `${sw}x${sh}@${sc}:${dw}`;
+    const gScale = computeGuideScaleInfo().scale || LOCKED_GUIDE_SCALE;
+    const dw = Math.max(GUIDE_MIN_DRAWER_PX, Math.min(Math.round(GUIDE_BASE_CSS_WIDTH * gScale), Math.round(sw * 0.92)));
+    const sig = `${sw}x${sh}@${sc}:${gScale}:${dw}`;
     if (sig === lastReportedShellMetricsSig) return;
     lastReportedShellMetricsSig = sig;
     clearTimeout(shellMetricsReportTimer);
@@ -740,7 +702,7 @@
       guideOverlayMetrics.scale = Math.round(sc * 100) / 100;
       changed = true;
     }
-    if (dw >= 280 && dw !== guideOverlayMetrics.drawerWidthPx) {
+    if (dw >= GUIDE_MIN_DRAWER_PX && dw !== guideOverlayMetrics.drawerWidthPx) {
       guideOverlayMetrics.drawerWidthPx = Math.round(dw);
       changed = true;
     }
@@ -7017,12 +6979,9 @@
     if (IS_GUIDE_OVERLAY_ONLY && data.shellMetrics && typeof data.shellMetrics === "object") {
       applyGuideOverlayMetricsPayload(data.shellMetrics);
     }
-    if (typeof data.guideScale === "string" && data.guideScale && (Date.now() - localGuideScalePushAt) > 900) {
-      const nextGs = data.guideScale.trim().toLowerCase();
-      if (nextGs !== String(ui.guideScale || "auto").trim().toLowerCase()) {
-        ui.guideScale = nextGs;
-        applyStyles();
-      }
+    if (ui.guideScale !== "0.55") {
+      ui.guideScale = "0.55";
+      applyStyles();
     }
     lastCanExitFocused = Boolean(data.canExitFocused);
     const mSeq = Number(data.mouseModeSeq) || 0;
@@ -7547,7 +7506,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.37";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.38";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7576,7 +7535,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.37";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.38";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8766,12 +8725,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.37"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.37"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.38"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.38"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.37";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.38";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8786,7 +8745,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.37"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.38"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9227,7 +9186,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.37");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.38");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10084,6 +10043,8 @@
   let guideOpen = false;
   let guideFocusIdx = 0;
   let guideSubView = "main"; // "main" | "tasks" | "custom"
+  let guideAnimTimer = null;
+  let guideAnimGen = 0;
   let guideQuickStatus = {
     muted: false,
     wifi: null,
@@ -11012,7 +10973,7 @@
     const u = getSettingsUpdateUi();
     const verEl = $("#guide-update-ver");
     if (verEl) {
-      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.37").replace(/^v/i, "");
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.38").replace(/^v/i, "");
       verEl.textContent = `v${v}`;
     }
     const titleEl = $("#guide-update-title");
@@ -11591,13 +11552,36 @@
     clearServiceTransientButtons();
     lastGuideToggleAt = Date.now();
     guideOpen = true;
+    const animGen = ++guideAnimGen;
+    if (guideAnimTimer) {
+      clearTimeout(guideAnimTimer);
+      guideAnimTimer = null;
+    }
     const startTab = ["main", "perf", "tasks", "notifs", "custom"].includes(initialTab) ? initialTab : "main";
     guideSubView = startTab;
     guideFocusIdx = 0;
     applyGuideSide();
-    renderGuideScaleControl();
     const ov = $("#guide-overlay");
-    if (ov) ov.classList.remove("hidden");
+    if (ov) {
+      if (!IS_GUIDE_OVERLAY_ONLY) {
+        const wasHidden = ov.classList.contains("hidden");
+        ov.classList.remove("guide-anim-out");
+        if (wasHidden) {
+          ov.classList.add("guide-anim-prep");
+          ov.classList.remove("hidden");
+          void ov.offsetWidth;
+          requestAnimationFrame(() => {
+            if (guideOpen && guideAnimGen === animGen) {
+              ov.classList.remove("guide-anim-prep");
+            }
+          });
+        } else {
+          ov.classList.remove("guide-anim-prep");
+        }
+      } else {
+        ov.classList.remove("hidden", "guide-anim-prep", "guide-anim-out");
+      }
+    }
 
     if (window.LIBRARY && window.LIBRARY.live && !opts.fromBackendSync) {
       fetch("/api/system/guide-layer", {
@@ -11635,11 +11619,24 @@
     clearServiceTransientButtons();
     lastGuideToggleAt = Date.now();
     guideOpen = false;
+    const animGen = ++guideAnimGen;
+    if (guideAnimTimer) {
+      clearTimeout(guideAnimTimer);
+      guideAnimTimer = null;
+    }
     const ov = $("#guide-overlay");
     if (ov) {
       ov.querySelectorAll(".keyfocus").forEach((el) => el.classList.remove("keyfocus"));
-      if (!IS_GUIDE_OVERLAY_ONLY) {
-        ov.classList.add("hidden");
+      if (!IS_GUIDE_OVERLAY_ONLY && !ov.classList.contains("hidden")) {
+        ov.classList.remove("guide-anim-prep");
+        ov.classList.add("guide-anim-out");
+        guideAnimTimer = setTimeout(() => {
+          guideAnimTimer = null;
+          if (!guideOpen && guideAnimGen === animGen) {
+            ov.classList.add("hidden");
+            ov.classList.remove("guide-anim-out");
+          }
+        }, 255);
       }
     }
     syncPerformancePolling();
@@ -13214,7 +13211,7 @@
 
     const verBadge = document.createElement("div");
     verBadge.className = "splash-version-badge tabular";
-    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.37").replace(/^v/i, "");
+    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.38").replace(/^v/i, "");
     verBadge.textContent = `v${splashVer}`;
     el.appendChild(verBadge);
 
@@ -15305,7 +15302,7 @@
       : Boolean(window.LIBRARY && window.LIBRARY.live);
     if (!canStream) return;
     if (IS_GUIDE_OVERLAY_ONLY && (!window.LIBRARY || !window.LIBRARY.live)) {
-      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.37" }, window.LIBRARY || {}, { live: true });
+      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.38" }, window.LIBRARY || {}, { live: true });
     }
     if (inputStreamAbort) {
       try { inputStreamAbort.abort(); } catch (e) {}
@@ -17660,17 +17657,6 @@
       const cfg = ensurePerformanceHudConfig();
       cfg.position = String(ev.target.value || "top-right");
       await syncPerformanceOverlayConfig();
-    });
-    $("#guide-scale-range")?.addEventListener("input", (ev) => {
-      const pct = Math.max(40, Math.min(115, Number(ev.target.value) || 85));
-      setGuideScaleSetting((pct / 100).toFixed(2), { commit: false });
-    });
-    $("#guide-scale-range")?.addEventListener("change", (ev) => {
-      const pct = Math.max(40, Math.min(115, Number(ev.target.value) || 85));
-      setGuideScaleSetting((pct / 100).toFixed(2), { commit: true });
-    });
-    $("#guide-scale-reset-btn")?.addEventListener("click", () => {
-      setGuideScaleSetting("auto", { commit: true });
     });
     $("#perf-level-select")?.addEventListener("change", async (ev) => {
       const cfg = ensurePerformanceHudConfig();

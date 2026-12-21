@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.37 — App-Mode Safe Launcher Wrapper
+# BuildSlateDE v0.7.38 — App-Mode Safe Launcher Wrapper
 # Runs ~/.local/share/buildslate-de/launcher.py with the same 15-second post-update
 # startup watchdog and graphical "Start Previous Version" recovery prompt as DE sessions.
 set -u
