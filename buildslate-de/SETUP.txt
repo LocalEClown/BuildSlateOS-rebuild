@@ -1,7 +1,7 @@
-COUCH DE v0.7.24  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.25  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.24-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.25-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,10 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.25 — GTK4 OVERLAY DAEMON HOLD FIX & IN-APP UPDATE LAYER-SHELL INSTALL
+- Fixed GTK4 Overlay Host Exiting Immediately at Startup: added `gtk_app.hold()`, `set_hide_on_close(True)`, `GLib.unix_signal_add()` signal handling, optional `pycairo` guard, and `hexpand`/`vexpand` on the Guide WebView so `buildslate-de-overlay.py` stays alive permanently on Fedora KDE Plasma 6 Wayland even when both HUD and Guide start hidden — enabling the transparent Quick Guide overlay over apps and the above-fullscreen Performance HUD.
+- In-App GitHub Update Layer-Shell Auto-Install & Self-Healing: `install-de.sh` now installs missing `gtk4-layer-shell` / `gtk-layer-shell` / `python3-cairo` on Wayland even under `--skip-deps` (used by in-app updates), `launcher.py` logs overlay exits and auto-restarts if needed, and Guide -> Performance displays live Wayland layer-shell & transparent Guide status.
 
 NEW IN v0.7.24 — TRUE TRANSPARENT GUIDE OVERLAY & CORNER-ANCHORED ABOVE-FULLSCREEN PERFORMANCE HUD
 - Wayland `gtk4-layer-shell` LD_PRELOAD & GTK3 Fallback Probe: `launcher.py` and `buildslate-de-overlay.py` now preload `libgtk4-layer-shell.so.0` before GTK/Wayland initializes, verify real `is_supported()` capability, and cleanly fall back to `GtkLayerShell` (GTK3) when GTK4 layer-shell is absent — fixing KDE Plasma 6 Wayland (`kwin_wayland`) silently degrading to a plain centered window.

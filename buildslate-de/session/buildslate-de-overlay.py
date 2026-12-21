@@ -446,7 +446,10 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
 
 
 def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api_token: str = "") -> int:
-    import cairo
+    try:
+        import cairo  # type: ignore
+    except Exception:
+        cairo = None
     import gi
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gdk, Gio, GLib, Gtk  # type: ignore
@@ -522,6 +525,10 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     """
 
     def on_activate(gtk_app):
+        # CRITICAL on GTK4: without hold(), Gtk.Application exits immediately with rc=0
+        # whenever all windows are hidden (including at startup before HUD or Guide opens)!
+        gtk_app.hold()
+
         provider = Gtk.CssProvider()
         provider.load_from_data(css)
         disp = Gdk.Display.get_default()
@@ -534,6 +541,10 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         hud_win.set_resizable(False)
         hud_win.set_can_focus(False)
         hud_win.set_focusable(False)
+        try:
+            hud_win.set_hide_on_close(True)
+        except Exception:
+            pass
 
         if Gtk4LayerShell is not None:
             Gtk4LayerShell.init_for_window(hud_win)
@@ -548,6 +559,8 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         hud_win.set_child(bar)
 
         def _make_clickthrough(w):
+            if cairo is None:
+                return False
             try:
                 surf = w.get_surface()
                 if surf is not None:
@@ -565,6 +578,10 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             guide_win = Gtk.ApplicationWindow(application=gtk_app, title="BuildSlateDE Quick Guide Overlay")
             guide_win.add_css_class("bs-hud-win")
             guide_win.set_decorated(False)
+            try:
+                guide_win.set_hide_on_close(True)
+            except Exception:
+                pass
             Gtk4LayerShell.init_for_window(guide_win)
             Gtk4LayerShell.set_layer(guide_win, Gtk4LayerShell.Layer.OVERLAY)
             Gtk4LayerShell.set_namespace(guide_win, "buildslate-de-guide")
@@ -617,9 +634,17 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             except Exception:
                 pass
 
+            guide_wv.set_hexpand(True)
+            guide_wv.set_vexpand(True)
             guide_wv.load_uri(_guide_launch_url(base_url, api_token))
             guide_win.set_child(guide_wv)
             guide_win.set_visible(False)
+
+        print(
+            f"[buildslate-de-overlay] GTK4 activate ready (layerShell={Gtk4LayerShell is not None}, guideWebKit={guide_win is not None})",
+            file=sys.stderr,
+            flush=True,
+        )
 
         state = {"pos": "top-right", "hud_vis": False, "guide_vis": False, "last_sig": ""}
 
@@ -692,20 +717,44 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
 
             return True
 
+        def _wake_cb():
+            poller.wake()
+            GLib.idle_add(lambda: (_refresh(), False)[1])
+            return True
+
+        def _quit_cb():
+            poller.stop()
+            try:
+                gtk_app.release()
+            except Exception:
+                pass
+            gtk_app.quit()
+            return False
+
+        _refresh()
         GLib.timeout_add(180, _refresh)
-        if hasattr(signal, "SIGUSR1"):
-            signal.signal(signal.SIGUSR1, lambda *_: (poller.wake(), GLib.idle_add(_refresh)))
-        if hasattr(signal, "SIGUSR2"):
-            signal.signal(signal.SIGUSR2, lambda *_: (poller.wake(), GLib.idle_add(_refresh)))
+        for sig_num, cb in (
+            (getattr(signal, "SIGUSR1", None), _wake_cb),
+            (getattr(signal, "SIGUSR2", None), _wake_cb),
+            (signal.SIGINT, _quit_cb),
+            (signal.SIGTERM, _quit_cb),
+        ):
+            if sig_num is None:
+                continue
+            try:
+                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig_num, cb)
+            except Exception:
+                signal.signal(sig_num, lambda *_a, _cb=cb: _cb())
 
     app.connect("activate", on_activate)
-    signal.signal(signal.SIGINT, lambda *_: (poller.stop(), app.quit()))
-    signal.signal(signal.SIGTERM, lambda *_: (poller.stop(), app.quit()))
     return int(app.run([]))
 
 
 def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api_token: str = "") -> int:
-    import cairo
+    try:
+        import cairo  # type: ignore
+    except Exception:
+        cairo = None
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gdk, GLib, Gtk  # type: ignore
@@ -820,6 +869,8 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     hud_win.add(bar)
 
     def _make_ct(*_):
+        if cairo is None:
+            return False
         try:
             hud_win.input_shape_combine_region(cairo.Region())
         except Exception:
@@ -936,13 +987,36 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 guide_win.hide()
         return True
 
+    print(
+        f"[buildslate-de-overlay] GTK3 ready (layerShell={GtkLayerShell is not None}, guideWebKit={guide_win is not None})",
+        file=sys.stderr,
+        flush=True,
+    )
+    _refresh()
     GLib.timeout_add(180, _refresh)
-    signal.signal(signal.SIGINT, lambda *_: (poller.stop(), Gtk.main_quit()))
-    signal.signal(signal.SIGTERM, lambda *_: (poller.stop(), Gtk.main_quit()))
-    if hasattr(signal, "SIGUSR1"):
-        signal.signal(signal.SIGUSR1, lambda *_: (poller.wake(), GLib.idle_add(_refresh)))
-    if hasattr(signal, "SIGUSR2"):
-        signal.signal(signal.SIGUSR2, lambda *_: (poller.wake(), GLib.idle_add(_refresh)))
+
+    def _wake3():
+        poller.wake()
+        GLib.idle_add(lambda: (_refresh(), False)[1])
+        return True
+
+    def _quit3():
+        poller.stop()
+        Gtk.main_quit()
+        return False
+
+    for sig_num, cb in (
+        (getattr(signal, "SIGUSR1", None), _wake3),
+        (getattr(signal, "SIGUSR2", None), _wake3),
+        (signal.SIGINT, _quit3),
+        (signal.SIGTERM, _quit3),
+    ):
+        if sig_num is None:
+            continue
+        try:
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig_num, cb)
+        except Exception:
+            signal.signal(sig_num, lambda *_a, _cb=cb: _cb())
     Gtk.main()
     return 0
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.24 — In-Place Native Linux Desktop Environment Updater
+# BuildSlateDE v0.7.25 — In-Place Native Linux Desktop Environment Updater
 # Updates an existing BuildSlateDE System (/opt/buildslate-de) and/or App-Mode
 # (~/.local/share/buildslate-de) installation in place WITHOUT uninstalling,
 # WITHOUT touching ~/.config/buildslate-de/ settings, and WITH automatic
@@ -441,7 +441,7 @@ if [[ ! -f "$HERE/launcher.py" || ! -f "$HERE/install-de.sh" ]]; then
   exit 1
 fi
 
-NEW_VER="$(read_launcher_version "$HERE/launcher.py" || echo 0.7.24)"
+NEW_VER="$(read_launcher_version "$HERE/launcher.py" || echo 0.7.25)"
 HAS_SYS=0
 if [[ -f "$INSTALL_ROOT/launcher.py" || -f /usr/share/wayland-sessions/buildslate-de.desktop || -f /usr/local/bin/buildslate-de-session ]]; then
   HAS_SYS=1

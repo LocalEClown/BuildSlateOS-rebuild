@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.24 application runtime */
+/* Main BuildSlateDE v0.7.25 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7384,7 +7384,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.24";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.25";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7413,7 +7413,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.24";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.25";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8603,12 +8603,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.24"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.24"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.25"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.25"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.24";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.25";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8623,7 +8623,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.24"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.25"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9064,7 +9064,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.24");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.25");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10819,12 +10819,12 @@
     const mhNote = $("#perf-mangohud-note");
     if (mhNote) {
       const nativeLine = p.nativeOverlayActive && p.nativeOverlayLayerShell
-        ? `System-wide Wayland layer-shell HUD active (${p.nativeOverlayBackend || "layer-shell"}) — anchored in corner above all apps & games.`
+        ? `Wayland layer-shell overlay active (${p.nativeOverlayBackend || "layer-shell"}${p.guideLayerActive ? ", transparent Guide enabled" : ""}) — stays visible above all apps & games.`
         : (p.nativeOverlayActive
-          ? `Fallback overlay active (${p.nativeOverlayBackend || "window"}) — install gtk4-layer-shell (or run Update Desktop Environment) for true above-fullscreen Wayland overlay.`
+          ? `Fallback overlay active (${p.nativeOverlayBackend || "window"}, no Wayland layer-shell) — install gtk4-layer-shell for above-fullscreen HUD & transparent Guide.`
           : (p.nativeOverlayBackend && p.nativeOverlayBackend !== "none" && p.nativeOverlayBackend !== "preview"
-            ? `Native overlay ready (${p.nativeOverlayBackend}) — toggle Floating HUD On to pin above every app & game.`
-            : "In-window HUD active in preview; on Linux, BuildSlateDE pins a click-through floating HUD above all apps & games."));
+            ? `Overlay host stopped (${p.nativeOverlayBackend}) — toggle Floating HUD or check ~/.config/buildslate-de/overlay.log.`
+            : "In-window HUD active; on Linux Wayland, install gtk4-layer-shell to float HUD & Guide above all apps & games."));
       const mhLine = (p.mangohudAvailable === false || p.mangohudInstalled === false)
         ? "MangoHud not detected on PATH — install mangohud to inject in-game Vulkan/OpenGL FPS counters."
         : "MangoHud detected — automatically injected when launching supported Linux & Proton games.";

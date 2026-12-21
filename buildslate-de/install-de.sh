@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.24 — Native Linux Desktop Environment Installer
+# BuildSlateDE v0.7.25 — Native Linux Desktop Environment Installer
 # Installs BuildSlateDE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
 # Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, Wayland-only systems,
@@ -224,8 +224,40 @@ install_packages() {
   fi
 }
 
+ensure_wayland_overlay_packages() {
+  if [[ -z "${WAYLAND_DISPLAY:-}" && ! -d /usr/share/wayland-sessions ]]; then
+    return 0
+  fi
+  local have_ls=0
+  for tl in \
+    /usr/lib64/girepository-1.0/Gtk4LayerShell-1.0.typelib \
+    /usr/lib/girepository-1.0/Gtk4LayerShell-1.0.typelib \
+    /usr/lib/x86_64-linux-gnu/girepository-1.0/Gtk4LayerShell-1.0.typelib \
+    /usr/lib/aarch64-linux-gnu/girepository-1.0/Gtk4LayerShell-1.0.typelib \
+    /usr/lib64/girepository-1.0/GtkLayerShell-0.1.typelib \
+    /usr/lib/girepository-1.0/GtkLayerShell-0.1.typelib \
+    /usr/lib/x86_64-linux-gnu/girepository-1.0/GtkLayerShell-0.1.typelib \
+    /usr/lib/aarch64-linux-gnu/girepository-1.0/GtkLayerShell-0.1.typelib; do
+    [[ -f "$tl" ]] && have_ls=1 && break
+  done
+  if [[ "$have_ls" -eq 0 ]]; then
+    echo "[Overlay] Installing Wayland layer-shell support for transparent Guide & above-fullscreen HUD..."
+    if command -v dnf >/dev/null 2>&1; then
+      dnf install -y --skip-unavailable gtk4-layer-shell gtk-layer-shell webkitgtk6.0 python3-cairo || true
+    elif command -v pacman >/dev/null 2>&1; then
+      pacman -Sy --needed --noconfirm gtk4-layer-shell gtk-layer-shell webkitgtk-6.0 python-cairo || true
+    elif command -v apt-get >/dev/null 2>&1; then
+      apt-get install -y gir1.2-gtk4layershell-1.0 gir1.2-gtklayershell-0.1 python3-cairo || true
+    elif command -v zypper >/dev/null 2>&1; then
+      zypper --non-interactive install --no-recommends typelib-1_0-Gtk4LayerShell-1_0 typelib-1_0-GtkLayerShell-0_1 python3-cairo || true
+    fi
+  fi
+}
+
 if [[ "$SKIP_DEPS" -eq 0 ]]; then
   install_packages
+else
+  ensure_wayland_overlay_packages
 fi
 
 umask 022
@@ -310,7 +342,7 @@ if [[ -n "$INPUT_SRC" ]]; then
   fi
 fi
 
-NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.24)"
+NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.25)"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   write_pending_update_marker "$NEW_VER" "$PREV_VER"
 fi
@@ -332,7 +364,7 @@ fi
 echo ""
 "$SESSION_BIN" --check || true
 echo ""
-echo "BuildSlateDE v0.7.24 is now installed as a Native Linux Desktop Environment!"
+echo "BuildSlateDE v0.7.25 is now installed as a Native Linux Desktop Environment!"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   echo "Previous version (v${PREV_VER}) was saved in $PREV_ROOT (settings in ~/.config were not touched)."
 fi

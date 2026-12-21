@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.24"
+VERSION = "0.7.25"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -7980,6 +7980,7 @@ def _read_performance_telemetry():
             and "layer-shell" in str(_OVERLAY_HOST_BACKEND or "")
         ),
         "guideLayerActive": bool(_OVERLAY_GUIDE_LAYER and _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
+        "guideLayerConfigured": bool(_OVERLAY_GUIDE_LAYER),
         "runningGame": running_now,
         "activeGame": active_title,
     }
@@ -11765,7 +11766,18 @@ def _sync_native_overlay_host(force_wake=False):
     want_running = hud_on or osd_on or _OVERLAY_GUIDE_LAYER
 
     alive = _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None
+    if _OVERLAY_HOST_PROC is not None and not alive:
+        dead_rc = _OVERLAY_HOST_PROC.poll()
+        log("Native overlay host exited unexpectedly (rc=%s, backend=%s); see ~/.config/buildslate-de/overlay.log" % (
+            dead_rc, _OVERLAY_HOST_BACKEND
+        ))
+        _OVERLAY_HOST_PROC = None
     if want_running and not alive:
+        now_m = time.monotonic()
+        last_start = float(globals().get("_OVERLAY_LAST_START_TS", 0.0) or 0.0)
+        if not force_wake and (now_m - last_start) < 2.0:
+            return False
+        globals()["_OVERLAY_LAST_START_TS"] = now_m
         try:
             url = "http://127.0.0.1:%d" % int(_SERVER_PORT or 8777)
             ov_log_fh = None
@@ -14721,6 +14733,8 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
         seq_now = _GUIDE_TOGGLE_SEQ
         _BRIDGE_STATE["guideOpen"] = next_open
 
+    if not DRY_LAUNCH and _OVERLAY_GUIDE_LAYER and (_OVERLAY_HOST_PROC is None or _OVERLAY_HOST_PROC.poll() is not None):
+        _sync_native_overlay_host(force_wake=True)
     use_native_layer = _use_native_guide_layer()
     _INPUT_SERVICE_BRIDGE.set_guide_open(next_open, resume_game=resume_game)
 
