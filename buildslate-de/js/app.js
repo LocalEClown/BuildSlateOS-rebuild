@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.28 application runtime */
+/* Main BuildSlateDE v0.7.29 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -123,8 +123,8 @@
   let renderedRows = []; // [{ row, items }]
   let gamepadCount = 0;
   let saveTimer = null;
-  let splashActive = true;
-  let skipSplash = () => {};
+  let splashActive = !IS_GUIDE_OVERLAY_ONLY;
+  let skipSplash = () => { splashActive = false; };
   let pendingFilterSlideDir = 0; // +1: moving right (new cards enter from right -> left), -1: moving left
   let trackNeedsSnap = true;
   let pendingImportSlot = "move";
@@ -7387,7 +7387,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.28";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.29";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7416,7 +7416,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.28";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.29";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8606,12 +8606,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.28"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.28"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.29"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.29"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.28";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.29";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8626,7 +8626,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.28"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.29"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9067,7 +9067,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.28");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.29");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -17692,8 +17692,11 @@
     syncPerformancePolling();
     startLiveGuidePoller();
     if (IS_GUIDE_OVERLAY_ONLY) {
+      splashActive = false;
+      window.LauncherAudio.notifySplashFinished();
       document.body.classList.add("guide-overlay-only");
       window.__onGuideLayerShown = () => {
+        splashActive = false;
         serviceDown.clear();
         serviceButtonHeld.clear();
         serviceDiscreteDirDown.clear();
@@ -17707,6 +17710,9 @@
             if (guideOpen) updateGuideFocusRing();
           });
         }
+        setTimeout(() => {
+          if (guideOpen) updateGuideFocusRing();
+        }, 60);
         if (!inputServiceState.streamConnected) {
           startInputServiceStream();
         }
@@ -17722,6 +17728,15 @@
         }
       };
       openGuide("main", { fromBackendSync: true });
+      if (!window.LIBRARY || !window.LIBRARY.live) {
+        fetch("/api/library").then((r) => (r.ok ? r.json() : null)).then((libData) => {
+          if (libData && typeof libData === "object") {
+            window.LIBRARY = libData;
+            applyLibrary();
+            if (!inputServiceState.streamConnected) startInputServiceStream();
+          }
+        }).catch(() => {});
+      }
     } else {
       renderAll();
       pollStorefrontInstallStatus();

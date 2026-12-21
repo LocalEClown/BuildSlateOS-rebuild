@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.28"
+VERSION = "0.7.29"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -7828,6 +7828,109 @@ def _set_app_audio_stream(stream_id, volume=None, muted=None):
 _PREV_CPU_STAT = None
 
 
+def _mangohud_live_dir():
+    rt = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    return os.path.join(rt, "buildslate-de", "mh-live")
+
+
+def _cleanup_mangohud_live_logs(max_age_s=0.0):
+    d = _mangohud_live_dir()
+    if not os.path.isdir(d):
+        return
+    now = time.time()
+    try:
+        for fn in os.listdir(d):
+            if not fn.endswith(".csv"):
+                continue
+            fp = os.path.join(d, fn)
+            try:
+                if max_age_s <= 0.0 or (now - os.path.getmtime(fp)) > max_age_s:
+                    os.unlink(fp)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def _read_live_fps_telemetry(running_now):
+    """Read live FPS & frametime from MangoHud tmpfs CSV logs or gamescope stats when fresh."""
+    now = time.time()
+    if not running_now:
+        _cleanup_mangohud_live_logs(max_age_s=6.0)
+
+    # 1. Check MangoHud tmpfs live CSV (written when games run under mangohud with autostart_log)
+    mh_dir = _mangohud_live_dir()
+    if os.path.isdir(mh_dir):
+        newest_fp = ""
+        newest_mt = 0.0
+        try:
+            for fn in os.listdir(mh_dir):
+                if not fn.endswith(".csv") or fn.endswith("_summary.csv"):
+                    continue
+                fp = os.path.join(mh_dir, fn)
+                try:
+                    mt = os.path.getmtime(fp)
+                    if mt > newest_mt and (now - mt) <= 3.0:
+                        newest_mt = mt
+                        newest_fp = fp
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        if newest_fp:
+            try:
+                with open(newest_fp, "rb") as f:
+                    f.seek(0, os.SEEK_END)
+                    sz = f.tell()
+                    f.seek(max(0, sz - 512), os.SEEK_SET)
+                    tail = f.read().decode("utf-8", "ignore")
+                for ln in reversed(tail.splitlines()):
+                    s = ln.strip()
+                    if not s or s[0].isalpha():
+                        continue
+                    cols = [c.strip() for c in s.split(",")]
+                    if cols:
+                        try:
+                            fps_v = float(cols[0])
+                        except ValueError:
+                            continue
+                        if 0.5 <= fps_v <= 2000.0:
+                            ft_v = None
+                            if len(cols) >= 2:
+                                try:
+                                    cand = float(cols[1])
+                                    if 0.1 <= cand <= 2000.0:
+                                        ft_v = round(cand, 1)
+                                except ValueError:
+                                    pass
+                            if ft_v is None:
+                                ft_v = round(1000.0 / fps_v, 1)
+                            return round(fps_v, 1), ft_v
+            except OSError:
+                pass
+
+    # 2. Check optional Gamescope stats file if configured
+    for cand in (
+        os.environ.get("GAMESCOPE_STATS_PATH") or "",
+        os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "buildslate-de", "fps.txt"),
+    ):
+        if not cand or not os.path.isfile(cand):
+            continue
+        try:
+            if (now - os.path.getmtime(cand)) > 3.0:
+                continue
+            txt = read_text(cand).strip()
+            m = re.search(r"(?:fps[:=\s]+)?([0-9]+(?:\.[0-9]+)?)", txt, re.I)
+            if m:
+                fps_v = float(m.group(1))
+                if 0.5 <= fps_v <= 2000.0:
+                    return round(fps_v, 1), round(1000.0 / fps_v, 1)
+        except Exception:
+            pass
+
+    return None, None
+
+
 def _read_performance_telemetry():
     global _PREV_CPU_STAT
     cpu_pct = 0.0
@@ -7956,10 +8059,11 @@ def _read_performance_telemetry():
             if _ACTIVE_RUNS:
                 last_run = _ACTIVE_RUNS[-1]
                 active_title = str(last_run.get("title") or "") if isinstance(last_run, dict) else ""
+    live_fps, live_ft = _read_live_fps_telemetry(running_now)
     return {
         "ok": True,
-        "fps": None,
-        "frametimeMs": None,
+        "fps": live_fps,
+        "frametimeMs": live_ft,
         "cpuPct": round(cpu_pct, 1),
         "cpuPercent": round(cpu_pct, 1),
         "cpuTempC": cpu_temp_c,
@@ -15531,7 +15635,23 @@ def _run(argv, needs_steam, cwd=None, env=None, track_item_id=None, item_type="g
                 lvl_map = {"fps": "1", "minimal": "1", "compact": "2", "detailed": "3"}
                 mh_pos = pos_map.get(str(phud.get("position") or "top-right"), "top-right")
                 mh_lvl = lvl_map.get(str(phud.get("level") or "compact"), "2")
-                mh_cfg = "preset=%s,position=%s" % (mh_lvl, mh_pos)
+                native_ls_hud = bool(
+                    _OVERLAY_HOST_PROC is not None
+                    and _OVERLAY_HOST_PROC.poll() is None
+                    and "layer-shell" in str(_OVERLAY_HOST_BACKEND or "")
+                )
+                if native_ls_hud:
+                    mh_live_dir = _mangohud_live_dir()
+                    try:
+                        os.makedirs(mh_live_dir, exist_ok=True)
+                    except OSError:
+                        pass
+                    _cleanup_mangohud_live_logs(max_age_s=0.0)
+                    # Feed live Vulkan/OpenGL/Proton FPS directly into BuildSlateDE's unified Wayland HUD
+                    # without drawing a second overlapping MangoHud box in the same corner.
+                    mh_cfg = "no_display,output_folder=%s,log_interval=500,autostart_log=1" % mh_live_dir
+                else:
+                    mh_cfg = "preset=%s,position=%s" % (mh_lvl, mh_pos)
                 full_env["MANGOHUD"] = "1"
                 full_env["MANGOHUD_CONFIG"] = mh_cfg
                 if not needs_steam and argv:

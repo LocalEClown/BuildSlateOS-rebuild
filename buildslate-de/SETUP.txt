@@ -1,7 +1,7 @@
-COUCH DE v0.7.28  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.29  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.28-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.29-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,10 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.29 — FIX QUICK GUIDE CONTROLLER BLOCK (SPLASH LOCK) & RESTORE PERFORMANCE HUD FPS
+- Fixed Controller Doing Nothing in the Wayland Quick Guide Overlay: `splashActive` stayed stuck at `true` (with a no-op `skipSplash`) because the Quick Guide overlay skipped `runSplash()`, causing every single controller and keyboard action in `dispatch()` to return immediately while mouse clicks still worked. `splashActive` is now initialized `false` in `overlay=guide` (and cleared on layer show) with an automatic `/api/library` bootstrap fallback and post-map focus ring refresh.
+- Restored FPS Readout & Live Game FPS Telemetry in the Performance Overlay: the native Wayland Performance HUD now always shows the `FPS` readout (live FPS or `--`) in FPS Only, Compact, and Detailed modes (plus `FT` frametime in Detailed), and `launcher.py` now reads live MangoHud tmpfs / gamescope FPS & frametime metrics directly into BuildSlateDE's unified Wayland HUD without overlapping double HUDs.
 
 NEW IN v0.7.28 — QUICK GUIDE CONTROLLER NAVIGATION & REFINED DRAWER DIMENSIONS
 - Fixed Controller Navigation Inside the Wayland Quick Guide Overlay: enabled SameSite=Strict session-cookie auth and 2KB immediate stream flush on `/api/input/stream` so WebKitGTK 6.0 uses native `EventSource` cleanly, switched SSE button/stick press & release transitions to flush `pollPad()` immediately (eliminating WebKitGTK `requestAnimationFrame` stalls and rapid press+release cancellation), added a 16ms timer fallback for hold-repeat inside `overlay=guide`, and wired native layer show/hide JS hooks (`__onGuideLayerShown`/`__onGuideLayerHidden`) so focus ring & stream state are always live the instant Quick Guide opens.

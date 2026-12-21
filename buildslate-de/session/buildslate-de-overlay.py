@@ -239,7 +239,8 @@ def format_perf_chips(data):
     elif fps:
         ft_txt = "%.1fms" % (1000.0 / float(fps))
     else:
-        ft_txt = None
+        ft_txt = "--ms"
+    fps_txt = str(fps) if fps is not None else "--"
     cpu = "%d%%" % int(round(float(data.get("cpuPct") or data.get("cpuPercent") or 0)))
     gpu = "%d%%" % int(round(float(data.get("gpuPct") or data.get("gpuPercent") or 0)))
     temp_raw = float(data.get("gpuTempC") or data.get("cpuTempC") or 0)
@@ -248,19 +249,12 @@ def format_perf_chips(data):
     ram_total = float(data.get("ramTotalGb") or 0)
     ram = ("%.1f/%.0fG" % (ram_used, ram_total)) if ram_total > 0 else ("%.1fG" % ram_used)
 
-    chips = []
+    chips = [("FPS", fps_txt, True)]
     if lvl in ("fps", "minimal"):
-        if fps is not None:
-            chips.append(("FPS", str(fps), True))
-        else:
-            chips.append(("GPU", gpu, True))
-            chips.append(("CPU", cpu, False))
         return chips
-    if fps is not None:
-        chips.append(("FPS", str(fps), True))
-    if lvl == "detailed" and ft_txt:
+    if lvl == "detailed":
         chips.append(("FT", ft_txt, False))
-    chips.append(("GPU", gpu, fps is None))
+    chips.append(("GPU", gpu, False))
     chips.append(("CPU", cpu, False))
     if temp:
         chips.append(("TEMP", temp, False))
