@@ -1,0 +1,17 @@
+[Unit]
+Description=BuildSlateOS Controller Input Service (buildslate-input)
+Documentation=file:///opt/buildslate-input/PROTOCOL.md
+After=graphical-session-pre.target
+PartOf=graphical-session.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/buildslate-input
+Restart=always
+RestartSec=1
+WatchdogSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical-session.target default.target

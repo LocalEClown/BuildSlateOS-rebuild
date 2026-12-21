@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.13 — Inner Desktop Session Runner
+# BuildSlateDE v0.7.21 — Inner Desktop Session Runner
 # Executed INSIDE the running Wayland or X11 compositor once WAYLAND_DISPLAY / DISPLAY is live.
+# Includes a 15-second post-update startup watchdog that offers to start the previous version
+# automatically if an update crashes or hangs on startup.
 
 CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/buildslate-de"
 mkdir -p "$CONFIG_ROOT" 2>/dev/null || true
 SESSION_LOG="$CONFIG_ROOT/session.log"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/buildslate-de"
+PENDING_MARKER="$STATE_DIR/pending-update"
 
 log_msg() {
   printf '[%s] [inner] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo now)" "$*" >> "$SESSION_LOG" 2>/dev/null || true
@@ -93,6 +97,9 @@ if command -v systemctl >/dev/null 2>&1; then
     XDG_SESSION_TYPE DESKTOP_SESSION BUILDSLATE_DE_SESSION >/dev/null 2>&1 &
   systemctl --user start --no-block pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 &
   systemctl --user restart --no-block xdg-desktop-portal.service >/dev/null 2>&1 &
+  if [[ -f "$HOME/.config/systemd/user/buildslate-input.service" ]]; then
+    systemctl --user start --no-block buildslate-input.service >/dev/null 2>&1 &
+  fi
 fi
 
 start_bg() {
@@ -124,10 +131,157 @@ done
 start_bg udiskie --smart-tray --automount
 start_bg ydotoold
 
-log_msg "Launching python3 $APP_DIR/launcher.py --session"
-python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
-RC=$?
-log_msg "launcher.py exited with code $RC"
+read_ver() {
+  local lp="$1"
+  if [[ -f "$lp" ]]; then
+    sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' "$lp" | head -n 1
+  fi
+}
+
+probe_backend_health() {
+  python3 - <<'PY' >/dev/null 2>&1
+import json, os, sys, urllib.request
+tok = ""
+ports = [8777, 8778, 8779, 8780]
+cands = []
+if os.environ.get("XDG_RUNTIME_DIR"):
+    cands.append(os.path.join(os.environ["XDG_RUNTIME_DIR"], "buildslate-de", "session.token"))
+st = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+cands.append(os.path.join(st, "buildslate-de", "session.token"))
+for fp in cands:
+    try:
+        if os.path.isfile(fp):
+            with open(fp, "r", encoding="utf-8") as f:
+                d = json.loads(f.read())
+            if isinstance(d, dict) and d.get("token"):
+                tok = str(d["token"]).strip()
+                p = int(d.get("port") or 0)
+                if p and p not in ports:
+                    ports.insert(0, p)
+                break
+    except Exception:
+        pass
+hdrs = {"X-BuildSlate-Token": tok} if tok else {}
+for port in ports:
+    for ep in ("/api/desktop/boot-health", "/api/desktop/session"):
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{ep}", headers=hdrs)
+            with urllib.request.urlopen(req, timeout=0.6) as r:
+                if r.status == 200:
+                    sys.exit(0)
+        except Exception:
+            pass
+sys.exit(1)
+PY
+}
+
+ask_start_previous() {
+  local cur_v="$1" prev_v="$2" reason="$3"
+  local rec_helper=""
+  for cand in \
+    "/usr/local/bin/buildslate-de-recovery.py" \
+    "$APP_DIR/session/buildslate-de-recovery.py" \
+    "$PREV_DIR/session/buildslate-de-recovery.py"; do
+    if [[ -f "$cand" ]]; then
+      rec_helper="$cand"
+      break
+    fi
+  done
+  if [[ -n "$rec_helper" ]]; then
+    python3 "$rec_helper" \
+      --current-version "${cur_v:-unknown}" \
+      --previous-version "${prev_v:-previous}" \
+      --reason "$reason" \
+      --mode session >> "$SESSION_LOG" 2>&1
+    return $?
+  fi
+  if command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "BuildSlateDE Recovery" \
+      --yesno "BuildSlateDE v${cur_v} failed to start ($reason).\n\nStart previous version (v${prev_v})?" \
+      --yes-label "Start Previous Version (v${prev_v})" \
+      --no-label "Exit to Login Screen"
+    return $?
+  fi
+  if command -v zenity >/dev/null 2>&1; then
+    zenity --question --title "BuildSlateDE Recovery" \
+      --text "BuildSlateDE v${cur_v} failed to start ($reason).\n\nStart previous version (v${prev_v})?" \
+      --ok-label "Start Previous Version (v${prev_v})" \
+      --cancel-label "Exit to Login Screen"
+    return $?
+  fi
+  return 10
+}
+
+PREV_DIR="${APP_DIR%/}.prev"
+RC=0
+
+if [[ -f "$PENDING_MARKER" && -f "$PREV_DIR/launcher.py" ]]; then
+  CUR_VER="$(read_ver "$APP_DIR/launcher.py" || echo unknown)"
+  PREV_VER="$(read_ver "$PREV_DIR/launcher.py" || echo previous)"
+  log_msg "Post-update 15s startup watchdog active (current=v${CUR_VER}, previous=v${PREV_VER})"
+  python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1 &
+  LPID=$!
+
+  HEALTHY=0
+  FAIL_REASON="The updated version did not become ready within 15 seconds."
+  for _ in $(seq 1 30); do
+    if ! kill -0 "$LPID" 2>/dev/null; then
+      wait "$LPID"
+      RC=$?
+      FAIL_REASON="The updated version exited unexpectedly (exit code $RC)."
+      break
+    fi
+    if [[ ! -f "$PENDING_MARKER" ]] || probe_backend_health; then
+      # Confirm process stays alive briefly after health check
+      sleep 1
+      if kill -0 "$LPID" 2>/dev/null; then
+        HEALTHY=1
+        rm -f "$PENDING_MARKER" 2>/dev/null || true
+        log_msg "Post-update startup verified healthy (pid=$LPID, v${CUR_VER})"
+        break
+      else
+        wait "$LPID"
+        RC=$?
+        FAIL_REASON="The updated version crashed right after starting (exit code $RC)."
+        break
+      fi
+    fi
+    sleep 0.5
+  done
+
+  if [[ "$HEALTHY" -eq 1 ]]; then
+    wait "$LPID"
+    RC=$?
+    log_msg "launcher.py exited with code $RC"
+  else
+    log_msg "Startup watchdog triggered: $FAIL_REASON"
+    if kill -0 "$LPID" 2>/dev/null; then
+      kill "$LPID" 2>/dev/null || true
+      sleep 0.5
+      kill -9 "$LPID" 2>/dev/null || true
+    fi
+    rm -f "$PENDING_MARKER" 2>/dev/null || true
+    ask_start_previous "$CUR_VER" "$PREV_VER" "$FAIL_REASON"
+    ASK_RC=$?
+    if [[ "$ASK_RC" -eq 0 || "$ASK_RC" -eq 10 ]]; then
+      log_msg "Launching previous BuildSlateDE v${PREV_VER} from $PREV_DIR (recovery boot, ask_rc=$ASK_RC)"
+      BUILDSLATE_DE_RECOVERY_BOOT="1" \
+      BUILDSLATE_DE_PRIMARY_DIR="$APP_DIR" \
+      BUILDSLATE_DE_HOME="$PREV_DIR" \
+      COUCH_DE_HOME="$PREV_DIR" \
+        python3 "$PREV_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
+      RC=$?
+      log_msg "Previous version launcher.py exited with code $RC"
+    else
+      log_msg "User chose to exit recovery prompt (ask_rc=$ASK_RC)"
+    fi
+  fi
+else
+  log_msg "Launching python3 $APP_DIR/launcher.py --session"
+  python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
+  RC=$?
+  log_msg "launcher.py exited with code $RC"
+fi
 
 # If running under labwc, explicitly exit labwc when the shell exits so Log Out returns to SDDM cleanly
 if [[ "${BUILDSLATE_DE_COMPOSITOR:-${COUCH_DE_COMPOSITOR:-}}" == "labwc" ]] && command -v labwc >/dev/null 2>&1; then

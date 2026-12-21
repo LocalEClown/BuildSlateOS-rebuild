@@ -25,17 +25,20 @@ jobs:
           npm ci --legacy-peer-deps
           npm run build
 
-      - name: Create Linux Release Tarball
+      - name: Create Linux Release Tarball & SHA-256 Checksum
         run: |
-          tar -czf buildslate-de-linux.tar.gz buildslate-de install.sh package.json server.ts dist
+          tar -czf buildslate-de-linux.tar.gz buildslate-de buildslate-input install.sh package.json server.ts dist
+          sha256sum buildslate-de-linux.tar.gz > buildslate-de-linux.tar.gz.sha256
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.7.16-${{ github.run_number }}
-          name: BuildSlateDE v0.7.16 (Automated Release)
-          body: "Automated release from BuildSlateDE Google AI Studio export (v0.7.16)."
-          files: buildslate-de-linux.tar.gz
+          tag_name: v0.7.21-${{ github.run_number }}
+          name: BuildSlateDE v0.7.21 (Automated Release)
+          body: "Automated release from BuildSlateDE Google AI Studio export (v0.7.21, Step 3B buildslate-input integration & SHA-256 checksum)."
+          files: |
+            buildslate-de-linux.tar.gz
+            buildslate-de-linux.tar.gz.sha256
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

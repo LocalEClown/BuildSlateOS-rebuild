@@ -93,7 +93,7 @@
       <div class="panel-head">
         <div>
           <h2 id="settings-heading">Settings</h2>
-          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.16</p>
+          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.21</p>
         </div>
         <div class="panel-head-acts">
           <button type="button" id="settings-to-modern-btn" class="ed-mini">SteamOS View</button>
@@ -115,7 +115,7 @@
       <aside class="s2-sidebar" aria-label="Settings categories">
         <div class="s2-brand">
           <h2 id="s2-heading">Settings</h2>
-          <span class="s2-ver tabular" id="s2-version-badge">v0.7.16</span>
+          <span class="s2-ver tabular" id="s2-version-badge">v0.7.21</span>
         </div>
         <nav id="s2-nav" class="s2-nav" role="tablist"></nav>
         <div id="s2-anim-preview" class="s2-anim-preview hidden" aria-label="Animation preview">
@@ -872,6 +872,55 @@
     </div>
   </div>
 
+  <!-- SteamGridDB Personal API Key Modal (Optional, Stored Owner-Only) -->
+  <div id="sgdb-key-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sgdb-key-title">
+    <div class="panel devmode-panel helper-setup-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="sgdb-key-title">SteamGridDB API Key</h2>
+          <p class="settings-sub" id="sgdb-key-sub">Optional: add your own free API key from steamgriddb.com/profile/preferences/api to download custom box art, heroes, and logos. BuildSlateDE works normally without one.</p>
+        </div>
+        <button type="button" id="sgdb-key-close-btn" class="ed-mini">Close (B)</button>
+      </div>
+      <div id="sgdb-key-status-box" class="helper-status-box">Checking SteamGridDB API key status…</div>
+      <div class="helper-step-row helper-step-col">
+        <div class="helper-form-grid">
+          <label class="helper-field" style="grid-column: 1 / -1;">
+            <span>Personal SteamGridDB API Key</span>
+            <input id="sgdb-key-input" type="password" placeholder="Paste your SteamGridDB API key (press A for On-Screen Keyboard)" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div class="devmode-acts">
+          <button type="button" id="sgdb-key-clear-btn" class="ed-btn">Clear Key</button>
+          <button type="button" id="sgdb-key-save-btn" class="ed-btn primary">Save Key</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Standalone Controller Input Service (buildslate-input) Self-Check Modal -->
+  <div id="input-selfcheck-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="input-selfcheck-title">
+    <div class="panel devmode-panel helper-setup-panel">
+      <div class="panel-head">
+        <div>
+          <h2 id="input-selfcheck-title">Controller Input Service — Self-Check</h2>
+          <p class="settings-sub" id="input-selfcheck-sub">Checks buildslate-input service status, /dev/uinput and controller permissions, SDL mappings, and whether Steam Input is stealing the Guide button. No terminal required.</p>
+        </div>
+        <button type="button" id="input-selfcheck-close-btn" class="ed-mini">Close (B)</button>
+      </div>
+      <div id="input-selfcheck-summary" class="helper-status-box">Running controller input service self-check…</div>
+      <div id="input-selfcheck-list" class="helper-step-row helper-step-col" style="gap: 10px; max-height: 46vh; overflow-y: auto;"></div>
+      <div class="devmode-acts" style="flex-wrap: wrap; gap: 8px; margin-top: 12px;">
+        <button type="button" id="input-selfcheck-install-btn" class="ed-btn primary">Install / Repair Input Service</button>
+        <button type="button" id="input-selfcheck-toggle-btn" class="ed-btn">Stop Input Service (Temporary)</button>
+        <button type="button" id="input-selfcheck-restart-btn" class="ed-btn">Restart Service</button>
+        <button type="button" id="input-selfcheck-steam-btn" class="ed-btn">Fix Steam Guide Setting</button>
+        <button type="button" id="input-selfcheck-rerun-btn" class="ed-btn">Re-Run Check</button>
+        <button type="button" id="input-selfcheck-uninstall-btn" class="ed-btn">Uninstall Service</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Simple 3-Step VPN Quick Setup Modal (KDE NetworkManager + Auto-Scan ~/Downloads) -->
   <div id="vpn-setup-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="vpn-setup-title">
     <div class="panel devmode-panel helper-setup-panel">
@@ -1105,7 +1154,7 @@
       <aside class="s2-sidebar" aria-label="Desktop system categories">
         <div class="s2-brand">
           <h2 id="de-hub-heading">Control Center</h2>
-          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.16</span>
+          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.21</span>
         </div>
         <nav id="de-hub-nav" class="s2-nav" role="tablist"></nav>
         <div class="s2-sidebar-foot">
@@ -1166,6 +1215,7 @@
   <!-- Live Top-Right OS Notification Stack -->
   <div id="de-notif-stack" class="de-notif-stack" aria-live="polite"></div>
 
+  <script src="js/session-auth.js"></script>
   <script src="library.js"></script>
   <script src="js/state.js"></script>
   <script src="js/audio.js"></script>

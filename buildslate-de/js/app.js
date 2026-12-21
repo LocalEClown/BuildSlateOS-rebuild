@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.16 application runtime */
+/* Main BuildSlateDE v0.7.21 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -3187,6 +3187,275 @@
     if (passIn) passIn.value = "";
     zone = steamCmdPrevZone || "rows";
   }
+
+  /* ---------- v0.7.19 SteamGridDB Personal API Key Modal ---------- */
+  let sgdbKeyModalOpen = false;
+  let sgdbKeyPrevZone = "rows";
+  let sgdbKeyFocusIdx = 0;
+  let sgdbKeyStatus = { configured: false, masked: "", source: "none" };
+
+  function getSgdbKeyTargets() {
+    const modal = $("#sgdb-key-modal");
+    return getModalTargets(modal, "button:not(:disabled), input:not(:disabled)");
+  }
+
+  function updateSgdbKeyFocusRing(resetInitial = false) {
+    if (!sgdbKeyModalOpen) return;
+    const targets = getSgdbKeyTargets();
+    if (!targets.length) return;
+    if (resetInitial || sgdbKeyFocusIdx < 0 || sgdbKeyFocusIdx >= targets.length) {
+      const inpIdx = targets.findIndex((el) => el.id === "sgdb-key-input");
+      sgdbKeyFocusIdx = inpIdx >= 0 ? inpIdx : 0;
+    }
+    targets.forEach((el, idx) => {
+      const on = idx === sgdbKeyFocusIdx;
+      el.classList.toggle("keyfocus", on);
+      if (on) {
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (el.tagName === "BUTTON") el.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function renderSgdbKeyStatus(st) {
+    const box = $("#sgdb-key-status-box");
+    const clearBtn = $("#sgdb-key-clear-btn");
+    if (st && typeof st === "object") {
+      sgdbKeyStatus = {
+        configured: Boolean(st.configured),
+        masked: String(st.masked || ""),
+        source: String(st.source || "none"),
+      };
+    }
+    if (box) {
+      box.classList.remove("ok", "warn");
+      if (sgdbKeyStatus.configured) {
+        box.classList.add("ok");
+        const srcTxt = sgdbKeyStatus.source === "env" ? " (from environment)" : " (saved owner-only in ~/.config/buildslate-de/config.json)";
+        box.textContent = `Key Configured (${sgdbKeyStatus.masked || "••••"})${srcTxt}. Automatic SteamGridDB artwork downloads are enabled.`;
+      } else {
+        box.classList.add("warn");
+        box.textContent = "No SteamGridDB API key set. BuildSlateDE still works normally with Steam artwork, local images, and Linux icons — paste your own free key below if you want SteamGridDB artwork.";
+      }
+    }
+    if (clearBtn) {
+      clearBtn.disabled = !sgdbKeyStatus.configured || sgdbKeyStatus.source === "env";
+    }
+    if (sgdbKeyModalOpen) updateSgdbKeyFocusRing(false);
+    if (zone === "settings") renderActiveSettings();
+  }
+
+  async function refreshSgdbKeyStatus() {
+    try {
+      const r = await fetch("/api/sgdb/key");
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok) {
+        renderSgdbKeyStatus(j);
+        return j;
+      }
+      if (r.status === 401) {
+        toast(j.error || "Missing session token");
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function openSgdbKeyModal() {
+    const modal = $("#sgdb-key-modal");
+    if (!modal) return;
+    if (!sgdbKeyModalOpen) sgdbKeyPrevZone = zone;
+    sgdbKeyModalOpen = true;
+    modal.classList.remove("hidden");
+    const inp = $("#sgdb-key-input");
+    if (inp) inp.value = "";
+    renderSgdbKeyStatus(sgdbKeyStatus);
+    refreshSgdbKeyStatus();
+    updateSgdbKeyFocusRing(true);
+  }
+
+  function closeSgdbKeyModal() {
+    if (!sgdbKeyModalOpen) return;
+    sgdbKeyModalOpen = false;
+    $("#sgdb-key-modal")?.classList.add("hidden");
+    const inp = $("#sgdb-key-input");
+    if (inp) inp.value = "";
+    zone = sgdbKeyPrevZone || "rows";
+    if (zone === "settings") renderActiveSettings();
+    else updateFocusVisuals();
+  }
+
+  /* ---------- v0.7.21 Controller Input Service (buildslate-input) Self-Check Modal ---------- */
+  let inputSelfCheckModalOpen = false;
+  let inputSelfCheckPrevZone = "rows";
+  let inputSelfCheckFocusIdx = 0;
+  let inputSelfCheckReport = null;
+  let inputSelfCheckBusy = false;
+
+  function getInputSelfCheckTargets() {
+    const modal = $("#input-selfcheck-modal");
+    return getModalTargets(modal, "button:not(:disabled)");
+  }
+
+  function updateInputSelfCheckFocusRing(resetInitial = false) {
+    if (!inputSelfCheckModalOpen) return;
+    const targets = getInputSelfCheckTargets();
+    if (!targets.length) return;
+    if (resetInitial || inputSelfCheckFocusIdx < 0 || inputSelfCheckFocusIdx >= targets.length) {
+      const pref = targets.findIndex((el) => el.id === "input-selfcheck-install-btn") >= 0
+        ? targets.findIndex((el) => el.id === "input-selfcheck-install-btn")
+        : 0;
+      inputSelfCheckFocusIdx = pref;
+    }
+    targets.forEach((el, idx) => {
+      const on = idx === inputSelfCheckFocusIdx;
+      el.classList.toggle("keyfocus", on);
+      if (on) {
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        el.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function renderInputSelfCheckReport(rep, bannerText = "") {
+    const summaryEl = $("#input-selfcheck-summary");
+    const listEl = $("#input-selfcheck-list");
+    const installBtn = $("#input-selfcheck-install-btn");
+    const toggleBtn = $("#input-selfcheck-toggle-btn");
+    const restartBtn = $("#input-selfcheck-restart-btn");
+    const steamBtn = $("#input-selfcheck-steam-btn");
+    const uninstallBtn = $("#input-selfcheck-uninstall-btn");
+
+    if (rep && typeof rep === "object") {
+      inputSelfCheckReport = rep;
+    }
+    const r = inputSelfCheckReport;
+    const svcRunning = Boolean((r && r.daemonRunning) || isInputServiceActive());
+
+    if (summaryEl) {
+      summaryEl.classList.remove("ok", "warn");
+      if (!r) {
+        if (bannerText && /fail|error|could not|denied|missing/i.test(bannerText)) {
+          summaryEl.classList.add("warn");
+        }
+        summaryEl.textContent = bannerText || "Running controller input service self-check…";
+      } else {
+        const hasBannerErr = Boolean(bannerText && /fail|error|could not|denied|stopped/i.test(bannerText));
+        if (r.status === "ok" && !hasBannerErr && inputServiceState.mouseAvailable) summaryEl.classList.add("ok");
+        else summaryEl.classList.add("warn");
+        const modeNote = r.daemonRunning
+          ? `Input service: Running (owner: ${r.owner || inputServiceState.owner || "launcher"}, udev: ${r.udevMode || "active"})`
+          : "Input service: Not running (using fallback)";
+        const mouseNote = (r.daemonRunning && !inputServiceState.mouseAvailable)
+          ? " · System mouse unavailable (using in-launcher fallback cursor)"
+          : "";
+        summaryEl.textContent = (bannerText ? `${bannerText} — ` : "") + `${r.headline || ""} · ${modeNote}${mouseNote}`;
+      }
+    }
+
+    if (listEl) {
+      listEl.textContent = "";
+      const checks = (r && Array.isArray(r.checks)) ? r.checks : [];
+      const badgeLabels = { ok: "OK", warn: "CHECK", error: "FIX NEEDED" };
+      checks.forEach((c) => {
+        const card = document.createElement("div");
+        card.className = "helper-status-box " + (c.status === "ok" ? "ok" : "warn");
+        card.style.margin = "0";
+
+        const head = document.createElement("div");
+        head.style.fontWeight = "700";
+        head.style.marginBottom = "4px";
+        head.textContent = `[${badgeLabels[c.status] || "INFO"}] ${c.title || ""}`;
+        card.appendChild(head);
+
+        const body = document.createElement("div");
+        body.textContent = c.summary || "";
+        card.appendChild(body);
+
+        if (c.fix) {
+          const fixEl = document.createElement("div");
+          fixEl.style.marginTop = "4px";
+          fixEl.style.opacity = "0.9";
+          fixEl.textContent = "How to fix: " + c.fix;
+          card.appendChild(fixEl);
+        }
+        listEl.appendChild(card);
+      });
+    }
+
+    const steamCheck = (r && Array.isArray(r.checks))
+      ? r.checks.find((c) => c.id === "steam_input")
+      : null;
+    if (installBtn) {
+      installBtn.disabled = inputSelfCheckBusy || (r && r.installerAvailable === false);
+      installBtn.textContent = svcRunning ? "Repair Permissions & Service" : "Install Permissions & Enable Service";
+    }
+    if (toggleBtn) {
+      toggleBtn.disabled = inputSelfCheckBusy;
+      toggleBtn.textContent = svcRunning ? "Stop Input Service (Temporary)" : "Start Input Service";
+      toggleBtn.dataset.nextAction = svcRunning ? "stop" : "start";
+    }
+    if (restartBtn) {
+      restartBtn.disabled = inputSelfCheckBusy;
+    }
+    if (steamBtn) {
+      steamBtn.disabled = inputSelfCheckBusy;
+      steamBtn.style.display = (steamCheck && steamCheck.status !== "ok") ? "" : "none";
+    }
+    if (uninstallBtn) {
+      uninstallBtn.disabled = inputSelfCheckBusy || (r && r.installerAvailable === false);
+    }
+
+    if (inputSelfCheckModalOpen) updateInputSelfCheckFocusRing(false);
+    if (zone === "settings") renderActiveSettings();
+  }
+
+  async function runInputSelfCheck(bannerText = "") {
+    if (inputSelfCheckBusy) return null;
+    inputSelfCheckBusy = true;
+    renderInputSelfCheckReport(inputSelfCheckReport, bannerText || "Checking buildslate-input, permissions, and Steam Input…");
+    try {
+      const r = await fetch("/api/input/self-check");
+      const j = await r.json().catch(() => ({}));
+      inputSelfCheckBusy = false;
+      if (r.status === 401) {
+        toast(j.error || "Missing session token");
+        renderInputSelfCheckReport(null, j.error || "Missing session token");
+        return null;
+      }
+      if (r.ok && j.ok) {
+        renderInputSelfCheckReport(j, bannerText);
+        return j;
+      }
+      renderInputSelfCheckReport(null, j.error || "Self-check failed.");
+      return null;
+    } catch (e) {
+      inputSelfCheckBusy = false;
+      renderInputSelfCheckReport(null, "Could not reach local backend for self-check.");
+      return null;
+    }
+  }
+
+  function openInputSelfCheckModal() {
+    const modal = $("#input-selfcheck-modal");
+    if (!modal) return;
+    if (!inputSelfCheckModalOpen) inputSelfCheckPrevZone = zone;
+    inputSelfCheckModalOpen = true;
+    modal.classList.remove("hidden");
+    renderInputSelfCheckReport(inputSelfCheckReport);
+    runInputSelfCheck();
+    updateInputSelfCheckFocusRing(true);
+  }
+
+  function closeInputSelfCheckModal() {
+    if (!inputSelfCheckModalOpen) return;
+    inputSelfCheckModalOpen = false;
+    $("#input-selfcheck-modal")?.classList.add("hidden");
+    zone = inputSelfCheckPrevZone || "rows";
+    if (zone === "settings") renderActiveSettings();
+    else updateFocusVisuals();
+  }
+
+  window.openBuildSlateInputSelfCheck = openInputSelfCheckModal;
 
   /* ---------- v0.5.5 Guided 3-Step VPN Setup Modal ---------- */
   let vpnSetupModalOpen = false;
@@ -6464,9 +6733,12 @@
   function startLiveGuidePoller() {
     if (liveGuidePollTimer) clearTimeout(liveGuidePollTimer);
     const tick = async () => {
-      await syncLiveGuideNow();
+      if (!isInputServiceActive()) {
+        await syncLiveGuideNow();
+      }
       const fast = IS_GUIDE_OVERLAY_ONLY || Boolean(launchedSession) || (typeof document.hasFocus === "function" && !document.hasFocus());
-      liveGuidePollTimer = setTimeout(tick, IS_GUIDE_OVERLAY_ONLY ? 280 : (fast ? 420 : 1400));
+      const delayMs = isInputServiceActive() ? 10000 : (IS_GUIDE_OVERLAY_ONLY ? 280 : (fast ? 420 : 1400));
+      liveGuidePollTimer = setTimeout(tick, delayMs);
     };
     tick();
   }
@@ -6620,6 +6892,7 @@
     window.LauncherAudio.setSuspended(false);
     setBackgroundVideosPaused(false);
     applyMedia(mediaItem || currentItem(), true);
+    if (!IS_GUIDE_OVERLAY_ONLY) syncInputServiceOwner("launcher", "exit-suspended");
     if (!silent) {
       toast("Returned to Launcher" + (finishedTitle ? " (" + finishedTitle + " closed)" : ""));
     }
@@ -6927,7 +7200,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.16";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.21";
     return {
       mode: "check",
       label: "System Update",
@@ -6940,13 +7213,135 @@
     };
   };
 
+  const getSettingsSecurityUi = () => {
+    if (window.DesktopShell && typeof window.DesktopShell.getSecurityCardUiState === "function") {
+      return window.DesktopShell.getSecurityCardUiState();
+    }
+    return {
+      label: "Session Token & Secret Files",
+      readonly: "API Locked · Owner-Only (600)",
+      desc: "Every local API call requires a per-session token, and stored secret/token files are locked to owner-only (600) permissions.",
+    };
+  };
+
+  const getSettingsRollbackUi = () => {
+    if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
+      return window.DesktopShell.getRollbackCardUiState();
+    }
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.21";
+    return {
+      label: "Roll Back to Previous Version",
+      desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
+      actionLabel: "No Previous Version",
+      actionVariant: "default",
+      disabled: true,
+      canRollback: false,
+      versionLabel: "Installed & Previous Version",
+      versionDesc: "Shows the currently running BuildSlateDE version and any saved previous version ready for rollback.",
+      versionReadonly: `Installed v${ver} · Previous None`,
+      info: null,
+    };
+  };
+
+  const getSettingsBackupUi = () => {
+    if (window.DesktopShell && typeof window.DesktopShell.getBackupCardUiState === "function") {
+      return window.DesktopShell.getBackupCardUiState();
+    }
+    return {
+      busy: false,
+      count: 0,
+      selected: null,
+      statusReadonly: "0 backups yet",
+      statusDesc: "All settings are stored in ~/.config/buildslate-de/ with automatic backups before changes.",
+      createLabel: "Save Backup Now",
+      createDisabled: false,
+      restoreLabel: "No Backups Yet",
+      restoreDesc: "No saved settings backups are available yet.",
+      restoreDisabled: true,
+    };
+  };
+
+  const promptRollbackConfirm = () => {
+    if (!window.DesktopShell || typeof window.DesktopShell.getRollbackInfo !== "function") return;
+    const info = window.DesktopShell.getRollbackInfo();
+    if (!info || !info.canRollback || info.busy) {
+      toast("No previous version backup is available to roll back to.");
+      return;
+    }
+    const curTag = `v${info.runningVersion}`;
+    const prevTag = `v${info.previousVersion}`;
+    const elevationNote = info.needsElevation
+      ? " Because this is a system install, Linux will show a graphical administrator password prompt."
+      : "";
+    const title = info.isRecoveryBoot
+      ? `Make Previous Version (${prevTag}) Permanent?`
+      : `Roll Back to Previous Version (${prevTag})?`;
+    const body = info.isRecoveryBoot
+      ? `BuildSlateDE started in recovery mode using ${curTag}. Confirm to permanently swap ${info.installDir || "/opt/buildslate-de"} back to ${prevTag} and restart the shell.${elevationNote} Your settings in ~/.config will not be touched.`
+      : `Swap ${info.installLabel} from ${curTag} back to ${prevTag} and restart BuildSlateDE.${elevationNote} Your settings in ~/.config will not be touched.`;
+    confirmAction({
+      title,
+      body,
+      confirmLabel: `Roll Back to ${prevTag}`,
+      cancelLabel: "Cancel (B)",
+      tone: "danger",
+      onConfirm: () => {
+        window.DesktopShell.runRollback();
+      },
+    });
+  };
+
+  const promptRestoreBackupConfirm = () => {
+    if (!window.DesktopShell || typeof window.DesktopShell.getSelectedBackup !== "function") return;
+    const sel = window.DesktopShell.getSelectedBackup();
+    const bk = getSettingsBackupUi();
+    if (!sel || bk.restoreDisabled) {
+      toast("No settings backup is available to restore.");
+      return;
+    }
+    confirmAction({
+      title: "Restore Settings Backup?",
+      body: `Restore "${sel.label}" into ~/.config/buildslate-de/config.json and reload BuildSlateDE? A Pre-Restore backup of your current settings will be saved automatically first so you can undo this if needed.`,
+      confirmLabel: "Restore Backup",
+      cancelLabel: "Cancel (B)",
+      tone: "danger",
+      onConfirm: () => {
+        window.DesktopShell.runRestoreBackup(sel.id);
+      },
+    });
+  };
+
+  const promptUnverifiedUpdateConfirm = (st) => {
+    const targetVer = String((st && st.latestVersion) || "this release");
+    const fp = String((st && st.computedSha256) || "");
+    const fpNote = fp ? ` Downloaded archive SHA-256: ${fp}.` : "";
+    confirmAction({
+      title: "No SHA-256 Checksum Found",
+      body: `Release ${targetVer} does not include a SHA-256 checksum file, so BuildSlateDE stopped before installing as administrator.${fpNote} Only continue if you trust this older release.`,
+      confirmLabel: "Install Without Checksum",
+      cancelLabel: "Cancel (Recommended)",
+      tone: "danger",
+      onConfirm: () => {
+        if (window.DesktopShell && typeof window.DesktopShell.launchUpdate === "function") {
+          window.DesktopShell.launchUpdate({
+            allowUnverified: true,
+            confirmedSha256: fp,
+            assetUrl: (st && st.assetUrl) || "",
+            checksumUrl: (st && st.checksumUrl) || "",
+            latestVersion: targetVer,
+          });
+        }
+      },
+    });
+  };
+
   const SETTINGS = [
     /* --- Native Linux Desktop Environment --- */
     {
       group: "desktop",
       label: "System Update",
       getLabel: () => getSettingsUpdateUi().label,
-      desc: "Check for new BuildSlateDE releases on GitHub and install updates automatically",
+      desc: "Check for new BuildSlateDE releases on GitHub and install SHA-256 verified updates automatically",
       getDesc: () => getSettingsUpdateUi().desc,
       getProgressPct: () => getSettingsUpdateUi().progressPct,
       getProgressLabel: () => getSettingsUpdateUi().progressLabel,
@@ -6958,9 +7353,94 @@
         if (!window.DesktopShell) return;
         const u = getSettingsUpdateUi();
         if (u.disabled) return;
-        if (u.mode === "install") window.DesktopShell.launchUpdate();
+        if (u.mode === "confirm_unverified") promptUnverifiedUpdateConfirm(u.updateStatus);
+        else if (u.mode === "install") window.DesktopShell.launchUpdate();
         else window.DesktopShell.checkUpdates();
       },
+    },
+    {
+      group: "desktop",
+      label: "Installed & Previous Version",
+      getLabel: () => getSettingsRollbackUi().versionLabel,
+      desc: "Shows your currently installed BuildSlateDE version and any saved previous version available for rollback",
+      getDesc: () => getSettingsRollbackUi().versionDesc,
+      readonly: true,
+      getReadonlyLabel: () => getSettingsRollbackUi().versionReadonly,
+    },
+    {
+      group: "desktop",
+      label: "Roll Back to Previous Version",
+      getLabel: () => getSettingsRollbackUi().label,
+      desc: "Swap back to the previously installed BuildSlateDE version without touching your settings",
+      getDesc: () => getSettingsRollbackUi().desc,
+      action: true,
+      getActionVariant: () => getSettingsRollbackUi().actionVariant,
+      isActionDisabled: () => getSettingsRollbackUi().disabled,
+      getActionLabel: () => getSettingsRollbackUi().actionLabel,
+      run: () => {
+        const rb = getSettingsRollbackUi();
+        if (rb.disabled) return;
+        promptRollbackConfirm();
+      },
+    },
+    {
+      group: "desktop",
+      label: "Settings Folder & Backups",
+      desc: "All settings live in ~/.config/buildslate-de/ with rotating automatic backups before saves",
+      getDesc: () => getSettingsBackupUi().statusDesc,
+      readonly: true,
+      getReadonlyLabel: () => getSettingsBackupUi().statusReadonly,
+    },
+    {
+      group: "desktop",
+      label: "Save Settings Backup Now",
+      desc: "Save a manual checkpoint of your current theme, layout, and library settings",
+      action: true,
+      isActionDisabled: () => getSettingsBackupUi().createDisabled,
+      getActionLabel: () => getSettingsBackupUi().createLabel,
+      run: () => {
+        if (window.DesktopShell && !getSettingsBackupUi().createDisabled) {
+          window.DesktopShell.createConfigBackup();
+        }
+      },
+    },
+    {
+      group: "desktop",
+      label: "Choose Settings Backup",
+      desc: "Press A then Left/Right to pick which automatic or manual settings backup to restore",
+      getOptions: () => (window.DesktopShell && typeof window.DesktopShell.getBackupOptions === "function")
+        ? window.DesktopShell.getBackupOptions()
+        : [{ value: "", label: "No backups saved yet" }],
+      getIndex: () => (window.DesktopShell && typeof window.DesktopShell.getSelectedBackupIndex === "function")
+        ? window.DesktopShell.getSelectedBackupIndex()
+        : 0,
+      setIndex: (idx) => {
+        if (window.DesktopShell && typeof window.DesktopShell.setSelectedBackupIndex === "function") {
+          window.DesktopShell.setSelectedBackupIndex(idx);
+        }
+      },
+    },
+    {
+      group: "desktop",
+      label: "Restore Settings Backup",
+      desc: "Restore the selected settings backup and reload BuildSlateDE",
+      getDesc: () => getSettingsBackupUi().restoreDesc,
+      action: true,
+      isActionDisabled: () => getSettingsBackupUi().restoreDisabled,
+      getActionLabel: () => getSettingsBackupUi().restoreLabel,
+      run: () => {
+        if (getSettingsBackupUi().restoreDisabled) return;
+        promptRestoreBackupConfirm();
+      },
+    },
+    {
+      group: "desktop",
+      label: "Session Token & Secret Files",
+      getLabel: () => getSettingsSecurityUi().label,
+      desc: "Shows local API token lock and owner-only (600) secret file permission status",
+      getDesc: () => getSettingsSecurityUi().desc,
+      readonly: true,
+      getReadonlyLabel: () => getSettingsSecurityUi().readonly,
     },
     {
       group: "desktop",
@@ -7038,8 +7518,27 @@
     /* --- Controls & Controller Mapping --- */
     {
       group: "controls",
+      label: "Controller Input Service — Self-Check",
+      getDesc: () => getInputServiceSettingsDesc(),
+      action: true,
+      getActionLabel: () => {
+        if (isInputServiceActive()) {
+          if (!inputServiceState.mouseAvailable) return "Mouse Fallback · Check";
+          if (inputSelfCheckReport && inputSelfCheckReport.status !== "ok") return "Needs Fix · Check";
+          return "Running · Self-Check";
+        }
+        return "Fallback · Self-Check";
+      },
+      run: () => { openInputSelfCheckModal(); },
+    },
+    {
+      group: "controls",
       label: "Controller Tester & Input Mapper",
-      desc: "Inspect live raw Gamepad API signals and click-to-rebind mismatched buttons",
+      getDesc: () => (
+        isInputServiceActive()
+          ? `Input service: Running — inspect live buildslate-input events & rebind buttons (saved to ${inputServiceState.mappingsDir}/<vid>_<pid>.json)`
+          : "Input service: Not running (using fallback) — inspect live signals & rebind buttons (open Self-Check above to enable buildslate-input)"
+      ),
       action: true,
       getActionLabel: () => "Open Tester",
       run: () => {
@@ -7911,12 +8410,20 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.16"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.16"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      label: "SteamGridDB API Key",
+      desc: "Optional personal API key from steamgriddb.com for downloading custom box art, heroes, and logos (saved owner-only). App works gracefully without one.",
+      action: true,
+      getActionLabel: () => (sgdbKeyStatus.configured ? `Configured (${sgdbKeyStatus.masked || "••••"})` : "Not Set (Optional)"),
+      run: () => { openSgdbKeyModal(); },
+    },
+    {
+      group: "library",
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.21"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.21"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.16";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.21";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -7931,7 +8438,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.16"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.21"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8354,7 +8861,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.16");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.21");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -9747,8 +10254,11 @@
     }
     const cur = $("#virtual-cursor");
     const badge = $("#mouse-mode-badge");
+    const useSystemPointer = isSystemMouseHandledByService();
+    const activeNow = useSystemPointer ? Boolean(inputServiceState.mouseActive) : Boolean(mouseModeActive);
     if (cur) {
-      cur.classList.toggle("hidden", !mouseModeActive);
+      // Never show the duplicate DOM cursor when buildslate-input drives /dev/uinput directly
+      cur.classList.toggle("hidden", !mouseModeActive || useSystemPointer);
       cur.style.transform = `translate3d(${Math.round(virtualCursorX)}px, ${Math.round(virtualCursorY)}px, 0)`;
     }
     if (badge) {
@@ -9756,11 +10266,11 @@
         clearTimeout(mouseBadgeOffTimer);
         mouseBadgeOffTimer = null;
       }
-      if (mouseModeActive) {
-        badge.textContent = "Virtual Mouse: ON";
+      if (activeNow) {
+        badge.textContent = useSystemPointer ? "Mouse Mode: ON" : "Virtual Mouse: ON";
         badge.classList.remove("off", "hidden");
       } else if (opts && opts.flashOff) {
-        badge.textContent = "Virtual Mouse: OFF";
+        badge.textContent = useSystemPointer ? "Mouse Mode: OFF" : "Virtual Mouse: OFF";
         badge.classList.add("off");
         badge.classList.remove("hidden");
         mouseBadgeOffTimer = setTimeout(() => {
@@ -9773,7 +10283,7 @@
         badge.classList.remove("off");
       }
     }
-    if (mouseModeActive) wakeInputLoop("mouse-mode");
+    if (mouseModeActive && !useSystemPointer) wakeInputLoop("mouse-mode");
   }
 
   async function checkSteamSilentConfigPrompt(force = false) {
@@ -11315,6 +11825,10 @@
     $("#settings")?.classList.toggle("hidden", isModernSettings());
     $("#settings2")?.classList.toggle("hidden", !isModernSettings());
     renderActiveSettings();
+    if (window.DesktopShell) {
+      if (typeof window.DesktopShell.refreshSession === "function") window.DesktopShell.refreshSession();
+      if (typeof window.DesktopShell.refreshConfigBackups === "function") window.DesktopShell.refreshConfigBackups();
+    }
     if (fresh && lastSettingsSession.scrollTop > 0) {
       const targetScroll = lastSettingsSession.scrollTop;
       requestAnimationFrame(() => {
@@ -12366,7 +12880,7 @@
       return;
     }
 
-    if (window.DesktopShell && window.DesktopShell.isOpen()) {
+    if (!confirmActionState && window.DesktopShell && window.DesktopShell.isOpen()) {
       window.DesktopShell.handleAction(a);
       return;
     }
@@ -12393,6 +12907,59 @@
           window.LauncherAudio.playSfx("confirm", ui.audio);
           if (tgt.tagName === "INPUT") openOsk(tgt);
           else tgt.click();
+        }
+      }
+      return;
+    }
+
+    if (sgdbKeyModalOpen) {
+      if (a === "back") {
+        window.LauncherAudio.playSfx("back", ui.audio);
+        closeSgdbKeyModal();
+        return;
+      }
+      const targets = getSgdbKeyTargets();
+      if (targets.length && (a === "up" || a === "down" || a === "left" || a === "right")) {
+        const nextIdx = findSpatialTarget(targets, sgdbKeyFocusIdx, a);
+        if (nextIdx !== sgdbKeyFocusIdx) {
+          sgdbKeyFocusIdx = nextIdx;
+          window.LauncherAudio.playSfx("move", ui.audio);
+          updateSgdbKeyFocusRing(false);
+        }
+        return;
+      }
+      if (a === "confirm") {
+        const tgt = targets[sgdbKeyFocusIdx];
+        if (tgt) {
+          window.LauncherAudio.playSfx("confirm", ui.audio);
+          if (tgt.tagName === "INPUT") openOsk(tgt);
+          else tgt.click();
+        }
+      }
+      return;
+    }
+
+    if (inputSelfCheckModalOpen) {
+      if (a === "back") {
+        window.LauncherAudio.playSfx("back", ui.audio);
+        closeInputSelfCheckModal();
+        return;
+      }
+      const targets = getInputSelfCheckTargets();
+      if (targets.length && (a === "up" || a === "down" || a === "left" || a === "right")) {
+        const nextIdx = findSpatialTarget(targets, inputSelfCheckFocusIdx, a);
+        if (nextIdx !== inputSelfCheckFocusIdx) {
+          inputSelfCheckFocusIdx = nextIdx;
+          window.LauncherAudio.playSfx("move", ui.audio);
+          updateInputSelfCheckFocusRing(false);
+        }
+        return;
+      }
+      if (a === "confirm") {
+        const tgt = targets[inputSelfCheckFocusIdx];
+        if (tgt) {
+          window.LauncherAudio.playSfx("confirm", ui.audio);
+          tgt.click();
         }
       }
       return;
@@ -13576,11 +14143,638 @@
     return out;
   }
 
+  /* ---------- Step 3B: buildslate-input SSE Client & Service Bridge ---------- */
+  const INPUT_STREAM_HEARTBEAT_TIMEOUT_MS = 26000;
+  const SERVICE_BTN_TO_STD_IDX = {
+    a: 0, confirm: 0,
+    b: 1, back: 1,
+    x: 2, west: 2, dockshortcut: 2,
+    y: 3, north: 3, grabaction: 3,
+    lb: 4, prevtab: 4,
+    rb: 5, nexttab: 5,
+    lt: 6, jumpfirst: 6,
+    rt: 7, jumplast: 7,
+    select: 8,
+    start: 9, settings: 9,
+    l3: 10,
+    r3: 11, sortcards: 11,
+    dpad_up: 12, up: 12,
+    dpad_down: 13, down: 13,
+    dpad_left: 14, left: 14,
+    dpad_right: 15, right: 15,
+    guide: 16,
+    paddle_l: 17, paddle_l4: 17,
+    paddle_r: 18, paddle_r4: 18,
+  };
+  const SERVICE_ACTION_TO_APP_ACTION = {
+    confirm: "confirm",
+    back: "back",
+    dockShortcut: "dockShortcut",
+    grabAction: "grabAction",
+    prevTab: "prevTab",
+    nextTab: "nextTab",
+    jumpFirst: "jumpFirst",
+    jumpLast: "jumpLast",
+    settings: "settings",
+    sortCards: "sortCards",
+    west: "dockShortcut",
+    north: "grabAction",
+    lb: "prevTab",
+    rb: "nextTab",
+    lt: "jumpFirst",
+    rt: "jumpLast",
+    start: "settings",
+    r3: "sortCards",
+    up: "up",
+    down: "down",
+    left: "left",
+    right: "right",
+  };
+
+  const inputServiceState = {
+    mode: "fallback", // "service" | "fallback"
+    connected: false,
+    streamConnected: false,
+    owner: "launcher",
+    gameRunning: false,
+    guideOpen: false,
+    mouseActive: false,
+    mouseMode: "hold",
+    mouseAvailable: true,
+    mouseUnavailableReason: "",
+    dpadEnabled: true,
+    devices: [],
+    gamepadCount: 0,
+    mappingsDir: "~/.config/buildslate-de/input-mappings",
+    testerPads: [],
+    lastHeartbeatAt: 0,
+    lastReason: "",
+    everConnected: false,
+  };
+
+  const serviceDown = new Set();
+  const serviceDiscreteDirDown = new Set();
+  const serviceButtonHeld = new Set();
+  let serviceSelectDown = false;
+  let serviceBackDown = false;
+  let serviceLeftClickDown = false;
+  let serviceRightClickDown = false;
+  let serviceCursorAxes = { lx: 0, ly: 0, rx: 0, ry: 0 };
+
+  let inputStreamAbort = null;
+  let inputStreamReconnectTimer = null;
+  let inputStreamWatchdogTimer = null;
+  let inputStreamRetryCount = 0;
+  let lastAnnouncedServiceMode = null;
+  let lastAnnouncedUinputAvailable = true;
+  let lastAnnouncedMigrationKey = "";
+  let inputStreamTesterListeners = new Set();
+  let inputStreamStatusListeners = new Set();
+  let lastOwnerSyncSent = "";
+  let lastOwnerSyncAt = 0;
+
+  function isInputServiceActive() {
+    return Boolean(
+      window.LIBRARY
+      && window.LIBRARY.live
+      && inputServiceState.streamConnected
+      && inputServiceState.connected
+      && inputServiceState.mode === "service"
+    );
+  }
+
+  function isSystemMouseHandledByService() {
+    return Boolean(isInputServiceActive() && inputServiceState.mouseAvailable);
+  }
+
+  function getInputServiceSettingsDesc() {
+    const mapPath = `${inputServiceState.mappingsDir || "~/.config/buildslate-de/input-mappings"}/<vid>_<pid>.json`;
+    if (isInputServiceActive()) {
+      if (!inputServiceState.mouseAvailable) {
+        return `Input service: Running — system mouse unavailable (no /dev/uinput permission; using in-launcher fallback cursor). Open Self-Check to fix. Custom maps save to ${mapPath}.`;
+      }
+      return `Input service: Running — checks /dev/uinput, SDL mappings & Steam Input with one-click graphical install. Custom maps save to ${mapPath}.`;
+    }
+    return "Input service: Not running (using fallback) — open Self-Check to install or start buildslate-input without a terminal.";
+  }
+
+  function clearServiceTransientButtons() {
+    serviceDown.clear();
+    serviceDiscreteDirDown.clear();
+    serviceButtonHeld.clear();
+    serviceSelectDown = false;
+    serviceBackDown = false;
+    serviceLeftClickDown = false;
+    serviceRightClickDown = false;
+    serviceCursorAxes = { lx: 0, ly: 0, rx: 0, ry: 0 };
+  }
+
+  function notifyInputStatusListeners() {
+    inputStreamStatusListeners.forEach((fn) => {
+      try { fn(inputServiceState); } catch (e) {}
+    });
+    if (zone === "settings") renderActiveSettings();
+    if (inputSelfCheckModalOpen) renderInputSelfCheckReport(inputSelfCheckReport);
+  }
+
+  function transitionInputServiceMode(nextMode, reason = "", notifyBackend = false) {
+    const normalized = nextMode === "service" ? "service" : "fallback";
+    inputServiceState.mode = normalized;
+    inputServiceState.lastReason = reason || "";
+    if (normalized === "service") {
+      inputServiceState.everConnected = true;
+      backendPadCache = null;
+      if (inputServiceState.mouseAvailable && mouseModeActive) {
+        mouseModeActive = false;
+        syncMouseModeUi();
+      }
+    } else {
+      clearServiceTransientButtons();
+      inputServiceState.testerPads = [];
+    }
+
+    if (lastAnnouncedServiceMode !== normalized) {
+      const prevMode = lastAnnouncedServiceMode;
+      lastAnnouncedServiceMode = normalized;
+      if (normalized === "fallback") {
+        if (!IS_GUIDE_OVERLAY_ONLY) {
+          toast("Input service: Not running (using fallback) — open Settings → Controls → Self-Check to fix.");
+        }
+        if (notifyBackend && window.LIBRARY && window.LIBRARY.live) {
+          fetch("/api/input/fallback-notice", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: "fallback", reason: reason || "stream disconnected" }),
+          }).catch(() => {});
+        }
+      } else if (prevMode === "fallback") {
+        if (!IS_GUIDE_OVERLAY_ONLY) {
+          toast("Input service: Running — reconnected to buildslate-input.");
+        }
+        if (notifyBackend && window.LIBRARY && window.LIBRARY.live) {
+          fetch("/api/input/fallback-notice", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: "service", reason: reason || "reconnected" }),
+          }).catch(() => {});
+        }
+      }
+      notifyInputStatusListeners();
+      wakeInputLoop("service-mode-" + normalized);
+    } else {
+      notifyInputStatusListeners();
+    }
+  }
+
+  function maybeAnnounceUinputUnavailable(available, reason = "") {
+    const ok = available !== false;
+    inputServiceState.mouseAvailable = ok;
+    inputServiceState.mouseUnavailableReason = ok ? "" : (reason || "No /dev/uinput write permission.");
+    if (!ok && lastAnnouncedUinputAvailable) {
+      lastAnnouncedUinputAvailable = false;
+      if (!IS_GUIDE_OVERLAY_ONLY) {
+        toast("System mouse unavailable (no /dev/uinput permission) — using in-launcher fallback cursor. Open Self-Check to fix.");
+      }
+      notifyInputStatusListeners();
+    } else if (ok && !lastAnnouncedUinputAvailable) {
+      lastAnnouncedUinputAvailable = true;
+      if (mouseModeActive) {
+        mouseModeActive = false;
+        syncMouseModeUi();
+      }
+      notifyInputStatusListeners();
+    }
+  }
+
+  function syncInputServiceOwner(owner, reason = "") {
+    if (!window.LIBRARY || !window.LIBRARY.live) return;
+    const target = String(owner || "launcher");
+    const now = Date.now();
+    if (target === lastOwnerSyncSent && (now - lastOwnerSyncAt) < 400) return;
+    lastOwnerSyncSent = target;
+    lastOwnerSyncAt = now;
+    fetch("/api/input/owner", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ owner: target, reason }),
+    }).catch(() => {});
+  }
+
+  function handleServiceMigrationEvent(ev) {
+    if (!ev || typeof ev !== "object") return;
+    const key = `${ev.path || ""}|${ev.controller || ""}`;
+    if (key && key === lastAnnouncedMigrationKey) return;
+    lastAnnouncedMigrationKey = key;
+    if (!IS_GUIDE_OVERLAY_ONLY) {
+      const msg = ev.message
+        || `Copied your custom controller map into ${ev.path || "~/.config/buildslate-de/input-mappings/"} (original kept as fallback).`;
+      toast(msg);
+    }
+  }
+
+  function handleServiceActionEvent(ev) {
+    if (!ev || typeof ev !== "object") return;
+    const evType = String(ev.type || "");
+    if (evType === "chord") {
+      if (ev.chord === "select_mouse") {
+        selectUsedAsModifier = true;
+        $("#select-exit-hud")?.classList.add("hidden");
+      }
+      return;
+    }
+    const pressed = Boolean(ev.pressed);
+    const rawAct = String(ev.action || "");
+    const svcAct = String(ev.serviceAction || ev.button || rawAct || "").toLowerCase();
+    const src = String(ev.source || "");
+
+    if (svcAct) {
+      if (pressed) serviceButtonHeld.add(svcAct);
+      else serviceButtonHeld.delete(svcAct);
+    }
+
+    // Handle OSK custom button listener in service mode
+    if (oskListenKey && pressed && svcAct && svcAct in SERVICE_BTN_TO_STD_IDX) {
+      const now = performance.now();
+      if (now >= oskListenArmedAt) {
+        const bIdx = SERVICE_BTN_TO_STD_IDX[svcAct];
+        if (!ui.gamepad || typeof ui.gamepad !== "object") {
+          ui.gamepad = window.LauncherState.defaultUiConfig().gamepad;
+        }
+        const boundAction = oskListenKey;
+        const labelBound = formatOskBindingLabel(bIdx, { mapping: "standard" });
+        if (boundAction === "sortCards") {
+          if (!ui.gamepad.map || typeof ui.gamepad.map !== "object") {
+            ui.gamepad.map = window.LauncherState.defaultUiConfig().gamepad.map;
+          }
+          ui.gamepad.map.sortCards = bIdx;
+          ui.gamepad.customized = true;
+        } else {
+          if (!ui.gamepad.oskMap || typeof ui.gamepad.oskMap !== "object") {
+            ui.gamepad.oskMap = { shift: 10, backspace: 2, space: 3, enter: 9, clear: 8 };
+          }
+          ui.gamepad.oskMap[boundAction] = bIdx;
+          ui.gamepad.oskCustomized = true;
+        }
+        oskListenKey = null;
+        oskListenBaseline.clear();
+        window.LauncherAudio.playSfx("confirm", ui.audio);
+        scheduleSave();
+        toast(boundAction === "sortCards" ? `Bound Sort Tab Cards to ${labelBound}` : `Bound OSK ${boundAction} to ${labelBound}`);
+        if (zone === "settings") renderActiveSettings();
+        wakeInputLoop("service-osk-bind");
+        return;
+      }
+    }
+
+    if (svcAct === "guide" || rawAct === "guide") {
+      // Guide button is owned by launcher.py (opens overlay / raises window and pushes guide_sync)
+      return;
+    }
+    if (svcAct.startsWith("paddle_")) {
+      // Back-paddle mouse mode is owned by buildslate-input (pushes mouse_mode)
+      return;
+    }
+
+    if (svcAct === "select" || rawAct === "select") {
+      serviceSelectDown = pressed;
+      wakeInputLoop("service-select");
+      return;
+    }
+    if (svcAct === "back" || svcAct === "b" || rawAct === "back") {
+      serviceBackDown = pressed;
+    }
+    if (svcAct === "confirm" || svcAct === "a" || svcAct === "lt" || rawAct === "confirm" || rawAct === "jumpFirst") {
+      serviceLeftClickDown = serviceButtonHeld.has("confirm") || serviceButtonHeld.has("a") || serviceButtonHeld.has("lt");
+    }
+    if (svcAct === "rt" || rawAct === "jumpLast") {
+      serviceRightClickDown = serviceButtonHeld.has("rt");
+    }
+
+    const gpCfg = ui.gamepad || window.LauncherState.defaultUiConfig().gamepad;
+    const dpadOn = gpCfg.dpadEnabled !== false;
+    const isDiscreteDir = (src === "dpad" || src === "hat");
+    if (isDiscreteDir && !dpadOn && (rawAct === "up" || rawAct === "down" || rawAct === "left" || rawAct === "right")) {
+      return;
+    }
+
+    const appAct = SERVICE_ACTION_TO_APP_ACTION[rawAct] || SERVICE_ACTION_TO_APP_ACTION[svcAct];
+    if (appAct) {
+      if (pressed) {
+        serviceDown.add(appAct);
+        if (isDiscreteDir && DIR_REPEAT_ACTIONS.has(appAct)) {
+          serviceDiscreteDirDown.add(appAct);
+        }
+      } else {
+        serviceDown.delete(appAct);
+        serviceDiscreteDirDown.delete(appAct);
+      }
+    }
+    wakeInputLoop("service-action");
+  }
+
+  function handleServiceSseMessage(eventName, data) {
+    inputServiceState.lastHeartbeatAt = Date.now();
+    if (eventName === "heartbeat") return;
+    if (!data || typeof data !== "object") return;
+
+    if (eventName === "state") {
+      const wasConnected = inputServiceState.connected;
+      inputServiceState.connected = Boolean(data.connected);
+      inputServiceState.owner = String(data.owner || "launcher");
+      inputServiceState.gameRunning = Boolean(data.gameRunning);
+      inputServiceState.guideOpen = Boolean(data.guideOpen);
+      inputServiceState.mouseActive = Boolean(data.mouseActive);
+      inputServiceState.mouseMode = String(data.mouseMode || "hold");
+      inputServiceState.dpadEnabled = data.dpadEnabled !== false;
+      if (data.mappingsDir) inputServiceState.mappingsDir = String(data.mappingsDir);
+      if (Array.isArray(data.devices)) {
+        inputServiceState.devices = data.devices;
+        inputServiceState.gamepadCount = Number(data.gamepadCount) || data.devices.filter((d) => !d.consumer_only).length;
+        if (inputServiceState.connected && inputServiceState.gamepadCount !== gamepadCount) {
+          gamepadCount = inputServiceState.gamepadCount;
+          renderStatusIcons();
+        }
+      }
+      const nextMode = (data.mode === "service" && data.connected) ? "service" : "fallback";
+      transitionInputServiceMode(nextMode, data.reason || "", false);
+      if (nextMode === "service") {
+        maybeAnnounceUinputUnavailable(data.mouseAvailable !== false, data.mouseUnavailableReason || "");
+        if (!inputServiceState.mouseAvailable) {
+          if (mouseModeActive !== inputServiceState.mouseActive) {
+            mouseModeActive = inputServiceState.mouseActive;
+            syncMouseModeUi({ flashOff: !mouseModeActive });
+          }
+        } else if (wasConnected !== inputServiceState.connected || inputServiceState.mouseActive) {
+          syncMouseModeUi();
+        }
+        if (Array.isArray(data.migrations) && data.migrations.length > 0) {
+          handleServiceMigrationEvent(data.migrations[data.migrations.length - 1]);
+        }
+      }
+      return;
+    }
+
+    if (eventName === "devices") {
+      const devs = Array.isArray(data.devices) ? data.devices : [];
+      const prevCount = inputServiceState.gamepadCount;
+      inputServiceState.devices = devs;
+      inputServiceState.gamepadCount = Number(data.gamepadCount) || devs.filter((d) => !d.consumer_only).length;
+      if (isInputServiceActive()) {
+        if (inputServiceState.gamepadCount !== gamepadCount) {
+          const increased = inputServiceState.gamepadCount > prevCount;
+          gamepadCount = inputServiceState.gamepadCount;
+          renderStatusIcons();
+          if (increased && !IS_GUIDE_OVERLAY_ONLY) toast("Controller connected");
+        }
+      }
+      notifyInputStatusListeners();
+      return;
+    }
+
+    if (eventName === "action") {
+      if (isInputServiceActive()) {
+        handleServiceActionEvent(data);
+      }
+      return;
+    }
+
+    if (eventName === "guide_sync") {
+      const wantOpen = Boolean(data.guideOpen);
+      const seq = Number(data.guideToggleSeq) || 0;
+      if (seq > lastGuideToggleSeq) lastGuideToggleSeq = seq;
+      guideToggleBaselineReady = true;
+      inputServiceState.guideOpen = wantOpen;
+      if (wantOpen && !guideOpen) {
+        openGuide(undefined, { fromBackendSync: true });
+      } else if (!wantOpen && guideOpen) {
+        closeGuide({ resumeGame: true, fromBackendSync: true });
+      }
+      return;
+    }
+
+    if (eventName === "mouse_mode") {
+      const active = Boolean(data.active);
+      inputServiceState.mouseActive = active;
+      if (data.mode) inputServiceState.mouseMode = String(data.mode);
+      if (data.mouseAvailable !== undefined) {
+        maybeAnnounceUinputUnavailable(Boolean(data.mouseAvailable), data.mouseUnavailableReason || "");
+      }
+      if (active) {
+        selectUsedAsModifier = true;
+        selectHoldStartedAt = 0;
+        $("#select-exit-hud")?.classList.add("hidden");
+      }
+      if (inputServiceState.mouseAvailable) {
+        mouseModeActive = false;
+        virtualMouseManual = false;
+        backPaddleToggleOn = false;
+        syncMouseModeUi({ flashOff: !active });
+      } else {
+        mouseModeActive = active;
+        virtualMouseManual = active;
+        backPaddleToggleOn = active;
+        syncMouseModeUi({ flashOff: !active });
+      }
+      if (guideOpen) renderGuideQuickGrid();
+      return;
+    }
+
+    if (eventName === "select_long_press") {
+      selectHoldStartedAt = 0;
+      selectHoldFired = true;
+      $("#select-exit-hud")?.classList.add("hidden");
+      if (!IS_GUIDE_OVERLAY_ONLY && !(window.ControllerTester && window.ControllerTester.isTestMode())) {
+        triggerExitToHome();
+      }
+      return;
+    }
+
+    if (eventName === "cursor_axes") {
+      serviceCursorAxes = {
+        lx: Number(data.lx) || 0,
+        ly: Number(data.ly) || 0,
+        rx: Number(data.rx) || 0,
+        ry: Number(data.ry) || 0,
+      };
+      if (mouseModeActive && !inputServiceState.mouseAvailable) {
+        wakeInputLoop("service-cursor-axes");
+      }
+      return;
+    }
+
+    if (eventName === "tester_frame") {
+      const pads = Array.isArray(data.pads) ? data.pads : [];
+      inputServiceState.testerPads = pads;
+      inputStreamTesterListeners.forEach((fn) => {
+        try { fn(pads, data); } catch (e) {}
+      });
+      return;
+    }
+
+    if (eventName === "uinput_warning") {
+      maybeAnnounceUinputUnavailable(false, data.reason || "");
+      return;
+    }
+
+    if (eventName === "migration") {
+      handleServiceMigrationEvent(data);
+    }
+  }
+
+  function scheduleInputStreamReconnect(reason = "") {
+    if (inputStreamReconnectTimer) return;
+    const delays = [1500, 2500, 4000, 5000];
+    const delay = delays[Math.min(inputStreamRetryCount, delays.length - 1)];
+    inputStreamRetryCount += 1;
+    inputStreamReconnectTimer = setTimeout(() => {
+      inputStreamReconnectTimer = null;
+      startInputServiceStream();
+    }, delay);
+  }
+
+  function startInputServiceStream() {
+    if (!window.LIBRARY || !window.LIBRARY.live) return;
+    if (inputStreamAbort) {
+      try { inputStreamAbort.abort(); } catch (e) {}
+      inputStreamAbort = null;
+    }
+    if (inputStreamWatchdogTimer) {
+      clearInterval(inputStreamWatchdogTimer);
+      inputStreamWatchdogTimer = null;
+    }
+
+    const role = IS_GUIDE_OVERLAY_ONLY ? "guide" : "launcher";
+    const ctrl = new AbortController();
+    inputStreamAbort = ctrl;
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/input/stream?role=${encodeURIComponent(role)}`, {
+          method: "GET",
+          headers: { Accept: "text/event-stream" },
+          cache: "no-store",
+          signal: ctrl.signal,
+        });
+        if (!res.ok || !res.body) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        inputServiceState.streamConnected = true;
+        inputServiceState.lastHeartbeatAt = Date.now();
+        inputStreamRetryCount = 0;
+
+        // Backup watchdog in case connection stalls silently without TCP close
+        inputStreamWatchdogTimer = setInterval(() => {
+          if (!inputServiceState.streamConnected) return;
+          if (Date.now() - inputServiceState.lastHeartbeatAt > INPUT_STREAM_HEARTBEAT_TIMEOUT_MS) {
+            try { ctrl.abort(); } catch (e) {}
+          }
+        }, 3000);
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        let curEvent = "message";
+        let curDataLines = [];
+
+        const flushFrame = () => {
+          if (!curDataLines.length) {
+            curEvent = "message";
+            return;
+          }
+          const raw = curDataLines.join("\n");
+          curDataLines = [];
+          const evName = curEvent || "message";
+          curEvent = "message";
+          try {
+            const parsed = JSON.parse(raw);
+            handleServiceSseMessage(evName, parsed);
+          } catch (e) {}
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          inputServiceState.lastHeartbeatAt = Date.now();
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || "";
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (line === "") {
+              flushFrame();
+            } else if (line.startsWith(":")) {
+              // comment keepalive
+            } else if (line.startsWith("event:")) {
+              curEvent = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              curDataLines.push(line.slice(5).trim());
+            }
+          }
+        }
+        // Stream closed cleanly — switch to fallback immediately (0ms delay)
+        if (inputStreamAbort === ctrl) {
+          inputServiceState.streamConnected = false;
+          inputServiceState.connected = false;
+          transitionInputServiceMode("fallback", "input stream closed", true);
+          scheduleInputStreamReconnect("closed");
+        }
+      } catch (err) {
+        if (inputStreamAbort === ctrl) {
+          inputServiceState.streamConnected = false;
+          inputServiceState.connected = false;
+          const why = (err && err.name === "AbortError") ? "heartbeat timeout" : ((err && err.message) || "stream error");
+          transitionInputServiceMode("fallback", why, true);
+          scheduleInputStreamReconnect(why);
+        }
+      } finally {
+        if (inputStreamWatchdogTimer) {
+          clearInterval(inputStreamWatchdogTimer);
+          inputStreamWatchdogTimer = null;
+        }
+      }
+    })();
+  }
+
+  window.BuildSlateInputService = {
+    isServiceActive: () => isInputServiceActive(),
+    getState: () => Object.assign({}, inputServiceState, {
+      active: isInputServiceActive(),
+      statusLabel: isInputServiceActive() ? "Input service: Running" : "Input service: Not running (using fallback)",
+    }),
+    getTesterPads: () => inputServiceState.testerPads.slice(),
+    onTesterFrame: (fn) => {
+      if (typeof fn === "function") inputStreamTesterListeners.add(fn);
+      return () => inputStreamTesterListeners.delete(fn);
+    },
+    onStatusChange: (fn) => {
+      if (typeof fn === "function") inputStreamStatusListeners.add(fn);
+      return () => inputStreamStatusListeners.delete(fn);
+    },
+    setTesterActive: (active) => {
+      if (!window.LIBRARY || !window.LIBRARY.live) return Promise.resolve();
+      return fetch("/api/input/tester", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: Boolean(active) }),
+      }).catch(() => {});
+    },
+    saveCustomMapping: (payload) => {
+      if (!window.LIBRARY || !window.LIBRARY.live) return Promise.resolve({ ok: false });
+      return fetch("/api/input/mapping", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      }).then((r) => r.json().catch(() => ({ ok: false }))).catch(() => ({ ok: false }));
+    },
+    setOwner: (owner, reason = "") => syncInputServiceOwner(owner, reason),
+  };
+
   let backendPadCache = null;
   let backendPadLastFetchAt = 0;
   let backendPadFetchInFlight = false;
 
   function maybeRefreshBackendPadState(nowMs, forceFast = false) {
+    if (isInputServiceActive()) return;
     if (backendPadFetchInFlight) return;
     const testerActive = Boolean(window.ControllerTester && window.ControllerTester.isOpen());
     const padConnected = Boolean(backendPadCache && backendPadCache.connected);
@@ -13641,6 +14835,9 @@
   }
 
   function getMergedConnectedPads(nowMs = performance.now()) {
+    if (isInputServiceActive()) {
+      return inputServiceState.testerPads.slice();
+    }
     maybeRefreshBackendPadState(nowMs);
     const rawList = navigator.getGamepads ? navigator.getGamepads() : [];
     const out = [];
@@ -13987,7 +15184,9 @@
     if (elapsed >= SELECT_EXIT_HOLD_MS && !selectHoldFired) {
       selectHoldFired = true;
       if (hud) hud.classList.add("hidden");
-      triggerExitToHome();
+      if (!isInputServiceActive()) {
+        triggerExitToHome();
+      }
     }
   }
 
@@ -14212,7 +15411,7 @@
   const MODAL_PERF_ROOT_IDS = [
     "settings", "settings2", "devmode-modal", "gd-modal", "fb-modal", "list-modal", "name-modal",
     "card-modal", "row-modal", "ct-modal", "add-app-modal", "prepare-card-modal", "storefront-modal",
-    "sf-drive-modal", "downloads-modal", "confirm-action-modal", "steamcmd-modal", "vpn-setup-modal",
+    "sf-drive-modal", "downloads-modal", "confirm-action-modal", "steamcmd-modal", "sgdb-key-modal", "input-selfcheck-modal", "vpn-setup-modal",
     "sf-oauth-modal", "jingles-modal", "custom-tab-modal", "osk-modal", "power-modal", "de-hub-modal",
     "de-windows-modal", "guide-overlay", "de-lock-screen", "launch-active-overlay", "edit-drawer",
   ];
@@ -14319,13 +15518,22 @@
   }
 
   function decideInputPollMode(now, connectedPads, anyRawActivity, testerListening = false) {
+    const svcActive = isInputServiceActive();
+    const svcHeldNow = svcActive && (
+      serviceDown.size > 0
+      || serviceButtonHeld.size > 0
+      || serviceSelectDown
+      || serviceBackDown
+      || (!inputServiceState.mouseAvailable && mouseModeActive)
+    );
     if (
-      mouseModeActive
+      (mouseModeActive && !isSystemMouseHandledByService())
       || Boolean(oskListenKey)
       || Boolean(testerListening)
       || kbDown.size > 0
       || Object.keys(held).length > 0
-      || Boolean(selectHoldStartedAt > 0 || menuBHoldStartedAt > 0 || isHolding("edit") || isHolding("move"))
+      || Boolean(selectHoldStartedAt > 0 || menuBHoldStartedAt > 0 || ctBHoldStartedAt > 0 || isHolding("edit") || isHolding("move"))
+      || svcHeldNow
       || anyRawActivity
     ) {
       lastPadActivityAt = now;
@@ -14333,6 +15541,10 @@
     }
     if (lastPadActivityAt > 0 && (now - lastPadActivityAt) < INPUT_IDLE_COOLDOWN_MS) {
       return "raf";
+    }
+    if (svcActive) {
+      // Event-driven SSE mode: sleep completely at 0 CPU while idle until next action arrives
+      return "none";
     }
     return connectedPads > 0 ? "idle-pad-timer" : "none";
   }
@@ -14356,13 +15568,14 @@
     const dtMs = lastPadPollAt > 0 ? Math.min(64, Math.max(4, now - lastPadPollAt)) : 16;
     lastPadPollAt = now;
 
-    const pads = getMergedConnectedPads(now);
-    const connected = pads.length;
+    const serviceActive = isInputServiceActive();
+    const pads = serviceActive ? [] : getMergedConnectedPads(now);
+    const connected = serviceActive ? inputServiceState.gamepadCount : pads.length;
     if (connected !== gamepadCount) {
       gamepadCount = connected;
       renderStatusIcons();
     }
-    const rawPadActivity = connected > 0 ? detectRawPadActivity(pads) : false;
+    const rawPadActivity = serviceActive ? false : (connected > 0 ? detectRawPadActivity(pads) : false);
 
     const gpCfg = ui.gamepad || window.LauncherState.defaultUiConfig().gamepad;
     const dpadOn = gpCfg.dpadEnabled !== false;
@@ -14395,6 +15608,95 @@
     let mouseClickBtnDown = false;
     let mouseRightBtnDown = false;
     let mouseBackPressed = false;
+
+    if (serviceActive) {
+      const oskMap = resolveEffectiveOskMapForPad(null, gpCfg);
+      const oskBoundStdIndices = new Set();
+      const isServiceStdIdxHeld = (spec) => {
+        if (typeof spec !== "number") return false;
+        for (const btnName of serviceButtonHeld) {
+          if (SERVICE_BTN_TO_STD_IDX[btnName] === spec) return true;
+        }
+        return false;
+      };
+      if (oskOpen && windowFocused) {
+        if (!window._oskBindDown) window._oskBindDown = {};
+        if (!window._oskBindRepeatAt) window._oskBindRepeatAt = {};
+        const oskPairs = [
+          ["shift", oskMap.shift],
+          ["backspace", oskMap.backspace],
+          ["space", oskMap.space],
+          ["enter", oskMap.enter],
+          ["clear", oskMap.clear],
+        ];
+        for (const [kAct, spec] of oskPairs) {
+          if (typeof spec === "number") oskBoundStdIndices.add(spec);
+          const down = isServiceStdIdxHeld(spec);
+          const tag = `svc:${kAct}`;
+          if (down) {
+            anyPadDown = true;
+            if (!window._oskBindDown[tag]) {
+              window._oskBindDown[tag] = true;
+              window._oskBindRepeatAt[tag] = (kAct === "backspace" || kAct === "space") ? (now + 340) : Infinity;
+              if (kAct === "shift") {
+                window.LauncherAudio.playSfx("move", ui.audio);
+                handleOskShiftPadPress(now);
+              } else if (kAct === "backspace") {
+                window.LauncherAudio.playSfx("back", ui.audio);
+                triggerOskKey("Backspace");
+              } else if (kAct === "space") {
+                window.LauncherAudio.playSfx("move", ui.audio);
+                triggerOskKey("Space");
+              } else if (kAct === "enter") {
+                window.LauncherAudio.playSfx("confirm", ui.audio);
+                triggerOskKey("Enter");
+              } else if (kAct === "clear") {
+                window.LauncherAudio.playSfx("back", ui.audio);
+                triggerOskKey("Clear");
+              }
+            } else if ((kAct === "backspace" || kAct === "space") && now >= (window._oskBindRepeatAt[tag] || Infinity)) {
+              window._oskBindRepeatAt[tag] = now + 75;
+              triggerOskKey(kAct === "backspace" ? "Backspace" : "Space");
+            }
+          } else {
+            window._oskBindDown[tag] = false;
+            delete window._oskBindRepeatAt[tag];
+          }
+        }
+      }
+
+      if (testerOpen && (serviceButtonHeld.has("back") || serviceButtonHeld.has("b"))) {
+        testerBDown = true;
+      }
+
+      if (!testerBlockingNav) {
+        if (serviceSelectDown && !(oskOpen && oskBoundStdIndices.has(8))) {
+          selectDown = true;
+          if (!launchedSession) anyPadDown = true;
+        }
+        if (canNavigateNow) {
+          rStickX = serviceCursorAxes.rx;
+          rStickY = serviceCursorAxes.ry;
+          lStickScrollX = serviceCursorAxes.lx;
+          lStickScrollY = serviceCursorAxes.ly;
+          mouseClickBtnDown = serviceLeftClickDown;
+          mouseRightBtnDown = serviceRightClickDown;
+          mouseBackPressed = serviceBackDown;
+
+          const appActToStdIdx = {
+            confirm: 0, back: 1, dockShortcut: 2, grabAction: 3,
+            prevTab: 4, nextTab: 5, jumpFirst: 6, jumpLast: 7,
+            settings: 9, sortCards: 11,
+          };
+          for (const act of serviceDown) {
+            if (oskOpen && act in appActToStdIdx && oskBoundStdIndices.has(appActToStdIdx[act])) continue;
+            rawDown.add(act);
+            if (serviceDiscreteDirDown.has(act)) discreteDirDown.add(act);
+            anyPadDown = true;
+          }
+        }
+      }
+    }
 
     for (const p of pads) {
       if (!p) continue;
@@ -14620,45 +15922,52 @@
       }
     }
 
-    if (!testerBlockingNav && canNavigateNow) {
-      if (bpMode === "toggle" && backPaddleDown && !backPaddlePressedLast) {
-        const nextMouse = !mouseModeActive;
-        backPaddleToggleOn = nextMouse;
-        virtualMouseManual = nextMouse;
-        mouseModeActive = nextMouse;
-        syncMouseModeUi({ flashOff: !nextMouse });
-        if (guideOpen) renderGuideQuickGrid();
-        toast(nextMouse ? "Mouse Mode ON (Back-Paddle)" : "Mouse Mode OFF");
-        fetch("/api/system/mouse-mode", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ active: nextMouse, enabled: nextMouse }),
-        }).then((r) => r.ok ? r.json().catch(() => null) : null).then((j) => {
-          const seqVal = j && (typeof j.seq === "number" ? j.seq : (typeof j.mouseModeSeq === "number" ? j.mouseModeSeq : null));
-          if (seqVal !== null) lastBackendMouseSeq = Math.max(lastBackendMouseSeq, seqVal);
-        }).catch(() => {});
-      }
-      backPaddlePressedLast = backPaddleDown;
+    if (!serviceActive) {
+      if (!testerBlockingNav && canNavigateNow) {
+        if (bpMode === "toggle" && backPaddleDown && !backPaddlePressedLast) {
+          const nextMouse = !mouseModeActive;
+          backPaddleToggleOn = nextMouse;
+          virtualMouseManual = nextMouse;
+          mouseModeActive = nextMouse;
+          syncMouseModeUi({ flashOff: !nextMouse });
+          if (guideOpen) renderGuideQuickGrid();
+          toast(nextMouse ? "Mouse Mode ON (Back-Paddle)" : "Mouse Mode OFF");
+          fetch("/api/system/mouse-mode", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ active: nextMouse, enabled: nextMouse }),
+          }).then((r) => r.ok ? r.json().catch(() => null) : null).then((j) => {
+            const seqVal = j && (typeof j.seq === "number" ? j.seq : (typeof j.mouseModeSeq === "number" ? j.mouseModeSeq : null));
+            if (seqVal !== null) lastBackendMouseSeq = Math.max(lastBackendMouseSeq, seqVal);
+          }).catch(() => {});
+        }
+        backPaddlePressedLast = backPaddleDown;
 
-      const modifierEngaged = bpMode === "modifier" && selectDown && Math.hypot(rStickX, rStickY) > 0.25;
-      if (modifierEngaged) {
-        selectUsedAsModifier = true;
-      }
+        const modifierEngaged = bpMode === "modifier" && selectDown && Math.hypot(rStickX, rStickY) > 0.25;
+        if (modifierEngaged) {
+          selectUsedAsModifier = true;
+        }
 
-      const nextMouseActive = Boolean(
-        virtualMouseManual
-        || (bpMode === "hold" && backPaddleDown)
-        || (bpMode === "toggle" && backPaddleToggleOn)
-        || (bpMode === "modifier" && selectDown && (selectUsedAsModifier || Math.hypot(rStickX, rStickY) > 0.25))
-      );
+        const nextMouseActive = Boolean(
+          virtualMouseManual
+          || (bpMode === "hold" && backPaddleDown)
+          || (bpMode === "toggle" && backPaddleToggleOn)
+          || (bpMode === "modifier" && selectDown && (selectUsedAsModifier || Math.hypot(rStickX, rStickY) > 0.25))
+        );
 
-      if (nextMouseActive !== mouseModeActive) {
-        mouseModeActive = nextMouseActive;
-        syncMouseModeUi({ flashOff: !nextMouseActive });
+        if (nextMouseActive !== mouseModeActive) {
+          mouseModeActive = nextMouseActive;
+          syncMouseModeUi({ flashOff: !nextMouseActive });
+        }
+      } else {
+        backPaddlePressedLast = backPaddleDown;
+        if (mouseModeActive) {
+          mouseModeActive = false;
+          syncMouseModeUi();
+        }
       }
-    } else {
-      backPaddlePressedLast = backPaddleDown;
-      if (mouseModeActive) {
+    } else if (!canNavigateNow || testerBlockingNav) {
+      if (mouseModeActive && !inputServiceState.mouseAvailable) {
         mouseModeActive = false;
         syncMouseModeUi();
       }
@@ -14866,12 +16175,14 @@
   }
 
   window.addEventListener("gamepadconnected", () => {
+    if (isInputServiceActive()) return;
     gamepadCount = getMergedConnectedPads(performance.now()).length;
     renderStatusIcons();
     toast("Controller connected");
     wakeInputLoop("gamepadconnected");
   });
   window.addEventListener("gamepaddisconnected", () => {
+    if (isInputServiceActive()) return;
     gamepadCount = getMergedConnectedPads(performance.now()).length;
     renderStatusIcons();
     wakeInputLoop("gamepaddisconnected");
@@ -14929,6 +16240,202 @@
     $("#steamcmd-close-btn")?.addEventListener("click", closeSteamCmdModal);
     $("#steamcmd-modal")?.addEventListener("click", (e) => {
       if (e.target && e.target.id === "steamcmd-modal") closeSteamCmdModal();
+    });
+    $("#sgdb-key-close-btn")?.addEventListener("click", closeSgdbKeyModal);
+    $("#sgdb-key-modal")?.addEventListener("click", (e) => {
+      if (e.target && e.target.id === "sgdb-key-modal") closeSgdbKeyModal();
+    });
+    $("#input-selfcheck-close-btn")?.addEventListener("click", closeInputSelfCheckModal);
+    $("#input-selfcheck-modal")?.addEventListener("click", (e) => {
+      if (e.target && e.target.id === "input-selfcheck-modal") closeInputSelfCheckModal();
+    });
+    $("#input-selfcheck-rerun-btn")?.addEventListener("click", () => {
+      runInputSelfCheck();
+    });
+    $("#input-selfcheck-install-btn")?.addEventListener("click", async () => {
+      if (inputSelfCheckBusy) return;
+      inputSelfCheckBusy = true;
+      renderInputSelfCheckReport(inputSelfCheckReport, "Installing udev permissions and enabling buildslate-input (approve the KDE password prompt)…");
+      try {
+        const r = await fetch("/api/input/install-service", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "install" }),
+        });
+        const j = await r.json().catch(() => ({}));
+        inputSelfCheckBusy = false;
+        if (r.status === 401) {
+          toast(j.error || "Missing session token");
+          renderInputSelfCheckReport(j.selfCheck || inputSelfCheckReport, j.error || "Missing session token");
+        } else if (r.ok && j.ok) {
+          toast(j.message || "Controller input service installed.");
+          renderInputSelfCheckReport(j.selfCheck || inputSelfCheckReport, j.message || "Installed successfully");
+        } else {
+          toast(j.error || "Could not install controller input service.");
+          renderInputSelfCheckReport(j.selfCheck || inputSelfCheckReport, j.error || "Install did not complete");
+        }
+      } catch (e) {
+        inputSelfCheckBusy = false;
+        toast("Could not run graphical input service installer.");
+        renderInputSelfCheckReport(inputSelfCheckReport, "Could not contact backend installer.");
+      }
+    });
+    $("#input-selfcheck-toggle-btn")?.addEventListener("click", async () => {
+      if (inputSelfCheckBusy) return;
+      const btn = $("#input-selfcheck-toggle-btn");
+      const action = (btn && btn.dataset && btn.dataset.nextAction === "start") ? "start" : "stop";
+      inputSelfCheckBusy = true;
+      renderInputSelfCheckReport(
+        inputSelfCheckReport,
+        action === "stop"
+          ? "Stopping buildslate-input temporarily (login autostart stays enabled)…"
+          : "Starting buildslate-input service…"
+      );
+      try {
+        const r = await fetch("/api/input/service-action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        const j = await r.json().catch(() => ({}));
+        inputSelfCheckBusy = false;
+        if (r.ok && j.ok) {
+          const msg = j.message || (action === "stop"
+            ? "buildslate-input stopped temporarily (still enabled at login). Fallback active."
+            : "buildslate-input started.");
+          toast(msg);
+          renderInputSelfCheckReport(j.selfCheck || inputSelfCheckReport, msg);
+        } else {
+          const errMsg = j.error || `Failed to ${action} buildslate-input (HTTP ${r.status})`;
+          toast(errMsg);
+          renderInputSelfCheckReport(j.selfCheck || inputSelfCheckReport, errMsg);
+        }
+      } catch (e) {
+        inputSelfCheckBusy = false;
+        const errMsg = `Failed to ${action} buildslate-input: ${(e && e.message) || "network error"}`;
+        toast(errMsg);
+        renderInputSelfCheckReport(inputSelfCheckReport, errMsg);
+      }
+    });
+    $("#input-selfcheck-restart-btn")?.addEventListener("click", async () => {
+      if (inputSelfCheckBusy) return;
+      inputSelfCheckBusy = true;
+      renderInputSelfCheckReport(inputSelfCheckReport, "Restarting buildslate-input service…");
+      try {
+        const r = await fetch("/api/input/service-action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "restart" }),
+        });
+        const j = await r.json().catch(() => ({}));
+        inputSelfCheckBusy = false;
+        const msg = (r.ok && j.ok) ? (j.message || "Service restarted.") : (j.error || "Could not restart service.");
+        toast(msg);
+        renderInputSelfCheckReport(j.selfCheck || inputSelfCheckReport, msg);
+      } catch (e) {
+        inputSelfCheckBusy = false;
+        toast("Could not restart buildslate-input service.");
+        renderInputSelfCheckReport(inputSelfCheckReport, "Restart failed.");
+      }
+    });
+    $("#input-selfcheck-steam-btn")?.addEventListener("click", async () => {
+      if (inputSelfCheckBusy) return;
+      inputSelfCheckBusy = true;
+      renderInputSelfCheckReport(inputSelfCheckReport, "Checking Steam config to disable Guide-button stealing…");
+      try {
+        const r = await fetch("/api/input/service-action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "fix_steam_guide" }),
+        });
+        const j = await r.json().catch(() => ({}));
+        inputSelfCheckBusy = false;
+        const msg = (r.ok && j.ok) ? (j.message || "Steam Guide setting updated.") : (j.error || "Close Steam first or change it in Steam Settings.");
+        toast(msg);
+        renderInputSelfCheckReport(j.selfCheck || inputSelfCheckReport, msg);
+      } catch (e) {
+        inputSelfCheckBusy = false;
+        toast("Could not update Steam Guide setting.");
+        renderInputSelfCheckReport(inputSelfCheckReport, "Update failed.");
+      }
+    });
+    $("#input-selfcheck-uninstall-btn")?.addEventListener("click", async () => {
+      if (inputSelfCheckBusy) return;
+      inputSelfCheckBusy = true;
+      renderInputSelfCheckReport(inputSelfCheckReport, "Stopping service and removing udev rules (approve the KDE password prompt)…");
+      try {
+        const r = await fetch("/api/input/install-service", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "uninstall" }),
+        });
+        const j = await r.json().catch(() => ({}));
+        inputSelfCheckBusy = false;
+        const msg = (r.ok && j.ok) ? (j.message || "Controller input service removed.") : (j.error || "Uninstall did not complete.");
+        toast(msg);
+        renderInputSelfCheckReport(j.selfCheck || inputSelfCheckReport, msg);
+      } catch (e) {
+        inputSelfCheckBusy = false;
+        toast("Could not uninstall controller input service.");
+        renderInputSelfCheckReport(inputSelfCheckReport, "Uninstall failed.");
+      }
+    });
+    $("#sgdb-key-save-btn")?.addEventListener("click", async () => {
+      const inp = $("#sgdb-key-input");
+      const rawKey = String((inp && inp.value) || "").trim();
+      if (!rawKey) {
+        toast("Paste your SteamGridDB API key first (or press Clear Key to remove it).");
+        return;
+      }
+      const btn = $("#sgdb-key-save-btn");
+      if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+      try {
+        const r = await fetch("/api/sgdb/key", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: rawKey }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 401) {
+          toast(j.error || "Missing session token");
+        } else if (r.ok && j.ok) {
+          if (inp) inp.value = "";
+          renderSgdbKeyStatus(j);
+          toast(j.message || "SteamGridDB API key saved.");
+        } else {
+          toast(j.error || "Could not save SteamGridDB API key.");
+        }
+      } catch (e) {
+        toast("Could not save SteamGridDB API key.");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Save Key"; }
+      }
+    });
+    $("#sgdb-key-clear-btn")?.addEventListener("click", async () => {
+      const btn = $("#sgdb-key-clear-btn");
+      if (btn) { btn.disabled = true; btn.textContent = "Clearing…"; }
+      try {
+        const r = await fetch("/api/sgdb/key", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: "" }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 401) {
+          toast(j.error || "Missing session token");
+        } else if (r.ok && j.ok) {
+          const inp = $("#sgdb-key-input");
+          if (inp) inp.value = "";
+          renderSgdbKeyStatus(j);
+          toast(j.message || "SteamGridDB API key cleared.");
+        } else {
+          toast(j.error || "Could not clear SteamGridDB API key.");
+        }
+      } catch (e) {
+        toast("Could not clear SteamGridDB API key.");
+      } finally {
+        if (btn) { btn.textContent = "Clear Key"; btn.disabled = !sgdbKeyStatus.configured || sgdbKeyStatus.source === "env"; }
+      }
     });
     $("#steamcmd-install-btn")?.addEventListener("click", async () => {
       const btn = $("#steamcmd-install-btn");
@@ -15566,6 +17073,9 @@
 
   function boot() {
     window.LauncherAudio.notifySplashStarted();
+    if (window.BuildSlateAuth && typeof window.BuildSlateAuth.onMissingToken === "function") {
+      window.BuildSlateAuth.onMissingToken((msg) => toast(msg || "Missing session token"));
+    }
     applyLibrary();
     loadSavedUi();
     window.FileBrowser.bindStaticControls();
@@ -15638,6 +17148,20 @@
         },
         openPower: openPowerModal,
         openOsk: (el) => openOsk(el),
+        confirmRollback: promptRollbackConfirm,
+        confirmRestoreBackup: promptRestoreBackupConfirm,
+        confirmUnverifiedUpdate: promptUnverifiedUpdateConfirm,
+        onBackupRestored: (data) => {
+          clearTimeout(saveTimer);
+          try {
+            if (data && data.ui && typeof data.ui === "object" && Object.keys(data.ui).length) {
+              localStorage.setItem("buildslate-de-ui-v013", JSON.stringify(data.ui));
+            } else {
+              localStorage.removeItem("buildslate-de-ui-v013");
+            }
+          } catch (e) {}
+          setTimeout(() => window.location.reload(), 900);
+        },
         getUiScale: () => ui.uiScale || "auto",
         getEffectiveUiScale: () => activeUiScale,
         setUiScale: (val) => {
@@ -15666,6 +17190,7 @@
     } else {
       renderAll();
       pollStorefrontInstallStatus();
+      refreshSgdbKeyStatus();
       autoPrefetchLibraryArtwork(false);
       // Warm full Discover catalog silently in the background during startup & post-warmup
       const ensureFullRegistryWarmup = async () => {
@@ -15700,6 +17225,9 @@
     window.addEventListener("focus", () => {
       lastWindowFocusAt = performance.now();
       syncLiveGuideNow();
+      if (!IS_GUIDE_OVERLAY_ONLY && !launchedSession && !guideOpen) {
+        syncInputServiceOwner("launcher", "window-focus");
+      }
       wakeInputLoop("window-focus");
     });
     document.addEventListener("visibilitychange", () => {
@@ -15711,6 +17239,9 @@
         syncLiveGuideNow();
         syncModalBackdropPerfState();
         syncS2AnimPreview(false);
+        if (!IS_GUIDE_OVERLAY_ONLY && !launchedSession && !guideOpen) {
+          syncInputServiceOwner("launcher", "visibilitychange");
+        }
         wakeInputLoop("visibilitychange");
       }
     });
@@ -15719,6 +17250,7 @@
     if (!IS_GUIDE_OVERLAY_ONLY) {
       setTimeout(() => checkSteamSilentConfigPrompt(false), 3200);
     }
+    startInputServiceStream();
     pollPad(performance.now());
   }
 

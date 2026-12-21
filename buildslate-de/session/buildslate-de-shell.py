@@ -17,10 +17,34 @@ v0.6.3 GPU Performance & Crash-Safe Design:
   - Supports --probe to verify real WebKit/Qt availability before launching.
 """
 import argparse
+import json
 import os
 import signal
 import sys
 import time
+from urllib.parse import urlparse
+
+
+def _build_token_bootstrap_js(token: str) -> str:
+    if not token:
+        return ""
+    return (
+        "(function(){try{Object.defineProperty(window,'__BUILDSLATE_TOKEN__',"
+        "{value:" + json.dumps(token) + ",configurable:true,writable:true});"
+        "}catch(e){window.__BUILDSLATE_TOKEN__=" + json.dumps(token) + ";}})();"
+    )
+
+
+def _derive_reload_url(url: str, explicit_reload: str = "") -> str:
+    if explicit_reload:
+        return explicit_reload
+    try:
+        p = urlparse(url)
+        if p.path == "/auth/launch" and p.scheme and p.netloc:
+            return f"{p.scheme}://{p.netloc}/"
+    except Exception:
+        pass
+    return url
 
 
 def _probe_webkit_gtk4() -> bool:
@@ -59,7 +83,7 @@ def _probe_qtwebengine() -> bool:
         return False
 
 
-def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: bool) -> int:
+def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: bool, api_token: str = "", reload_url: str = "") -> int:
     try:
         import gi
         gi.require_version("Gtk", "4.0")
@@ -75,6 +99,7 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
 
     started_at = time.monotonic()
     exit_code = [0]
+    safe_reload_url = _derive_reload_url(url, reload_url)
 
     app = Gtk.Application(
         application_id="org.buildslatede.shell",
@@ -101,7 +126,22 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
         except Exception:
             pass
 
-        webview = WebKit.WebView(settings=settings)
+        ucm = WebKit.UserContentManager()
+        boot_js = _build_token_bootstrap_js(api_token)
+        if boot_js:
+            try:
+                script = WebKit.UserScript.new(
+                    boot_js,
+                    WebKit.UserContentInjectedFrames.TOP_FRAME,
+                    WebKit.UserScriptInjectionTime.START,
+                    ["http://127.0.0.1/*", "http://localhost/*"],
+                    None,
+                )
+                ucm.add_script(script)
+            except Exception as e:
+                print(f"[buildslate-de-shell] WebKit6 token script warning: {e}", file=sys.stderr)
+
+        webview = WebKit.WebView(settings=settings, user_content_manager=ucm)
         rgba = Gdk.RGBA()
         rgba.parse("#0c0e14")
         try:
@@ -117,7 +157,7 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
                 exit_code[0] = 43
                 gtk_app.quit()
                 return
-            GLib.timeout_add(300, lambda: (wv.load_uri(url), False)[1])
+            GLib.timeout_add(300, lambda: (wv.load_uri(safe_reload_url), False)[1])
 
         try:
             webview.connect("web-process-terminated", on_crash)
@@ -176,7 +216,7 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
     return exit_code[0] if exit_code[0] != 0 else rc
 
 
-def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: bool) -> int:
+def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: bool, api_token: str = "", reload_url: str = "") -> int:
     try:
         import gi
         loaded = False
@@ -202,6 +242,7 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
 
     started_at = time.monotonic()
     exit_code = [0]
+    safe_reload_url = _derive_reload_url(url, reload_url)
 
     win = Gtk.Window(title=title)
     win.set_role("buildslate-de-shell")
@@ -236,7 +277,23 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
     except Exception:
         pass
 
-    webview = WebKit2.WebView.new_with_settings(settings)
+    ucm = WebKit2.UserContentManager()
+    boot_js = _build_token_bootstrap_js(api_token)
+    if boot_js:
+        try:
+            script = WebKit2.UserScript.new(
+                boot_js,
+                WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                WebKit2.UserScriptInjectionTime.START,
+                ["http://127.0.0.1/*", "http://localhost/*"],
+                None,
+            )
+            ucm.add_script(script)
+        except Exception as e:
+            print(f"[buildslate-de-shell] WebKit2 token script warning: {e}", file=sys.stderr)
+
+    webview = WebKit2.WebView.new_with_user_content_manager(ucm)
+    webview.set_settings(settings)
     webview.set_background_color(rgba)
 
     def on_crash(wv, reason):
@@ -247,7 +304,7 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
             exit_code[0] = 43
             Gtk.main_quit()
             return
-        GLib.timeout_add(300, lambda: (wv.load_uri(url), False)[1])
+        GLib.timeout_add(300, lambda: (wv.load_uri(safe_reload_url), False)[1])
 
     try:
         webview.connect("web-process-terminated", on_crash)
@@ -310,13 +367,13 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
     return exit_code[0]
 
 
-def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
+def run_qtwebengine(url: str, title: str, fullscreen: bool, api_token: str = "") -> int:
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     os.environ.setdefault("QT_SCALE_FACTOR_ROUNDING_POLICY", "PassThrough")
     try:
         from PyQt6.QtCore import Qt, QTimer, QUrl  # type: ignore
         from PyQt6.QtGui import QColor  # type: ignore
-        from PyQt6.QtWebEngineCore import QWebEngineSettings  # type: ignore
+        from PyQt6.QtWebEngineCore import QWebEngineScript, QWebEngineSettings  # type: ignore
         from PyQt6.QtWebEngineWidgets import QWebEngineView  # type: ignore
         from PyQt6.QtWidgets import QApplication  # type: ignore
     except Exception as e:
@@ -336,6 +393,20 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
     s.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
     s.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
     s.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
+
+    boot_js = _build_token_bootstrap_js(api_token)
+    if boot_js:
+        try:
+            script = QWebEngineScript()
+            script.setName("buildslate-session-token")
+            script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+            script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+            script.setRunsOnSubFrames(False)
+            script.setSourceCode(boot_js)
+            view.page().profile().scripts().insert(script)
+        except Exception as e:
+            print(f"[buildslate-de-shell] Qt6 token script warning: {e}", file=sys.stderr)
+
     view.load(QUrl(url))
 
     if fullscreen:
@@ -373,12 +444,16 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="BuildSlateDE Native Desktop Shell Host")
     ap.add_argument("url", nargs="?", default="http://127.0.0.1:8777/", help="Local BuildSlateDE backend URL")
+    ap.add_argument("--reload-url", default="", help="Clean base URL used when recovering from a WebKit reload")
     ap.add_argument("--title", default="BuildSlateDE")
     ap.add_argument("--backend", default="auto", choices=("auto", "webkitgtk", "qtwebengine"))
     ap.add_argument("--windowed", action="store_true")
     ap.add_argument("--disable-dmabuf", action="store_true", help="Fallback mode disabling WebKit DMA-BUF GPU renderer")
     ap.add_argument("--probe", action="store_true", help="Exit 0 if a supported backend is importable, else 42")
     args = ap.parse_args()
+
+    # Read per-session token from private launch env and immediately clear it so child processes never inherit it
+    api_token = (os.environ.pop("BUILDSLATE_DE_API_TOKEN", "") or "").strip()
 
     dmabuf_disabled = bool(args.disable_dmabuf or os.environ.get("COUCH_DE_WEBKIT_NO_DMABUF") == "1")
     if dmabuf_disabled:
@@ -395,14 +470,14 @@ def main() -> int:
 
     fullscreen = not args.windowed
     if args.backend in ("auto", "webkitgtk"):
-        rc = run_webkit_gtk4(args.url, args.title, fullscreen, dmabuf_disabled)
+        rc = run_webkit_gtk4(args.url, args.title, fullscreen, dmabuf_disabled, api_token=api_token, reload_url=args.reload_url)
         if rc != 42:
             return rc
-        rc = run_webkit_gtk3(args.url, args.title, fullscreen, dmabuf_disabled)
+        rc = run_webkit_gtk3(args.url, args.title, fullscreen, dmabuf_disabled, api_token=api_token, reload_url=args.reload_url)
         if rc != 42:
             return rc
     if args.backend in ("auto", "qtwebengine"):
-        rc = run_qtwebengine(args.url, args.title, fullscreen)
+        rc = run_qtwebengine(args.url, args.title, fullscreen, api_token=api_token)
         if rc != 42:
             return rc
     return 42

@@ -1,7 +1,7 @@
-COUCH DE v0.7.16  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.21  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.16-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.21-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -9,8 +9,9 @@ OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
 3. Log out of your current desktop. At your Linux login screen (SDDM / GDM / LightDM),
    select "BuildSlateDE (Wayland)" (or "BuildSlateDE (X11 Fallback)" if Xorg is installed) and sign in!
    Run `buildslate-de-session --check` anytime to verify your Wayland/X11 stack.
-   Session diagnostics are logged to: ~/.config/custom-launcher/session.log
+   Session diagnostics are logged to: ~/.config/buildslate-de/session.log
    To uninstall the system session later: sudo ./install-de.sh --uninstall
+   To roll back to the previous system install: sudo /opt/buildslate-de/install-de.sh --rollback
 
 OPTION B: INSTALL AS A STANDALONE APP LAUNCHER (INSIDE KDE / GNOME)
 1. Open the extracted buildslate-de folder and double-click "Install Launcher"
@@ -21,6 +22,33 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.21 — STEP 3B: FULL LAUNCHER & WEB UI INTEGRATION WITH `buildslate-input`
+- Event-Driven SSE Stream & Zero Idle Polling: `launcher.py` bridges `buildslate-input` over an authenticated SSE stream (`/api/input/stream?role=launcher|guide`) with a 15-second heartbeat and 0ms fallback on drop/error. While running, BuildSlateDE stops direct `/dev/input` controller reads and `navigator.getGamepads()` on Linux (keeping only real-keyboard shortcuts and skipping every device opened by `buildslate-input`).
+- Non-Destructive First-Connect Map Migration & Live Settings Sync: syncs back-paddle mode, cursor speed, D-Pad toggle, hold times, and custom maps at startup and on every change. On first connect, any custom `ui.gamepad.map` is copied into `~/.config/buildslate-de/input-mappings/<vid>_<pid>.json` without deleting the original in `config.json`.
+- Live Controller Tester, Missing `/dev/uinput` Cursor Fallback & Temporary Stop/Start Toggle: Controller Tester shows live `buildslate-input` signals at up to 60 Hz only while open; if `/dev/uinput` permission is missing, BuildSlateDE warns clearly and keeps the in-launcher fallback cursor working; Self-Check adds a temporary Stop / Start Input Service button (without disabling login autostart) that shows real systemd errors if anything fails.
+
+NEW IN v0.7.20 — STANDALONE CONTROLLER INPUT SERVICE (`buildslate-input`)
+- Single Background Controller Service (`systemd --user`): `buildslate-input` reads Linux evdev controllers with instant `udev` netlink hotplug (no 1.5s polling; unplugging one pad closes only that pad), restarts automatically on crash with a 5-second watchdog, and exposes normalized actions (tap, long press, chords) over an owner-only Unix socket (`$XDG_RUNTIME_DIR/buildslate-de/input.sock`, documented in `buildslate-input/PROTOCOL.md`).
+- SDL GameControllerDB + Per-VID:PID Mappings & All Guide Paths: maps Xbox, PlayStation, and 8BitDo (XInput & DInput) controllers to identical action names, saves per-controller VID:PID maps in `~/.config/buildslate-de/input-mappings/`, and detects Guide presses across both main gamepads and separate Bluetooth HID Consumer-Control sibling devices.
+- `/dev/uinput` Mouse Mode & Fail-Safe Ownership: supports Hold, Toggle, and Select+Stick Modifier mouse modes with movement, left/right click, click-and-drag, and scroll (immediately cancelling the Select-hold-to-close timer when Select acts as the mouse modifier), plus fail-safe `EVIOCGRAB` ownership for `launcher` / `guide_bar` / `game` with socket-disconnect release, 15s lease expiry, systemd watchdog, and emergency `LB+RB+Select+Start` ungrab chord.
+- Zero-Terminal Installer & One-Click Self-Check: open Settings -> Controls -> Controller Input Service — Self-Check to check `/dev/uinput` permissions, controller mappings, and Steam Input Guide-button stealing, and install the udev rule & service with one graphical password prompt (or double-click `buildslate-input/Install Input Service`).
+
+NEW IN v0.7.19 — LOCKED-DOWN LOCAL API, SECRET FILE PERMISSIONS, PERSONAL STEAMGRIDDB KEY & SHA-256 UPDATER
+- Per-Session Secret API Token: `launcher.py` generates a fresh random secret token on every session start and shares it only with the shell, overlay, guide bar, and startup watchdog helpers (never exported to launched games/apps). Requests without the token are rejected with HTTP 401 `"Missing session token"` instead of `"Network request failed"`.
+- Owner-Only Secret File Permissions (`600`): automatically locks `gog_auth.json`, `epic_auth.json`, `config.json`, `backups/*.json`, `~/.config/legendary/user.json`, runtime `session.token`, and any legacy `gog_auth.json`/`epic_auth.json` files to owner-only (`chmod 600`) and shows the status in Settings -> Desktop & System.
+- Personal SteamGridDB API Key in Settings: removed the hardcoded API key from the code. Paste your own free key anytime in Settings -> Libraries -> SteamGridDB API Key (or leave it empty — BuildSlateDE works normally without one).
+- SHA-256 Verified Updater: verifies the release's `.sha256` checksum before running the installer as administrator. Mismatched checksums abort immediately and delete the downloaded archive; releases missing a checksum warn you with the archive fingerprint and refuse by default unless you explicitly confirm.
+
+NEW IN v0.7.18 — ONE SETTINGS FOLDER, AUTOMATIC BACKUPS & RESTORE BUTTON
+- Unified Settings Folder (`~/.config/buildslate-de/`): launcher settings, logs, media, profiles, tokens, and `de-session.conf` now live in one folder. On first start, files are copied (never moved) from `~/.config/custom-launcher/` and the old folder is kept untouched as a backup, with a one-time in-app notice.
+- Fixed Split-Brain `de-session.conf`: changing your preferred Wayland/X11 Compositor or Desktop Shell Renderer now writes `~/.config/buildslate-de/de-session.conf` and applies on next login.
+- Automatic Rotating Backups, Corruption Auto-Recovery & Restore UI: saves up to 5 rotating automatic backups of `config.json` before changes, auto-recovers from the newest valid backup if `config.json` is damaged, locks down GOG/Epic token files to owner-only (`600`), and adds **Save Settings Backup Now** + controller-navigable **Restore Settings Backup** in Settings -> Desktop & System.
+
+NEW IN v0.7.17 — SAFE UPDATES, PREVIOUS-VERSION BACKUP & ONE-CLICK ROLLBACK
+- Automatic Previous-Version Backups for Both Install Types: updating or reinstalling now keeps the previous installed version in `/opt/buildslate-de.prev` (system DE install) or `~/.local/share/buildslate-de.prev` (app-mode install, preserving `steamcmd/`) without ever touching your settings in `~/.config/`.
+- In-App Rollback & Version Info: Settings -> Desktop & System (and Control Center -> Session & Install) now show your installed version, install type, and saved previous version, plus a controller-confirmed "Roll Back to Previous Version" button that swaps the folders (using the graphical Polkit prompt when admin permission is needed) and restarts BuildSlateDE.
+- 15-Second Startup Watchdog & Controller Recovery Prompt: after an update, if the new version crashes or fails to load within 15 seconds, BuildSlateDE automatically opens a controller-friendly "Start Previous Version" prompt (`buildslate-de-recovery.py`) so you can boot right back into the last working version from the couch.
 
 NEW IN v0.7.16 — TRUE SYSTEM-WIDE QUICK GUIDE & PERFORMANCE OVERLAY ABOVE ALL APPS & GAMES
 - Native Always-On-Top Overlay Host (`session/buildslate-de-overlay.py`): pins a click-through floating Performance Overlay HUD (FPS, frame time, CPU, GPU, temps, RAM) and OSD toast banners directly on the Wayland `LAYER_OVERLAY` (via `gtk4-layer-shell` / `gtk-layer-shell`), KDE Plasma 6 KWin keep-above layer, or X11 always-on-top window so the Performance HUD stays visible over every fullscreen app and game even while BuildSlateDE is minimized.
@@ -207,5 +235,5 @@ LB / RB: switch filter tabs / page    Q / E
 Pencil button / menu                  P (toggle Edit Mode)
 
 TROUBLESHOOTING
-Send launcher.log from ~/.config/custom-launcher/ (press Ctrl+H in Dolphin).
-Your settings, custom rows, and added games live in ~/.config/custom-launcher/config.json.
+Send launcher.log and session.log from ~/.config/buildslate-de/ (press Ctrl+H in Dolphin).
+Your settings, custom rows, and added games live in ~/.config/buildslate-de/config.json (with backups in ~/.config/buildslate-de/backups/).

@@ -1,7 +1,7 @@
-/* BuildSlateDE v0.7.16 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.21 — Native Linux Desktop Environment Shell Controller
  * Control Center mirrors Settings 2's exact 3-pane layout, card UI, and
  * controller/keyboard state machine (nav <-> nav-foot <-> cards <-> editing),
- * plus automatic in-app GitHub update launch + session relogin/restart.
+ * plus SHA-256 verified in-app GitHub update launch + session relogin/restart.
  */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
@@ -34,6 +34,12 @@
     updateInfo: null,
     updateStatus: null,
     updatePollTimer: null,
+    rollbackBusy: false,
+    bootAcked: false,
+    configBackups: null,
+    selectedBackupId: "",
+    backupBusy: false,
+    configNoticesShown: false,
     winOpen: false,
     winFocusIdx: 0,
     locked: false,
@@ -56,6 +62,10 @@
       openGuide: null,
       openPower: null,
       openOsk: null,
+      confirmRollback: null,
+      confirmRestoreBackup: null,
+      confirmUnverifiedUpdate: null,
+      onBackupRestored: null,
       getUiScale: null,
       getEffectiveUiScale: null,
       setUiScale: null,
@@ -66,7 +76,7 @@
   };
 
   function currentVersion() {
-    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.16";
+    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.21";
     return String(raw).replace(/^v/i, "");
   }
 
@@ -101,10 +111,24 @@
       const timer = setTimeout(() => ctrl.abort(), 5000);
       const r = await fetch(url, { signal: ctrl.signal });
       clearTimeout(timer);
-      const j = await r.json();
+      const j = await r.json().catch(() => null);
+      if (r.status === 401) {
+        return {
+          ok: false,
+          status: 401,
+          code: (j && j.code) || "MISSING_SESSION_TOKEN",
+          error: (j && j.error) || "Missing session token",
+        };
+      }
+      if (!r.ok) {
+        return Object.assign(
+          { ok: false, status: r.status, error: (j && j.error) || `Request failed (${r.status})` },
+          j && typeof j === "object" ? j : {}
+        );
+      }
       return j || { ok: false };
     } catch {
-      return { ok: false };
+      return { ok: false, status: 0, error: "Network request failed" };
     }
   }
 
@@ -115,8 +139,20 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload || {}),
       });
-      const j = await r.json().catch(() => ({ ok: false }));
-      return { status: r.status, ok: r.ok && j.ok !== false, data: j };
+      const j = await r.json().catch(() => null);
+      if (r.status === 401) {
+        const data = {
+          ok: false,
+          code: (j && j.code) || "MISSING_SESSION_TOKEN",
+          error: (j && j.error) || "Missing session token",
+        };
+        return { status: 401, ok: false, data };
+      }
+      const data = j && typeof j === "object" ? j : { ok: r.ok };
+      if (!r.ok && !data.error) {
+        data.error = `Request failed (${r.status})`;
+      }
+      return { status: r.status, ok: r.ok && data.ok !== false, data };
     } catch {
       return { status: 0, ok: false, data: { ok: false, error: "Network request failed" } };
     }
@@ -185,6 +221,7 @@
       const badge = $("#de-hub-version-badge");
       if (badge && j.version) badge.textContent = "v" + String(j.version).replace(/^v/i, "");
       renderTray();
+      notifyUpdateChange();
     }
     return state.session;
   }
@@ -213,7 +250,9 @@
 
   async function refreshActiveHubTab() {
     const tab = (DE_TABS[state.hubCatIdx] || DE_TABS[0]).id;
-    if (tab === "session" || tab === "power") {
+    if (tab === "session") {
+      await Promise.allSettled([refreshSession(), refreshConfigBackups()]);
+    } else if (tab === "power") {
       await refreshSession();
     } else if (tab === "displays") {
       const j = await apiGet("/api/desktop/displays");
@@ -249,7 +288,7 @@
   }
 
   function getUpdateCardUiState() {
-    const ver = String(currentVersion() || "0.7.16").replace(/^v/i, "");
+    const ver = String(currentVersion() || "0.7.21").replace(/^v/i, "");
     const curTag = `v${ver}`;
     const upd = state.updateInfo || null;
     const ust = state.updateStatus || null;
@@ -258,8 +297,9 @@
       checking: 15,
       starting: 8,
       downloading: 35,
-      extracting: 68,
-      installing: 86,
+      verifying: 58,
+      extracting: 72,
+      installing: 88,
       restarting: 100,
       done: 100,
     };
@@ -275,6 +315,7 @@
         checking: "Checking for updates…",
         starting: `Starting update ${targetVer}…`,
         downloading: `Downloading ${targetVer}…`,
+        verifying: `Verifying SHA-256 checksum for ${targetVer}…`,
         extracting: `Extracting ${targetVer}…`,
         installing: `Installing ${targetVer}…`,
         restarting: `Installed ${targetVer} · Restarting…`,
@@ -297,15 +338,34 @@
       };
     }
 
+    if (stage === "needs_checksum_confirm" && ust) {
+      const targetVer = String(ust.latestVersion || (upd && upd.latestVersion) || curTag);
+      const fp = ust.computedSha256 ? ` SHA-256: ${String(ust.computedSha256).slice(0, 16)}…` : "";
+      return {
+        mode: "confirm_unverified",
+        label: `Unverified Release (${targetVer})`,
+        desc: `No SHA-256 checksum file was found for ${targetVer}. Installation was stopped by default for safety.${fp} Press Review Warning to confirm or cancel.`,
+        actionLabel: "Review Warning",
+        actionVariant: "ready",
+        disabled: false,
+        progressPct: null,
+        progressLabel: "",
+        updateStatus: ust,
+      };
+    }
+
     if (upd && upd.updateAvailable) {
       const latestTag = String(upd.latestVersion || curTag);
       const errMsg = stage === "error" && ust && (ust.error || ust.message);
+      const checksumNote = upd.hasChecksum
+        ? " SHA-256 checksum included and verified before installing."
+        : " No SHA-256 checksum found on this release — you will be asked to confirm before installing.";
       return {
         mode: "install",
         label: `Update Available (${latestTag})`,
         desc: errMsg
           ? `${errMsg} — press Install and Update to retry.`
-          : `New release ${latestTag} found (Installed: ${upd.currentVersion || curTag}). Press Install and Update to apply and relogin.`,
+          : `New release ${latestTag} found (Installed: ${upd.currentVersion || curTag}).${checksumNote}`,
         actionLabel: "Install and Update",
         actionVariant: "ready",
         disabled: false,
@@ -335,6 +395,297 @@
     };
   }
 
+  function getSecurityCardUiState() {
+    const sec = (state.session && state.session.security) || null;
+    if (!sec) {
+      return {
+        label: "Session Token & Secret Files",
+        readonly: "Local Token Active",
+        desc: "Every local API call requires a random per-session token, and stored secret/token files are locked to owner-only (600) permissions.",
+      };
+    }
+    const lockedCount = Number(sec.protectedCount ?? sec.checkedCount ?? 0);
+    const changed = Array.isArray(sec.changedFiles) ? sec.changedFiles : [];
+    const changedNames = changed.map((c) => c.label || c.path).filter(Boolean);
+    const tightenedNote = changedNames.length
+      ? ` Tightened on startup: ${changedNames.join(", ")}.`
+      : " All existing secret files were already owner-only (600).";
+    return {
+      label: "Session Token & Secret Files",
+      readonly: lockedCount > 0 ? `API Locked · ${lockedCount} File${lockedCount === 1 ? "" : "s"} (600)` : "API Locked · Owner-Only (600)",
+      desc: `Local API requires a random per-session token. Protected files (gog_auth.json, epic_auth.json, config.json, backups, session token) are locked to owner-only (600).${tightenedNote}`,
+    };
+  }
+
+  function getRollbackInfo() {
+    const s = state.session || {};
+    const runningVer = String(s.runningVersion || currentVersion() || "0.7.21").replace(/^v/i, "");
+    const installedVer = String(s.installedVersion || runningVer).replace(/^v/i, "");
+    const prevRaw = s.previousVersion ? String(s.previousVersion).replace(/^v/i, "") : "";
+    const installType = String(s.installType || (s.isDesktopSession ? "system" : "app"));
+    const installLabel = String(s.installLabel || (installType === "system" ? "System Install (/opt/buildslate-de)" : "App-Mode Install (~/.local/share/buildslate-de)"));
+    return {
+      runningVersion: runningVer,
+      installedVersion: installedVer,
+      previousVersion: prevRaw,
+      installType,
+      installLabel,
+      installDir: String(s.installDir || ""),
+      previousDir: String(s.previousDir || ""),
+      canRollback: Boolean(s.canRollback && prevRaw),
+      needsElevation: Boolean(s.needsElevation || installType === "system"),
+      isRecoveryBoot: Boolean(s.isRecoveryBoot),
+      busy: Boolean(state.rollbackBusy),
+    };
+  }
+
+  function getRollbackCardUiState() {
+    const info = getRollbackInfo();
+    const curTag = `v${info.runningVersion}`;
+    const instTag = `v${info.installedVersion}`;
+    const prevTag = info.previousVersion ? `v${info.previousVersion}` : "None saved yet";
+
+    const versionSummary = info.isRecoveryBoot
+      ? `Running ${curTag} (Recovery) · Broken update ${instTag}`
+      : `Installed ${curTag} · Previous ${prevTag}`;
+
+    const versionDesc = info.isRecoveryBoot
+      ? `Started the previous version (${curTag}) after an update failed to start. ${info.installLabel}. Use Roll Back below to make ${curTag} permanent.`
+      : `${info.installLabel} · Previous backup: ${prevTag}${info.previousDir ? ` (${info.previousDir})` : ""}. Your settings in ~/.config are never modified by updates or rollbacks.`;
+
+    if (info.busy) {
+      return {
+        label: "Rolling Back BuildSlateDE…",
+        desc: info.needsElevation
+          ? "Approve the administrator password prompt if asked, then wait for BuildSlateDE to restart."
+          : "Swapping installed folders and restarting BuildSlateDE…",
+        actionLabel: "Rolling Back…",
+        actionVariant: "busy",
+        disabled: true,
+        canRollback: false,
+        versionLabel: "Installed & Previous Version",
+        versionDesc,
+        versionReadonly: versionSummary,
+        info,
+      };
+    }
+
+    if (info.isRecoveryBoot && info.canRollback) {
+      return {
+        label: "Finish Rollback to Previous Version",
+        desc: `Running saved version ${curTag} in recovery mode. Press Roll Back to swap ${info.installDir || "the install folder"} back to ${prevTag} permanently. Settings in ~/.config are untouched.`,
+        actionLabel: `Make ${prevTag} Permanent`,
+        actionVariant: "ready",
+        disabled: false,
+        canRollback: true,
+        versionLabel: "Installed & Previous Version",
+        versionDesc,
+        versionReadonly: versionSummary,
+        info,
+      };
+    }
+
+    if (info.canRollback) {
+      return {
+        label: "Roll Back to Previous Version",
+        desc: `Installed: ${curTag} · Previous: ${prevTag} (${info.installLabel}). Swaps back to ${prevTag} and restarts BuildSlateDE without touching your settings in ~/.config.`,
+        actionLabel: `Roll Back to ${prevTag}`,
+        actionVariant: "default",
+        disabled: false,
+        canRollback: true,
+        versionLabel: "Installed & Previous Version",
+        versionDesc,
+        versionReadonly: versionSummary,
+        info,
+      };
+    }
+
+    return {
+      label: "Roll Back to Previous Version",
+      desc: `Installed: ${curTag} · Previous: None saved yet (${info.installLabel}). A backup of your current version is saved automatically the next time you update.`,
+      actionLabel: "No Previous Version",
+      actionVariant: "default",
+      disabled: true,
+      canRollback: false,
+      versionLabel: "Installed & Previous Version",
+      versionDesc,
+      versionReadonly: versionSummary,
+      info,
+    };
+  }
+
+  async function runRollback() {
+    const info = getRollbackInfo();
+    if (state.rollbackBusy) return;
+    if (!info.canRollback) {
+      state.hooks.toast("No previous version backup is available to roll back to.");
+      return;
+    }
+    state.rollbackBusy = true;
+    notifyUpdateChange();
+    state.hooks.toast(
+      info.needsElevation
+        ? `Rolling back to v${info.previousVersion}… Approve the administrator prompt if shown.`
+        : `Rolling back to v${info.previousVersion}…`
+    );
+
+    const r = await apiPost("/api/desktop/rollback", { confirmed: true });
+    if (!r.ok) {
+      state.rollbackBusy = false;
+      notifyUpdateChange();
+      state.hooks.toast((r.data && r.data.error) || "Rollback failed. Your current version was not changed.");
+      return;
+    }
+
+    const msg = (r.data && r.data.message) || `Rolled back to v${info.previousVersion}. Restarting…`;
+    state.hooks.toast(msg);
+    if (r.data && r.data.shouldReloadShell) {
+      setTimeout(() => window.location.reload(), 1200);
+    } else if (!(r.data && r.data.restarting)) {
+      state.rollbackBusy = false;
+      await refreshSession();
+    }
+  }
+
+  /* ---------- Unified Settings Folder & Rotating Backups ---------- */
+  async function refreshConfigBackups() {
+    const j = await apiGet("/api/config/backups");
+    if (j && j.ok) {
+      state.configBackups = j;
+      const list = Array.isArray(j.backups) ? j.backups : [];
+      if (!list.some((b) => b.id === state.selectedBackupId)) {
+        state.selectedBackupId = list[0] ? list[0].id : "";
+      }
+      if (!state.configNoticesShown && j.notices) {
+        const mig = j.notices.migration;
+        const recov = j.notices.recovery;
+        if (mig || recov) {
+          state.configNoticesShown = true;
+          if (mig) {
+            const msg = "Your settings were copied to ~/.config/buildslate-de/. Your old ~/.config/custom-launcher/ folder was kept untouched as a backup.";
+            state.hooks.toast(msg);
+            showNotifPopup("BuildSlateDE Settings", "Settings Copied to One Folder", msg);
+          }
+          if (recov) {
+            const src = recov.source || "backup";
+            const msg = `Settings file config.json was damaged and automatically restored from ${src}.`;
+            state.hooks.toast(msg);
+            showNotifPopup("BuildSlateDE Recovery", "Settings Auto-Recovered", msg);
+          }
+          apiPost("/api/config/notices/ack", {}).catch(() => {});
+        }
+      }
+      notifyUpdateChange();
+    }
+    return state.configBackups;
+  }
+
+  function getBackupList() {
+    const list = state.configBackups && Array.isArray(state.configBackups.backups)
+      ? state.configBackups.backups
+      : [];
+    return list;
+  }
+
+  function getBackupOptions() {
+    const list = getBackupList();
+    if (!list.length) return [{ value: "", label: "No backups saved yet" }];
+    return list.map((b) => ({ value: b.id, label: b.label }));
+  }
+
+  function getSelectedBackup() {
+    const list = getBackupList();
+    if (!list.length) return null;
+    return list.find((b) => b.id === state.selectedBackupId) || list[0];
+  }
+
+  function getSelectedBackupIndex() {
+    const list = getBackupList();
+    if (!list.length) return 0;
+    const idx = list.findIndex((b) => b.id === state.selectedBackupId);
+    return idx >= 0 ? idx : 0;
+  }
+
+  function setSelectedBackupIndex(idx) {
+    const list = getBackupList();
+    if (!list.length) return;
+    const clamped = Math.max(0, Math.min(list.length - 1, Number(idx) || 0));
+    state.selectedBackupId = list[clamped].id;
+    notifyUpdateChange();
+  }
+
+  function getBackupCardUiState() {
+    const info = state.configBackups || {};
+    const list = getBackupList();
+    const sel = getSelectedBackup();
+    const busy = Boolean(state.backupBusy);
+    const cfgDir = info.configDir || "~/.config/buildslate-de";
+    const latest = list[0] ? list[0].label : "None yet";
+    const legacyNote = info.legacyExists
+      ? " Old ~/.config/custom-launcher/ folder is kept untouched as an extra backup."
+      : "";
+    return {
+      busy,
+      count: list.length,
+      selected: sel,
+      statusReadonly: list.length ? `${list.length} saved · Latest: ${latest}` : "0 backups yet",
+      statusDesc: `All settings, session preferences, media, and tokens are stored in ${cfgDir}. Up to ${Number(info.maxAutoBackups || 5)} automatic backups are saved before changes.${legacyNote}`,
+      createLabel: busy ? "Saving…" : "Save Backup Now",
+      createDisabled: busy,
+      restoreLabel: busy ? "Restoring…" : (sel ? "Restore Selected" : "No Backups Yet"),
+      restoreDesc: sel
+        ? `Restore "${sel.label}" into config.json and reload. A Pre-Restore safety backup of your current settings is saved automatically first.`
+        : "No saved settings backups are available yet. Press Save Backup Now above or change any setting to create one.",
+      restoreDisabled: busy || !sel,
+    };
+  }
+
+  async function createConfigBackup() {
+    if (state.backupBusy) return;
+    state.backupBusy = true;
+    notifyUpdateChange();
+    const r = await apiPost("/api/config/backups/create", {});
+    state.backupBusy = false;
+    if (!r.ok) {
+      notifyUpdateChange();
+      state.hooks.toast((r.data && r.data.error) || "Could not save settings backup.");
+      return;
+    }
+    state.configBackups = r.data;
+    if (r.data && r.data.backup && r.data.backup.id) {
+      state.selectedBackupId = r.data.backup.id;
+    }
+    notifyUpdateChange();
+    state.hooks.toast((r.data && r.data.message) || "Saved settings backup.");
+  }
+
+  async function runRestoreBackup(backupId) {
+    const sel = backupId
+      ? (getBackupList().find((b) => b.id === backupId) || getSelectedBackup())
+      : getSelectedBackup();
+    if (state.backupBusy) return;
+    if (!sel) {
+      state.hooks.toast("No settings backup selected.");
+      return;
+    }
+    state.backupBusy = true;
+    notifyUpdateChange();
+    state.hooks.toast(`Restoring settings backup (${sel.label})…`);
+    const r = await apiPost("/api/config/backups/restore", { confirmed: true, backupId: sel.id });
+    if (!r.ok) {
+      state.backupBusy = false;
+      notifyUpdateChange();
+      state.hooks.toast((r.data && r.data.error) || "Could not restore settings backup. Current settings were unchanged.");
+      return;
+    }
+    state.hooks.toast((r.data && r.data.message) || "Settings backup restored! Reloading…");
+    if (typeof state.hooks.onBackupRestored === "function") {
+      state.hooks.onBackupRestored(r.data);
+    } else {
+      setTimeout(() => window.location.reload(), 900);
+    }
+  }
+
   /* ---------- Live In-App Updater ---------- */
   function stopUpdatePoller() {
     if (state.updatePollTimer) {
@@ -347,7 +698,21 @@
     stopUpdatePoller();
     state.updatePollTimer = setInterval(async () => {
       const st = await apiGet("/api/desktop/update/status");
-      if (!st || !st.ok) return;
+      if (!st || !st.ok) {
+        if (st && st.status === 401) {
+          stopUpdatePoller();
+          state.updateStatus = {
+            ok: false,
+            running: false,
+            stage: "error",
+            progressPct: 0,
+            error: st.error || "Missing session token",
+          };
+          notifyUpdateChange();
+          state.hooks.toast(st.error || "Missing session token");
+        }
+        return;
+      }
       state.updateStatus = st;
       notifyUpdateChange();
       if (!st.running) {
@@ -356,6 +721,11 @@
           state.hooks.toast(st.message || "Update installed! Restarting session…");
           if (st.shouldReloadShell) {
             setTimeout(() => window.location.reload(), 1100);
+          }
+        } else if (st.stage === "needs_checksum_confirm") {
+          state.hooks.toast("Warning: no SHA-256 checksum found for this release.");
+          if (typeof state.hooks.confirmUnverifiedUpdate === "function") {
+            state.hooks.confirmUnverifiedUpdate(st);
           }
         } else if (st.stage === "error") {
           state.hooks.toast(st.error || st.message || "Update failed");
@@ -392,38 +762,55 @@
           : `Up to date (${res.latestVersion})`
       );
     } else {
+      const errText = (res && res.error) || "Could not reach GitHub update server";
       state.updateStatus = {
         ok: false,
         running: false,
         stage: "error",
         progressPct: 0,
-        error: "Could not reach GitHub update server",
+        error: errText,
       };
+      state.hooks.toast(errText);
     }
     notifyUpdateChange();
   }
 
-  async function launchUpdate() {
+  async function launchUpdate(opts = {}) {
     if (state.updateStatus && state.updateStatus.running) return;
+    const allowUnverified = Boolean(opts && opts.allowUnverified);
+    const confirmedSha256 = String((opts && opts.confirmedSha256) || "");
+    const assetUrl = String((opts && opts.assetUrl) || (state.updateInfo && state.updateInfo.assetUrl) || "");
+    const checksumUrl = String((opts && opts.checksumUrl) || (state.updateInfo && state.updateInfo.checksumUrl) || "");
+    const latestVersion = String((opts && opts.latestVersion) || (state.updateInfo && state.updateInfo.latestVersion) || `v${currentVersion()}`);
+
     state.updateStatus = {
       ok: true,
       running: true,
       stage: "starting",
       progressPct: 8,
-      latestVersion: (state.updateInfo && state.updateInfo.latestVersion) || `v${currentVersion()}`,
-      message: "Launching in-app update from LocalEClown/BuildSlateOS-rebuild…",
+      latestVersion,
+      message: allowUnverified
+        ? "Installing unverified release (confirmed by user)…"
+        : "Launching SHA-256 verified update from LocalEClown/BuildSlateOS-rebuild…",
     };
     notifyUpdateChange();
-    state.hooks.toast("Installing BuildSlateDE update…");
+    state.hooks.toast(allowUnverified ? "Installing release without checksum…" : "Downloading & verifying BuildSlateDE update…");
     const r = await apiPost("/api/desktop/update/apply", {
-      assetUrl: (state.updateInfo && state.updateInfo.assetUrl) || "",
-      latestVersion: (state.updateInfo && state.updateInfo.latestVersion) || "",
+      assetUrl,
+      checksumUrl,
+      latestVersion,
+      allowUnverified,
+      confirmedSha256,
     });
     if (r.ok) {
       state.updateStatus = r.data;
       notifyUpdateChange();
       if (r.data && r.data.running) {
         startUpdatePoller();
+      } else if (r.data && r.data.stage === "needs_checksum_confirm") {
+        if (typeof state.hooks.confirmUnverifiedUpdate === "function") {
+          state.hooks.confirmUnverifiedUpdate(r.data);
+        }
       } else if (r.data && (r.data.stage === "restarting" || r.data.stage === "done")) {
         state.hooks.toast(r.data.message || "Update installed! Restarting session…");
         if (r.data.shouldReloadShell) {
@@ -547,6 +934,7 @@
         { value: "firefox", label: "Firefox Kiosk" },
       ];
 
+      const rbUi = getRollbackCardUiState();
       const cards = [
         {
           sectionHeader: "System Update (LocalEClown/BuildSlateOS-rebuild)",
@@ -560,8 +948,112 @@
           getActionLabel: () => updUi.actionLabel,
           run: () => {
             if (updUi.disabled) return;
-            if (updUi.mode === "install") launchUpdate();
-            else checkUpdates();
+            if (updUi.mode === "confirm_unverified") {
+              if (typeof state.hooks.confirmUnverifiedUpdate === "function") {
+                state.hooks.confirmUnverifiedUpdate(updUi.updateStatus || state.updateStatus);
+              }
+            } else if (updUi.mode === "install") {
+              launchUpdate();
+            } else {
+              checkUpdates();
+            }
+          },
+        },
+        {
+          label: rbUi.versionLabel,
+          desc: rbUi.versionDesc,
+          readonly: true,
+          getReadonlyLabel: () => rbUi.versionReadonly,
+        },
+        {
+          label: rbUi.label,
+          desc: rbUi.desc,
+          action: true,
+          actionVariant: rbUi.actionVariant,
+          actionDisabled: rbUi.disabled,
+          getActionLabel: () => rbUi.actionLabel,
+          run: () => {
+            if (rbUi.disabled) return;
+            if (typeof state.hooks.confirmRollback === "function") {
+              state.hooks.confirmRollback();
+            } else {
+              runRollback();
+            }
+          },
+        },
+        (() => {
+          const bkUi = getBackupCardUiState();
+          return {
+            sectionHeader: "Settings Folder & Backups (~/.config/buildslate-de/)",
+            label: "Settings Folder & Backups",
+            desc: bkUi.statusDesc,
+            readonly: true,
+            getReadonlyLabel: () => bkUi.statusReadonly,
+          };
+        })(),
+        (() => {
+          const bkUi = getBackupCardUiState();
+          return {
+            label: "Save Settings Backup Now",
+            desc: "Save a manual checkpoint of your current theme, layout, and library settings right now",
+            action: true,
+            actionDisabled: bkUi.createDisabled,
+            getActionLabel: () => bkUi.createLabel,
+            run: () => {
+              if (!bkUi.createDisabled) createConfigBackup();
+            },
+          };
+        })(),
+        {
+          label: "Choose Settings Backup",
+          desc: "Use Left/Right to choose which automatic or manual settings backup to restore",
+          getOptions: () => getBackupOptions(),
+          getIndex: () => getSelectedBackupIndex(),
+          setIndex: (idx) => {
+            setSelectedBackupIndex(idx);
+          },
+        },
+        (() => {
+          const bkUi = getBackupCardUiState();
+          return {
+            label: "Restore Settings Backup",
+            desc: bkUi.restoreDesc,
+            action: true,
+            actionDisabled: bkUi.restoreDisabled,
+            getActionLabel: () => bkUi.restoreLabel,
+            run: () => {
+              if (bkUi.restoreDisabled) return;
+              if (typeof state.hooks.confirmRestoreBackup === "function") {
+                state.hooks.confirmRestoreBackup();
+              } else {
+                runRestoreBackup();
+              }
+            },
+          };
+        })(),
+        (() => {
+          const secUi = getSecurityCardUiState();
+          return {
+            sectionHeader: "Local API & Secret File Protection",
+            label: secUi.label,
+            desc: secUi.desc,
+            readonly: true,
+            getReadonlyLabel: () => secUi.readonly,
+          };
+        })(),
+        {
+          sectionHeader: "Controller Input Service (buildslate-input)",
+          label: "Controller Input Service Self-Check",
+          desc: "Check /dev/uinput and controller permissions, SDL mappings, and Steam Input Guide-button conflicts — with one-click graphical install & fixes.",
+          action: true,
+          getActionLabel: () => "Run Self-Check",
+          run: () => {
+            closeHub();
+            if (typeof window.openBuildSlateInputSelfCheck === "function") {
+              window.openBuildSlateInputSelfCheck();
+            } else {
+              state.hooks.toast("Open Settings -> Controls -> Controller Input Service Self-Check.");
+            }
           },
         },
         {
@@ -2135,7 +2627,18 @@
       }
     });
 
-    Promise.allSettled([refreshSession(), refreshNotifications(), refreshWindows()]);
+    Promise.allSettled([refreshSession(), refreshConfigBackups(), refreshNotifications(), refreshWindows()]).then(() => {
+      if (!state.bootAcked) {
+        state.bootAcked = true;
+        apiPost("/api/desktop/boot-ok", {}).catch(() => {});
+      }
+      if (state.session && state.session.isRecoveryBoot) {
+        const rv = String(state.session.runningVersion || currentVersion()).replace(/^v/i, "");
+        const msg = `Started previous version (v${rv}) in recovery mode. Open Settings → Desktop & System to make rollback permanent.`;
+        state.hooks.toast(msg);
+        showNotifPopup("BuildSlateDE Recovery", `Running Previous Version (v${rv})`, msg);
+      }
+    });
   }
 
   window.DesktopShell = {
@@ -2153,12 +2656,24 @@
     handleAction,
     renderTray,
     refreshSession,
+    refreshConfigBackups,
     refreshNotifications,
     refreshWindows,
     showNotifPopup,
     checkUpdates,
     launchUpdate,
     getUpdateCardUiState,
+    getSecurityCardUiState,
+    getRollbackInfo,
+    getRollbackCardUiState,
+    runRollback,
+    getBackupCardUiState,
+    getBackupOptions,
+    getSelectedBackup,
+    getSelectedBackupIndex,
+    setSelectedBackupIndex,
+    createConfigBackup,
+    runRestoreBackup,
     markNotificationsRead: async () => {
       const r = await apiPost("/api/desktop/notifications/mark-read", {});
       if (r.ok) {

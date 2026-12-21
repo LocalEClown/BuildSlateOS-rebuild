@@ -908,8 +908,10 @@
     render();
     try {
       const r = await fetch("/api/sgdb/search?q=" + encodeURIComponent(q));
-      const j = await r.json();
-      if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) {
+        state.sgdbError = j.error || "Missing session token";
+      } else if (!r.ok) {
         state.sgdbError = j.error || "Could not query SteamGridDB";
       } else {
         state.sgdbMatches = Array.isArray(j.results) ? j.results : [];
@@ -943,8 +945,10 @@
         + "&types=" + encodeURIComponent(state.sgdbAnimFilter || "all")
         + (dims ? "&dimensions=" + encodeURIComponent(dims) : "");
       const r = await fetch(url);
-      const j = await r.json();
-      if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) {
+        state.sgdbError = j.error || "Missing session token";
+      } else if (!r.ok) {
         state.sgdbError = j.error || "Could not load artwork";
       } else {
         state.sgdbAssets = Array.isArray(j.assets) ? j.assets : [];
@@ -968,7 +972,11 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: itemId, kind, url: asset.url }),
       });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) {
+        ctx.toast(j.error || "Missing session token");
+        return;
+      }
       if (!r.ok) {
         ctx.toast(j.error || "Failed to apply artwork");
         return;
@@ -994,7 +1002,11 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: state.item.id }),
       });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) {
+        ctx.toast(j.error || "Missing session token");
+        return;
+      }
       if (!r.ok) {
         ctx.toast(j.error || "No artwork matches found");
         return;

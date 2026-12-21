@@ -1,30 +1,35 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.16 — Native Linux Desktop Environment Installer
+# BuildSlateDE v0.7.21 — Native Linux Desktop Environment Installer
 # Installs BuildSlateDE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
-# Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, and Wayland-only systems.
+# Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, Wayland-only systems,
+# and safe previous-version backups (/opt/buildslate-de.prev) with --rollback.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_ROOT="/opt/buildslate-de"
+PREV_ROOT="/opt/buildslate-de.prev"
 SESSION_BIN="/usr/local/bin/buildslate-de-session"
 INNER_BIN="/usr/local/bin/buildslate-de-inner"
+RECOVERY_BIN="/usr/local/bin/buildslate-de-recovery.py"
 WAYLAND_DESKTOP="/usr/share/wayland-sessions/buildslate-de.desktop"
 X11_DESKTOP="/usr/share/xsessions/buildslate-de-x11.desktop"
 PORTAL_CONF="/usr/share/xdg-desktop-portal/buildslate-de-portals.conf"
 SDDM_AUTOLOGIN_CONF="/etc/sddm.conf.d/50-buildslate-de.conf"
 
 UNINSTALL=0
+ROLLBACK=0
 SKIP_DEPS=0
 AUTOLOGIN_USER=""
 
 for arg in "$@"; do
   case "$arg" in
     --uninstall) UNINSTALL=1 ;;
+    --rollback) ROLLBACK=1 ;;
     --skip-deps) SKIP_DEPS=1 ;;
     --autologin=*) AUTOLOGIN_USER="${arg#*=}" ;;
     --help|-h)
-      echo "Usage: sudo ./install-de.sh [--skip-deps] [--autologin=<username>] [--uninstall]"
+      echo "Usage: sudo ./install-de.sh [--skip-deps] [--autologin=<username>] [--rollback] [--uninstall]"
       exit 0
       ;;
   esac
@@ -42,11 +47,143 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
   fi
 fi
 
+# Resolve the real desktop user (never touches ~/.config; only used for ~/.local/state pending-update marker)
+resolve_target_user_home() {
+  local uname="" uhome=""
+  if [[ -n "${PKEXEC_UID:-}" && "${PKEXEC_UID}" != "0" ]]; then
+    uname="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+    uhome="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f6 || true)"
+  elif [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    uname="$SUDO_USER"
+    uhome="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
+  elif [[ -n "${USER:-}" && "${USER}" != "root" ]]; then
+    uname="$USER"
+    uhome="${HOME:-}"
+  fi
+  if [[ -n "$uname" && -n "$uhome" && -d "$uhome" ]]; then
+    printf '%s|%s\n' "$uname" "$uhome"
+  fi
+}
+
+write_pending_update_marker() {
+  local new_ver="$1" prev_ver="$2"
+  local pair uname uhome state_dir marker
+  pair="$(resolve_target_user_home || true)"
+  [[ -z "$pair" ]] && return 0
+  uname="${pair%%|*}"
+  uhome="${pair#*|}"
+  state_dir="$uhome/.local/state/buildslate-de"
+  marker="$state_dir/pending-update"
+  mkdir -p "$state_dir" 2>/dev/null || return 0
+  cat > "$marker" <<EOF
+install_dir=$INSTALL_ROOT
+prev_dir=$PREV_ROOT
+new_version=$new_ver
+prev_version=$prev_ver
+timestamp=$(date +%s 2>/dev/null || echo 0)
+EOF
+  chown -R "$uname:$uname" "$state_dir" 2>/dev/null || true
+}
+
+clear_pending_update_marker() {
+  local pair uhome marker
+  pair="$(resolve_target_user_home || true)"
+  [[ -z "$pair" ]] && return 0
+  uhome="${pair#*|}"
+  marker="$uhome/.local/state/buildslate-de/pending-update"
+  rm -f "$marker" 2>/dev/null || true
+}
+
+read_launcher_version() {
+  local lp="$1"
+  if [[ -f "$lp" ]]; then
+    sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' "$lp" | head -n 1
+  fi
+}
+
+sync_system_session_files() {
+  mkdir -p /usr/local/bin /usr/share/wayland-sessions /usr/share/xsessions /usr/share/xdg-desktop-portal
+  rm -f "$SESSION_BIN" "$INNER_BIN"
+  install -m 755 "$INSTALL_ROOT/session/buildslate-de-session" "$SESSION_BIN"
+  install -m 755 "$INSTALL_ROOT/session/buildslate-de-inner" "$INNER_BIN"
+  if [[ -f "$INSTALL_ROOT/session/buildslate-de-recovery.py" ]]; then
+    rm -f "$RECOVERY_BIN"
+    install -m 755 "$INSTALL_ROOT/session/buildslate-de-recovery.py" "$RECOVERY_BIN"
+  fi
+  install -m 644 "$INSTALL_ROOT/session/buildslate-de.desktop" "$WAYLAND_DESKTOP"
+  install -m 644 "$INSTALL_ROOT/session/buildslate-de-portals.conf" "$PORTAL_CONF"
+
+  local has_xorg=0
+  if command -v Xorg >/dev/null 2>&1 || [[ -x /usr/libexec/Xorg ]] || [[ -x /usr/bin/Xorg ]]; then
+    has_xorg=1
+    install -m 644 "$INSTALL_ROOT/session/buildslate-de-x11.desktop" "$X11_DESKTOP"
+  else
+    rm -f "$X11_DESKTOP"
+  fi
+
+  if command -v restorecon >/dev/null 2>&1; then
+    restorecon -RF \
+      "$INSTALL_ROOT" \
+      "$SESSION_BIN" \
+      "$INNER_BIN" \
+      "$WAYLAND_DESKTOP" \
+      "$PORTAL_CONF" 2>/dev/null || true
+    [[ -f "$RECOVERY_BIN" ]] && restorecon -F "$RECOVERY_BIN" 2>/dev/null || true
+    [[ -d "$PREV_ROOT" ]] && restorecon -RF "$PREV_ROOT" 2>/dev/null || true
+    if [[ "$has_xorg" -eq 1 ]]; then
+      restorecon -F "$X11_DESKTOP" 2>/dev/null || true
+    fi
+  fi
+}
+
 if [[ "$UNINSTALL" -eq 1 ]]; then
   echo "Removing BuildSlateDE native Linux desktop session..."
-  rm -rf "$INSTALL_ROOT"
-  rm -f "$SESSION_BIN" "$INNER_BIN" "$WAYLAND_DESKTOP" "$X11_DESKTOP" "$PORTAL_CONF" "$SDDM_AUTOLOGIN_CONF"
-  echo "BuildSlateDE removed cleanly. Your previous desktop environments (KDE/GNOME) remain intact."
+  rm -rf "$INSTALL_ROOT" "$PREV_ROOT"
+  rm -f "$SESSION_BIN" "$INNER_BIN" "$RECOVERY_BIN" "$WAYLAND_DESKTOP" "$X11_DESKTOP" "$PORTAL_CONF" "$SDDM_AUTOLOGIN_CONF"
+  if [[ -x /opt/buildslate-input/install-input-system.sh ]]; then
+    bash /opt/buildslate-input/install-input-system.sh --uninstall || true
+  fi
+  clear_pending_update_marker
+  echo "BuildSlateDE removed cleanly. Your settings in ~/.config and previous desktop environments (KDE/GNOME) remain intact."
+  exit 0
+fi
+
+if [[ "$ROLLBACK" -eq 1 ]]; then
+  if [[ ! -f "$PREV_ROOT/launcher.py" ]]; then
+    echo "Error: No previous version found in $PREV_ROOT to roll back to." >&2
+    exit 1
+  fi
+  echo "Rolling back BuildSlateDE from $INSTALL_ROOT to $PREV_ROOT (settings in ~/.config are not touched)..."
+  SWAP_TMP="/opt/buildslate-de.swap.$$"
+  rm -rf "$SWAP_TMP"
+  if [[ -d "$INSTALL_ROOT" ]]; then
+    mv "$INSTALL_ROOT" "$SWAP_TMP"
+    if ! mv "$PREV_ROOT" "$INSTALL_ROOT"; then
+      mv "$SWAP_TMP" "$INSTALL_ROOT" 2>/dev/null || true
+      echo "Error: Failed to swap $PREV_ROOT into $INSTALL_ROOT." >&2
+      exit 1
+    fi
+    mv "$SWAP_TMP" "$PREV_ROOT" 2>/dev/null || true
+  else
+    mv "$PREV_ROOT" "$INSTALL_ROOT"
+  fi
+
+  chmod -R a+rX "$INSTALL_ROOT"
+  for ex in \
+    "$INSTALL_ROOT/launcher.py" \
+    "$INSTALL_ROOT/install-de.sh" \
+    "$INSTALL_ROOT/session/buildslate-de-session" \
+    "$INSTALL_ROOT/session/buildslate-de-inner" \
+    "$INSTALL_ROOT/session/buildslate-de-shell.py" \
+    "$INSTALL_ROOT/session/buildslate-de-overlay.py" \
+    "$INSTALL_ROOT/session/buildslate-de-recovery.py"; do
+    [[ -f "$ex" ]] && chmod 755 "$ex"
+  done
+
+  sync_system_session_files
+  clear_pending_update_marker
+  RESTORED_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo unknown)"
+  echo "Rollback complete! Active BuildSlateDE version in $INSTALL_ROOT is now v${RESTORED_VER}."
   exit 0
 fi
 
@@ -88,10 +225,29 @@ if [[ "$SKIP_DEPS" -eq 0 ]]; then
   install_packages
 fi
 
-echo "[2/4] Copying BuildSlateDE runtime into $INSTALL_ROOT (SELinux & umask safe)..."
 umask 022
+
+# Keep the previous installed version in /opt/buildslate-de.prev before replacing it
+CREATED_PREV=0
+PREV_VER=""
+HERE_REAL="$(readlink -f "$HERE" 2>/dev/null || echo "$HERE")"
+ROOT_REAL="$(readlink -f "$INSTALL_ROOT" 2>/dev/null || echo "$INSTALL_ROOT")"
+if [[ -f "$INSTALL_ROOT/launcher.py" && "$HERE_REAL" != "$ROOT_REAL" ]]; then
+  PREV_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo unknown)"
+  echo "[2/4] Saving previous BuildSlateDE (v${PREV_VER}) into $PREV_ROOT before updating..."
+  PREV_TMP="${PREV_ROOT}.tmp.$$"
+  rm -rf "$PREV_TMP"
+  cp -a "$INSTALL_ROOT" "$PREV_TMP"
+  chmod -R a+rX "$PREV_TMP"
+  rm -rf "$PREV_ROOT"
+  mv "$PREV_TMP" "$PREV_ROOT"
+  CREATED_PREV=1
+else
+  echo "[2/4] Copying BuildSlateDE runtime into $INSTALL_ROOT (SELinux & umask safe)..."
+fi
+
 mkdir -p "$INSTALL_ROOT/js" "$INSTALL_ROOT/session"
-for f in launcher.py index.html styles.css icon.svg SETUP.txt; do
+for f in launcher.py index.html styles.css icon.svg SETUP.txt install-de.sh install.py; do
   if [[ -f "$HERE/$f" ]]; then
     install -m 644 "$HERE/$f" "$INSTALL_ROOT/$f"
   fi
@@ -107,43 +263,47 @@ for sf in "$HERE"/session/*; do
   fi
 done
 chmod -R a+rX "$INSTALL_ROOT"
-chmod 755 \
+for ex in \
   "$INSTALL_ROOT/launcher.py" \
+  "$INSTALL_ROOT/install-de.sh" \
   "$INSTALL_ROOT/session/buildslate-de-session" \
   "$INSTALL_ROOT/session/buildslate-de-inner" \
   "$INSTALL_ROOT/session/buildslate-de-shell.py" \
-  "$INSTALL_ROOT/session/buildslate-de-overlay.py"
+  "$INSTALL_ROOT/session/buildslate-de-overlay.py" \
+  "$INSTALL_ROOT/session/buildslate-de-recovery.py"; do
+  [[ -f "$ex" ]] && chmod 755 "$ex"
+done
 
 echo "[3/4] Registering Wayland, X11, and XDG Portal desktop sessions..."
-# Install executables directly into /usr/local/bin so Fedora SELinux labels both as bin_t
-mkdir -p /usr/local/bin /usr/share/wayland-sessions /usr/share/xsessions /usr/share/xdg-desktop-portal
-rm -f "$SESSION_BIN" "$INNER_BIN"
-install -m 755 "$INSTALL_ROOT/session/buildslate-de-session" "$SESSION_BIN"
-install -m 755 "$INSTALL_ROOT/session/buildslate-de-inner" "$INNER_BIN"
-install -m 644 "$INSTALL_ROOT/session/buildslate-de.desktop" "$WAYLAND_DESKTOP"
-install -m 644 "$INSTALL_ROOT/session/buildslate-de-portals.conf" "$PORTAL_CONF"
+sync_system_session_files
 
-# Only register the X11 session entry if Xorg is actually installed on this system
-HAS_XORG=0
-if command -v Xorg >/dev/null 2>&1 || [[ -x /usr/libexec/Xorg ]] || [[ -x /usr/bin/Xorg ]]; then
-  HAS_XORG=1
-  install -m 644 "$INSTALL_ROOT/session/buildslate-de-x11.desktop" "$X11_DESKTOP"
-else
-  rm -f "$X11_DESKTOP"
-  echo "Notice: Xorg is not installed on this system; registered Wayland session only."
+# Install standalone buildslate-input service & /dev/uinput udev rule when bundled alongside buildslate-de
+INPUT_SRC=""
+for cand in "$HERE/../buildslate-input" "$HERE/buildslate-input"; do
+  if [[ -f "$cand/install-input-system.sh" ]]; then
+    INPUT_SRC="$cand"
+    break
+  fi
+done
+if [[ -n "$INPUT_SRC" ]]; then
+  echo "Installing buildslate-input controller service and /dev/uinput udev rules..."
+  bash "$INPUT_SRC/install-input-system.sh" --install || true
+  pair="$(resolve_target_user_home || true)"
+  if [[ -n "$pair" ]]; then
+    t_user="${pair%%|*}"
+    t_home="${pair#*|}"
+    t_unit_dir="$t_home/.config/systemd/user"
+    mkdir -p "$t_unit_dir" 2>/dev/null || true
+    if [[ -f /opt/buildslate-input/systemd/buildslate-input.service ]]; then
+      install -m 644 /opt/buildslate-input/systemd/buildslate-input.service "$t_unit_dir/buildslate-input.service" || true
+      chown -R "$t_user:$t_user" "$t_home/.config/systemd" 2>/dev/null || true
+    fi
+  fi
 fi
 
-# Restore proper SELinux file contexts on Fedora / RHEL / openSUSE so SDDM/GDM can execute the session cleanly
-if command -v restorecon >/dev/null 2>&1; then
-  restorecon -RF \
-    "$INSTALL_ROOT" \
-    "$SESSION_BIN" \
-    "$INNER_BIN" \
-    "$WAYLAND_DESKTOP" \
-    "$PORTAL_CONF" 2>/dev/null || true
-  if [[ "$HAS_XORG" -eq 1 ]]; then
-    restorecon -F "$X11_DESKTOP" 2>/dev/null || true
-  fi
+NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.21)"
+if [[ "$CREATED_PREV" -eq 1 ]]; then
+  write_pending_update_marker "$NEW_VER" "$PREV_VER"
 fi
 
 if [[ -n "$AUTOLOGIN_USER" ]] && [[ -d /etc/sddm.conf.d || -f /etc/sddm.conf ]]; then
@@ -163,6 +323,9 @@ fi
 echo ""
 "$SESSION_BIN" --check || true
 echo ""
-echo "BuildSlateDE v0.7.16 is now installed as a Native Linux Desktop Environment!"
+echo "BuildSlateDE v0.7.21 is now installed as a Native Linux Desktop Environment!"
+if [[ "$CREATED_PREV" -eq 1 ]]; then
+  echo "Previous version (v${PREV_VER}) was saved in $PREV_ROOT (settings in ~/.config were not touched)."
+fi
 echo "Log out and choose 'BuildSlateDE (Wayland)' on your SDDM/GDM/LightDM login screen."
 echo "You can switch back to KDE Plasma or GNOME anytime from Power & Session -> Switch Desktop."

@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# BuildSlateDE v0.7.21 — App-Mode Safe Launcher Wrapper
+# Runs ~/.local/share/buildslate-de/launcher.py with the same 15-second post-update
+# startup watchdog and graphical "Start Previous Version" recovery prompt as DE sessions.
+set -u
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_DIR="$(cd "$HERE/.." && pwd)"
+PREV_DIR="${APP_DIR%/}.prev"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/buildslate-de"
+PENDING_MARKER="$STATE_DIR/pending-update"
+
+read_ver() {
+  local lp="$1"
+  if [[ -f "$lp" ]]; then
+    sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' "$lp" | head -n 1
+  fi
+}
+
+probe_backend_health() {
+  python3 - <<'PY' >/dev/null 2>&1
+import json, os, sys, urllib.request
+tok = ""
+ports = [8777, 8778, 8779, 8780]
+cands = []
+if os.environ.get("XDG_RUNTIME_DIR"):
+    cands.append(os.path.join(os.environ["XDG_RUNTIME_DIR"], "buildslate-de", "session.token"))
+st = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+cands.append(os.path.join(st, "buildslate-de", "session.token"))
+for fp in cands:
+    try:
+        if os.path.isfile(fp):
+            with open(fp, "r", encoding="utf-8") as f:
+                d = json.loads(f.read())
+            if isinstance(d, dict) and d.get("token"):
+                tok = str(d["token"]).strip()
+                p = int(d.get("port") or 0)
+                if p and p not in ports:
+                    ports.insert(0, p)
+                break
+    except Exception:
+        pass
+hdrs = {"X-BuildSlate-Token": tok} if tok else {}
+for port in ports:
+    for ep in ("/api/desktop/boot-health", "/api/desktop/session"):
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{ep}", headers=hdrs)
+            with urllib.request.urlopen(req, timeout=0.6) as r:
+                if r.status == 200:
+                    sys.exit(0)
+        except Exception:
+            pass
+sys.exit(1)
+PY
+}
+
+ask_start_previous() {
+  local cur_v="$1" prev_v="$2" reason="$3"
+  local rec_helper=""
+  for cand in \
+    "$APP_DIR/session/buildslate-de-recovery.py" \
+    "$PREV_DIR/session/buildslate-de-recovery.py" \
+    "/usr/local/bin/buildslate-de-recovery.py"; do
+    if [[ -f "$cand" ]]; then
+      rec_helper="$cand"
+      break
+    fi
+  done
+  if [[ -n "$rec_helper" ]]; then
+    python3 "$rec_helper" \
+      --current-version "${cur_v:-unknown}" \
+      --previous-version "${prev_v:-previous}" \
+      --reason "$reason" \
+      --mode app
+    return $?
+  fi
+  if command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "BuildSlateDE Recovery" \
+      --yesno "BuildSlateDE v${cur_v} failed to start ($reason).\n\nStart previous version (v${prev_v})?" \
+      --yes-label "Start Previous Version (v${prev_v})" \
+      --no-label "Close"
+    return $?
+  fi
+  if command -v zenity >/dev/null 2>&1; then
+    zenity --question --title "BuildSlateDE Recovery" \
+      --text "BuildSlateDE v${cur_v} failed to start ($reason).\n\nStart previous version (v${prev_v})?" \
+      --ok-label "Start Previous Version (v${prev_v})" \
+      --cancel-label "Close"
+    return $?
+  fi
+  return 10
+}
+
+if [[ ! -f "$PENDING_MARKER" || ! -f "$PREV_DIR/launcher.py" ]]; then
+  exec python3 "$APP_DIR/launcher.py" "$@"
+fi
+
+CUR_VER="$(read_ver "$APP_DIR/launcher.py" || echo unknown)"
+PREV_VER="$(read_ver "$PREV_DIR/launcher.py" || echo previous)"
+python3 "$APP_DIR/launcher.py" "$@" &
+LPID=$!
+
+HEALTHY=0
+RC=0
+FAIL_REASON="The updated version did not become ready within 15 seconds."
+for _ in $(seq 1 30); do
+  if ! kill -0 "$LPID" 2>/dev/null; then
+    wait "$LPID"
+    RC=$?
+    FAIL_REASON="The updated version exited unexpectedly (exit code $RC)."
+    break
+  fi
+  if [[ ! -f "$PENDING_MARKER" ]] || probe_backend_health; then
+    sleep 1
+    if kill -0 "$LPID" 2>/dev/null; then
+      HEALTHY=1
+      rm -f "$PENDING_MARKER" 2>/dev/null || true
+      break
+    else
+      wait "$LPID"
+      RC=$?
+      FAIL_REASON="The updated version crashed right after starting (exit code $RC)."
+      break
+    fi
+  fi
+  sleep 0.5
+done
+
+if [[ "$HEALTHY" -eq 1 ]]; then
+  wait "$LPID"
+  exit $?
+fi
+
+if kill -0 "$LPID" 2>/dev/null; then
+  kill "$LPID" 2>/dev/null || true
+  sleep 0.5
+  kill -9 "$LPID" 2>/dev/null || true
+fi
+rm -f "$PENDING_MARKER" 2>/dev/null || true
+
+ask_start_previous "$CUR_VER" "$PREV_VER" "$FAIL_REASON"
+ASK_RC=$?
+if [[ "$ASK_RC" -eq 0 || "$ASK_RC" -eq 10 ]]; then
+  exec env \
+    BUILDSLATE_DE_RECOVERY_BOOT="1" \
+    BUILDSLATE_DE_PRIMARY_DIR="$APP_DIR" \
+    python3 "$PREV_DIR/launcher.py" "$@"
+fi
+exit "$RC"

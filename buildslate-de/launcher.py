@@ -6,7 +6,7 @@ Preserves all v0.1-v0.3.1 functionality:
 - Steam & non-Steam shortcuts.vdf scanner, ES-DE detection, Wine/umu-launcher .exe launching
 - Exact YouTube Leanback TV URL (youtube.com/tv), PS5_UA user-agent, and Chromium fullscreen args
 - grid.jpg / hero.jpg / animated webm & SteamGridDB artwork + KHInsider/YouTube OST theme audio
-- ~/.config/custom-launcher/config.json persistence and launcher.log
+- ~/.config/buildslate-de/config.json persistence, rotating backups, and launcher.log
 - Dolphin-style places, USB/drive detection, safe local media serving, and Steam movie uploads
 
 Extends v0.3.4 with:
@@ -16,19 +16,25 @@ Extends v0.3.4 with:
 - Per-item inputBridge override persistence (/api/set-item-meta)
 """
 import argparse
+import atexit
 import base64
 import fcntl
 import glob
 import hashlib
+import hmac
 import html
 import json
 import mimetypes
 import os
+import queue
 import re
+import secrets
 import select
 import shlex
 import shutil
 import signal
+import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -41,15 +47,31 @@ import urllib.parse
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.16"
+VERSION = "0.7.21"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
-CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "custom-launcher")
+_XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+LEGACY_CONFIG_DIR = os.path.join(_XDG_CONFIG_ROOT, "custom-launcher")
+CONFIG_DIR = os.path.join(_XDG_CONFIG_ROOT, "buildslate-de")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+BACKUPS_DIR = os.path.join(CONFIG_DIR, "backups")
+MIGRATION_RECEIPT_FILE = os.path.join(CONFIG_DIR, ".migrated-from-custom-launcher.json")
 MEDIA_DIR = os.path.join(CONFIG_DIR, "media")
+MAX_AUTO_BACKUPS = 5
+MAX_MANUAL_BACKUPS = 10
+MAX_PRERESTORE_BACKUPS = 5
+_CONFIG_RECOVERY_NOTICE = None
+
+SESSION_TOKEN = secrets.token_urlsafe(32)
+SESSION_COOKIE_NAME = "buildslate_de_session"
+_LAUNCH_NONCES = {}
+_LAUNCH_NONCES_LOCK = threading.Lock()
+_RUNTIME_TOKEN_PATH = ""
+_PERMISSION_HARDENING_REPORT = {"checkedAt": 0, "files": [], "changedFiles": []}
 
 _LAUNCHER_BROWSER_PROC = None
 _OVERLAY_HOST_PROC = None
@@ -125,7 +147,6 @@ EMU_WORDS = (
 )
 PS5_UA = "Mozilla/5.0 (PlayStation; PlayStation 5/2.26) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0 Safari/605.1.15"
 SGDB_BASE = "https://www.steamgriddb.com/api/v2"
-SGDB_DEFAULT_KEY = "09458f9d15a5ddea2ef7355dfb6e73dd"
 
 DEFAULT_CONFIG = {
     "steam_autostart": True,
@@ -212,22 +233,598 @@ def info(msg):
     _dialog("info", msg)
 
 
-# ---------------------------------------------------------------- config
+# ---------------------------------------------------------------- config, migration & backups
 _cfg_lock = threading.Lock()
+_MIGRATION_SKIP_DIRS = {
+    "Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache",
+    "Service Worker", "Crashpad", "BrowserMetrics", "DawnCache", "DawnGraphiteCache",
+    "DawnWebGPUCache", "__pycache__",
+}
+_MIGRATION_SKIP_FILES = {
+    "SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile",
+}
+
+
+def _write_private_bytes_atomic(path, raw_bytes):
+    """Write sensitive file bytes atomically with owner-only 0600 permissions."""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, raw_bytes)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _write_private_json_atomic(path, payload):
+    """Write sensitive JSON (OAuth tokens, config, session token) atomically with owner-only 0600 permissions."""
+    raw = json.dumps(payload, indent=2).encode("utf-8")
+    _write_private_bytes_atomic(path, raw)
+
+
+def _runtime_token_path():
+    rt = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    if rt and os.path.isdir(rt):
+        base = os.path.join(rt, "buildslate-de")
+    else:
+        st_root = os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state")
+        base = os.path.join(st_root, "buildslate-de")
+    return os.path.join(base, "session.token")
+
+
+def _write_runtime_session_token(port):
+    global _RUNTIME_TOKEN_PATH
+    try:
+        tp = _runtime_token_path()
+        parent = os.path.dirname(tp)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(parent, 0o700)
+        except OSError:
+            pass
+        _write_private_json_atomic(tp, {
+            "token": SESSION_TOKEN,
+            "port": int(port),
+            "pid": os.getpid(),
+            "version": VERSION,
+        })
+        _RUNTIME_TOKEN_PATH = tp
+        return tp
+    except Exception as e:
+        log("Warning: could not write runtime session token file:", e)
+        return ""
+
+
+def _remove_runtime_session_token():
+    global _RUNTIME_TOKEN_PATH
+    tp = _RUNTIME_TOKEN_PATH or _runtime_token_path()
+    _RUNTIME_TOKEN_PATH = ""
+    if tp and os.path.isfile(tp):
+        try:
+            os.unlink(tp)
+        except OSError:
+            pass
+
+
+atexit.register(_remove_runtime_session_token)
+
+
+def _mint_launch_nonce(ttl_sec=30.0):
+    now = time.monotonic()
+    nonce = secrets.token_urlsafe(24)
+    with _LAUNCH_NONCES_LOCK:
+        expired = [k for k, exp in _LAUNCH_NONCES.items() if exp <= now]
+        for k in expired:
+            _LAUNCH_NONCES.pop(k, None)
+        _LAUNCH_NONCES[nonce] = now + float(ttl_sec)
+    return nonce
+
+
+def _consume_launch_nonce(nonce):
+    cand = str(nonce or "").strip()
+    if not cand:
+        return False
+    now = time.monotonic()
+    with _LAUNCH_NONCES_LOCK:
+        expired = [k for k, exp in _LAUNCH_NONCES.items() if exp <= now]
+        for k in expired:
+            _LAUNCH_NONCES.pop(k, None)
+        matched_key = None
+        for k in list(_LAUNCH_NONCES.keys()):
+            if hmac.compare_digest(k, cand):
+                matched_key = k
+        if matched_key is None:
+            return False
+        exp = _LAUNCH_NONCES.pop(matched_key, 0.0)
+        return exp > now
+
+
+def _collect_secret_file_targets():
+    targets = [
+        os.path.join(CONFIG_DIR, "gog_auth.json"),
+        os.path.join(CONFIG_DIR, "epic_auth.json"),
+        os.path.join(CONFIG_DIR, "config.json"),
+        os.path.join(HOME, ".config", "legendary", "user.json"),
+    ]
+    if os.path.isdir(BACKUPS_DIR):
+        for fn in sorted(os.listdir(BACKUPS_DIR)):
+            if fn.endswith(".json") and not fn.endswith(".tmp"):
+                targets.append(os.path.join(BACKUPS_DIR, fn))
+    if os.path.abspath(LEGACY_CONFIG_DIR) != os.path.abspath(CONFIG_DIR):
+        for tok_fn in ("gog_auth.json", "epic_auth.json"):
+            targets.append(os.path.join(LEGACY_CONFIG_DIR, tok_fn))
+    if _RUNTIME_TOKEN_PATH:
+        targets.append(_RUNTIME_TOKEN_PATH)
+    seen = set()
+    uniq = []
+    for fp in targets:
+        ap = os.path.abspath(fp)
+        if ap not in seen:
+            seen.add(ap)
+            uniq.append(ap)
+    return uniq
+
+
+def _harden_secret_permissions(record_report=True):
+    """Ensure all OAuth token files, config.json, settings backups, and runtime token are owner-only (0600)."""
+    global _PERMISSION_HARDENING_REPORT
+    checked = []
+    changed = []
+    for fp in _collect_secret_file_targets():
+        if os.path.islink(fp) or not os.path.isfile(fp):
+            continue
+        try:
+            old_mode = stat.S_IMODE(os.stat(fp).st_mode)
+            old_str = oct(old_mode)[2:].zfill(3)
+            was_changed = old_mode != 0o600
+            if was_changed:
+                os.chmod(fp, 0o600)
+            new_mode = stat.S_IMODE(os.stat(fp).st_mode)
+            new_str = oct(new_mode)[2:].zfill(3)
+            entry = {
+                "path": fp,
+                "name": os.path.basename(fp),
+                "previousMode": old_str,
+                "mode": new_str,
+                "changed": bool(was_changed and new_mode == 0o600),
+            }
+            checked.append(entry)
+            if entry["changed"]:
+                changed.append(entry)
+        except OSError as e:
+            checked.append({
+                "path": fp,
+                "name": os.path.basename(fp),
+                "previousMode": "unknown",
+                "mode": "unknown",
+                "changed": False,
+                "error": str(e),
+            })
+    report = {
+        "checkedAt": int(time.time()),
+        "files": checked,
+        "changedFiles": changed,
+    }
+    if record_report:
+        _PERMISSION_HARDENING_REPORT = report
+    return report
+
+
+_harden_token_permissions = _harden_secret_permissions
+
+
+def _get_security_status(cfg=None):
+    c = cfg if isinstance(cfg, dict) else load_config()
+    rep = _PERMISSION_HARDENING_REPORT if isinstance(_PERMISSION_HARDENING_REPORT, dict) else {"files": [], "changedFiles": []}
+    return {
+        "sessionTokenActive": bool(SESSION_TOKEN),
+        "runtimeTokenPath": _RUNTIME_TOKEN_PATH or _runtime_token_path(),
+        "secretFiles": list(rep.get("files") or []),
+        "changedFiles": list(rep.get("changedFiles") or []),
+        "checkedCount": len(rep.get("files") or []),
+        "protectedCount": len(rep.get("files") or []),
+        "changedCount": len(rep.get("changedFiles") or []),
+        "sgdb": _sgdb_key_status(c),
+    }
+
+
+def _rewrite_legacy_paths_in_obj(obj, legacy_root, new_root):
+    """Rewrite stored ~/.config/custom-launcher/... paths when the copied file exists in ~/.config/buildslate-de/."""
+    prefix = legacy_root.rstrip("/") + os.sep
+    if isinstance(obj, str):
+        if obj.startswith(prefix):
+            cand = os.path.join(new_root, obj[len(prefix):])
+            if os.path.exists(cand):
+                return cand
+        return obj
+    if isinstance(obj, list):
+        return [_rewrite_legacy_paths_in_obj(x, legacy_root, new_root) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _rewrite_legacy_paths_in_obj(v, legacy_root, new_root) for k, v in obj.items()}
+    return obj
+
+
+def _copy_missing_tree(src_root, dst_root):
+    """Copy files from legacy config folder into new config folder without overwriting existing files."""
+    copied = 0
+    for cur_dir, dirnames, filenames in os.walk(src_root):
+        rel_dir = os.path.relpath(cur_dir, src_root)
+        # Skip heavy transient browser caches so first-start migration stays instant
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in _MIGRATION_SKIP_DIRS and not os.path.islink(os.path.join(cur_dir, d))
+        ]
+        target_dir = dst_root if rel_dir == "." else os.path.join(dst_root, rel_dir)
+        os.makedirs(target_dir, exist_ok=True)
+        for fn in filenames:
+            if fn in _MIGRATION_SKIP_FILES or fn.endswith(".tmp"):
+                continue
+            src_f = os.path.join(cur_dir, fn)
+            dst_f = os.path.join(target_dir, fn)
+            if os.path.islink(src_f) or not os.path.isfile(src_f):
+                continue
+            if os.path.exists(dst_f):
+                continue
+            try:
+                shutil.copy2(src_f, dst_f)
+                copied += 1
+            except Exception:
+                pass
+    return copied
+
+
+def _migrate_legacy_config_dir():
+    """One-time copy-only migration from ~/.config/custom-launcher/ to ~/.config/buildslate-de/."""
+    try:
+        leg = os.path.abspath(LEGACY_CONFIG_DIR)
+        cur = os.path.abspath(CONFIG_DIR)
+        if leg == cur or not os.path.isdir(leg):
+            return None
+        if os.path.isfile(MIGRATION_RECEIPT_FILE):
+            return None
+        os.makedirs(cur, exist_ok=True)
+        had_cfg_before = os.path.isfile(CONFIG_FILE)
+        copied = _copy_missing_tree(leg, cur)
+        # Update any embedded ~/.config/custom-launcher/ file paths inside the freshly copied config.json
+        if not had_cfg_before and os.path.isfile(CONFIG_FILE):
+            try:
+                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                    parsed = json.load(f)
+                if isinstance(parsed, dict):
+                    rewritten = _rewrite_legacy_paths_in_obj(parsed, leg, cur)
+                    if rewritten != parsed:
+                        tmp = CONFIG_FILE + ".migrate.tmp"
+                        with open(tmp, "w", encoding="utf-8") as f:
+                            json.dump(rewritten, f, indent=2)
+                        os.replace(tmp, CONFIG_FILE)
+            except Exception:
+                pass
+        _harden_token_permissions()
+        receipt = {
+            "migratedAt": int(time.time()),
+            "fromDir": LEGACY_CONFIG_DIR,
+            "toDir": CONFIG_DIR,
+            "copiedFiles": copied,
+            "noticeSeen": False,
+        }
+        tmp_r = MIGRATION_RECEIPT_FILE + ".tmp"
+        with open(tmp_r, "w", encoding="utf-8") as f:
+            json.dump(receipt, f, indent=2)
+        os.replace(tmp_r, MIGRATION_RECEIPT_FILE)
+        return receipt
+    except Exception as e:
+        log("Warning: legacy settings copy migration hit an error:", e)
+        return None
+
+
+def _read_migration_receipt():
+    try:
+        if os.path.isfile(MIGRATION_RECEIPT_FILE):
+            with open(MIGRATION_RECEIPT_FILE, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                return d
+    except Exception:
+        pass
+    return None
+
+
+def _ack_config_notices():
+    global _CONFIG_RECOVERY_NOTICE
+    if isinstance(_CONFIG_RECOVERY_NOTICE, dict):
+        _CONFIG_RECOVERY_NOTICE["noticeSeen"] = True
+    rec = _read_migration_receipt()
+    if isinstance(rec, dict) and not rec.get("noticeSeen"):
+        rec["noticeSeen"] = True
+        try:
+            tmp_r = MIGRATION_RECEIPT_FILE + ".tmp"
+            with open(tmp_r, "w", encoding="utf-8") as f:
+                json.dump(rec, f, indent=2)
+            os.replace(tmp_r, MIGRATION_RECEIPT_FILE)
+        except Exception:
+            pass
+
+
+def _parse_config_bytes(raw_bytes):
+    d = json.loads(raw_bytes.decode("utf-8"))
+    if not isinstance(d, dict):
+        raise ValueError("config.json must contain a JSON object")
+    return d
+
+
+def _format_backup_label(kind, ts):
+    kind_title = {
+        "manual": "Manual",
+        "auto": "Auto",
+        "pre-restore": "Pre-Restore",
+        "legacy": "Old Folder Backup",
+    }.get(kind, "Backup")
+    try:
+        when = time.strftime("%b %d, %I:%M:%S %p", time.localtime(ts))
+    except Exception:
+        when = str(int(ts or 0))
+    return "%s · %s" % (kind_title, when)
+
+
+def _prune_config_backups(kind, keep_limit):
+    if not os.path.isdir(BACKUPS_DIR):
+        return
+    prefix = kind + "-"
+    entries = []
+    for fn in os.listdir(BACKUPS_DIR):
+        if fn.startswith(prefix) and fn.endswith(".json"):
+            fp = os.path.join(BACKUPS_DIR, fn)
+            if os.path.isfile(fp):
+                try:
+                    entries.append((os.path.getmtime(fp), fn, fp))
+                except OSError:
+                    pass
+    entries.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    for _, _, old_fp in entries[keep_limit:]:
+        try:
+            os.unlink(old_fp)
+        except OSError:
+            pass
+
+
+def _create_config_backup(kind="auto", skip_if_identical=True):
+    """Save a validated backup copy of the current config.json into ~/.config/buildslate-de/backups/."""
+    if kind not in ("auto", "manual", "pre-restore"):
+        kind = "manual"
+    if not os.path.isfile(CONFIG_FILE):
+        return None
+    try:
+        with open(CONFIG_FILE, "rb") as f:
+            raw = f.read()
+        _parse_config_bytes(raw)
+    except Exception:
+        return None
+
+    os.makedirs(BACKUPS_DIR, exist_ok=True)
+    if skip_if_identical and kind == "auto":
+        cur_sha = hashlib.sha256(raw).hexdigest()
+        existing = []
+        for fn in os.listdir(BACKUPS_DIR):
+            if fn.startswith("auto-") and fn.endswith(".json"):
+                fp = os.path.join(BACKUPS_DIR, fn)
+                if os.path.isfile(fp):
+                    try:
+                        existing.append((os.path.getmtime(fp), fn, fp))
+                    except OSError:
+                        pass
+        if existing:
+            existing.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            try:
+                with open(existing[0][2], "rb") as ef:
+                    if hashlib.sha256(ef.read()).hexdigest() == cur_sha:
+                        return None
+            except OSError:
+                pass
+
+    now = time.time()
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+    name = "%s-%s.json" % (kind, stamp)
+    dest = os.path.join(BACKUPS_DIR, name)
+    idx = 1
+    while os.path.exists(dest) and idx < 100:
+        name = "%s-%s-%02d.json" % (kind, stamp, idx)
+        dest = os.path.join(BACKUPS_DIR, name)
+        idx += 1
+
+    _write_private_bytes_atomic(dest, raw)
+
+    limit = {
+        "auto": MAX_AUTO_BACKUPS,
+        "manual": MAX_MANUAL_BACKUPS,
+        "pre-restore": MAX_PRERESTORE_BACKUPS,
+    }[kind]
+    _prune_config_backups(kind, limit)
+    return {
+        "id": name,
+        "kind": kind,
+        "timestamp": int(now),
+        "sizeBytes": len(raw),
+        "label": _format_backup_label(kind, now),
+    }
+
+
+def _list_config_backups():
+    backups = []
+    if os.path.isdir(BACKUPS_DIR):
+        for fn in os.listdir(BACKUPS_DIR):
+            if not fn.endswith(".json") or fn.endswith(".tmp"):
+                continue
+            fp = os.path.join(BACKUPS_DIR, fn)
+            if not os.path.isfile(fp):
+                continue
+            if fn.startswith("manual-"):
+                kind = "manual"
+            elif fn.startswith("pre-restore-"):
+                kind = "pre-restore"
+            elif fn.startswith("auto-"):
+                kind = "auto"
+            else:
+                continue
+            try:
+                st = os.stat(fp)
+                ts = int(st.st_mtime)
+                backups.append({
+                    "id": fn,
+                    "kind": kind,
+                    "timestamp": ts,
+                    "sizeBytes": int(st.st_size),
+                    "label": _format_backup_label(kind, ts),
+                })
+            except OSError:
+                pass
+    backups.sort(key=lambda b: (b["timestamp"], b["id"]), reverse=True)
+
+    legacy_cfg = os.path.join(LEGACY_CONFIG_DIR, "config.json")
+    legacy_exists = os.path.isfile(legacy_cfg)
+    if legacy_exists and os.path.abspath(LEGACY_CONFIG_DIR) != os.path.abspath(CONFIG_DIR):
+        try:
+            st = os.stat(legacy_cfg)
+            ts = int(st.st_mtime)
+            backups.append({
+                "id": "legacy",
+                "kind": "legacy",
+                "timestamp": ts,
+                "sizeBytes": int(st.st_size),
+                "label": _format_backup_label("legacy", ts),
+            })
+        except OSError:
+            pass
+
+    rec = _read_migration_receipt()
+    mig_notice = rec if (isinstance(rec, dict) and not rec.get("noticeSeen")) else None
+    recov_notice = _CONFIG_RECOVERY_NOTICE if (isinstance(_CONFIG_RECOVERY_NOTICE, dict) and not _CONFIG_RECOVERY_NOTICE.get("noticeSeen")) else None
+    return {
+        "ok": True,
+        "configDir": CONFIG_DIR,
+        "backupsDir": BACKUPS_DIR,
+        "legacyDir": LEGACY_CONFIG_DIR,
+        "legacyExists": os.path.isdir(LEGACY_CONFIG_DIR),
+        "maxAutoBackups": MAX_AUTO_BACKUPS,
+        "backups": backups,
+        "notices": {
+            "migration": mig_notice,
+            "recovery": recov_notice,
+        },
+    }
+
+
+def _recover_corrupt_config(err):
+    """Quarantine a corrupted config.json and auto-restore the newest valid backup."""
+    global _CONFIG_RECOVERY_NOTICE
+    corrupt_name = ""
+    if os.path.isfile(CONFIG_FILE):
+        corrupt_name = "config.json.corrupt-" + time.strftime("%Y%m%d-%H%M%S")
+        try:
+            os.replace(CONFIG_FILE, os.path.join(CONFIG_DIR, corrupt_name))
+        except OSError:
+            corrupt_name = ""
+
+    candidates = []
+    if os.path.isdir(BACKUPS_DIR):
+        for fn in os.listdir(BACKUPS_DIR):
+            if fn.endswith(".json") and not fn.endswith(".tmp"):
+                fp = os.path.join(BACKUPS_DIR, fn)
+                if os.path.isfile(fp):
+                    try:
+                        candidates.append((os.path.getmtime(fp), fn, fp))
+                    except OSError:
+                        pass
+        candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+
+    legacy_cfg = os.path.join(LEGACY_CONFIG_DIR, "config.json")
+    if os.path.isfile(legacy_cfg) and os.path.abspath(LEGACY_CONFIG_DIR) != os.path.abspath(CONFIG_DIR):
+        candidates.append((0, "custom-launcher/config.json", legacy_cfg))
+
+    for _, label_id, cand_path in candidates:
+        try:
+            with open(cand_path, "rb") as f:
+                raw = f.read()
+            parsed = _parse_config_bytes(raw)
+            _write_private_bytes_atomic(CONFIG_FILE, raw)
+            _CONFIG_RECOVERY_NOTICE = {
+                "recovered": True,
+                "source": label_id,
+                "corruptCopy": corrupt_name,
+                "timestamp": int(time.time()),
+                "noticeSeen": False,
+            }
+            log("Auto-recovered corrupted config.json from backup:", label_id, "(error was:", err, ")")
+            return parsed
+        except Exception:
+            continue
+    return None
+
+
+def _restore_config_backup(backup_id):
+    """Validate and atomically restore a selected backup into config.json (saving a pre-restore copy first)."""
+    bid = str(backup_id or "").strip()
+    if not bid:
+        return False, "No backup selected.", None
+    if bid == "legacy":
+        src_path = os.path.join(LEGACY_CONFIG_DIR, "config.json")
+        if not os.path.isfile(src_path):
+            return False, "No legacy backup found in ~/.config/custom-launcher/config.json.", None
+        kind = "legacy"
+    else:
+        if not re.match(r"^(?:auto|manual|pre-restore)-[0-9]{8}-[0-9]{6}(?:-[0-9]{2})?\.json$", bid):
+            return False, "Invalid backup identifier.", None
+        src_path = os.path.join(BACKUPS_DIR, bid)
+        if not os.path.isfile(src_path):
+            return False, "Selected backup file no longer exists.", None
+        kind = bid.split("-", 1)[0]
+
+    try:
+        with open(src_path, "rb") as f:
+            raw = f.read()
+        parsed = _parse_config_bytes(raw)
+    except Exception as e:
+        return False, "Backup file is damaged and cannot be restored (%s)." % e, None
+
+    if bid == "legacy":
+        parsed = _rewrite_legacy_paths_in_obj(parsed, os.path.abspath(LEGACY_CONFIG_DIR), os.path.abspath(CONFIG_DIR))
+        raw = json.dumps(parsed, indent=2).encode("utf-8")
+
+    with _cfg_lock:
+        _create_config_backup("pre-restore", skip_if_identical=False)
+        _write_private_bytes_atomic(CONFIG_FILE, raw)
+
+    ts = int(os.path.getmtime(src_path))
+    label = _format_backup_label(kind, ts)
+    return True, "Restored settings backup (%s)." % label, {
+        "restoredId": bid,
+        "label": label,
+        "ui": parsed.get("ui") if isinstance(parsed.get("ui"), dict) else {},
+    }
 
 
 def read_user_config(strict=False):
     try:
-        with open(CONFIG_FILE) as f:
-            d = json.load(f)
-        if not isinstance(d, dict):
-            raise ValueError("config.json must contain an object")
-        return d
+        with open(CONFIG_FILE, "rb") as f:
+            return _parse_config_bytes(f.read())
     except FileNotFoundError:
         return {}
     except Exception as e:
+        recovered = _recover_corrupt_config(e)
+        if isinstance(recovered, dict):
+            return recovered
         if strict:
-            raise ValueError("config.json has a mistake (%s). Fix it or delete it." % e)
+            raise ValueError("config.json has a mistake (%s) and no valid backup was available." % e)
         log("Could not read config.json:", e)
         return {}
 
@@ -237,10 +834,17 @@ def update_user_config(fn):
         d = read_user_config(strict=True)
         fn(d)
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        tmp = CONFIG_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=2)
-        os.replace(tmp, CONFIG_FILE)
+        new_raw = json.dumps(d, indent=2).encode("utf-8")
+        # Keep rotating automatic backup of existing valid config.json before overwriting
+        if os.path.isfile(CONFIG_FILE):
+            try:
+                with open(CONFIG_FILE, "rb") as cur_f:
+                    cur_raw = cur_f.read()
+                if cur_raw != new_raw:
+                    _create_config_backup("auto", skip_if_identical=True)
+            except OSError:
+                pass
+        _write_private_bytes_atomic(CONFIG_FILE, new_raw)
 
 
 def load_config():
@@ -248,8 +852,7 @@ def load_config():
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
         if not os.path.exists(CONFIG_FILE):
-            with open(CONFIG_FILE, "w") as f:
-                json.dump(DEFAULT_CONFIG, f, indent=2)
+            _write_private_json_atomic(CONFIG_FILE, DEFAULT_CONFIG)
         cfg.update(read_user_config())
     except Exception as e:
         log("Could not prepare config, using defaults:", e)
@@ -1550,11 +2153,26 @@ def find_media(item, root, cfg=None):
 
 
 # ---------------------------------------------------------------- SteamGridDB & Online Metadata
+SGDB_NO_KEY_ERROR = "No SteamGridDB API key set. Paste your own free key in Settings → Libraries → SteamGridDB API Key."
+
+
 def get_sgdb_key(cfg=None):
-    k = os.environ.get("STEAMGRIDDB_API_KEY") or ""
+    k = (os.environ.get("STEAMGRIDDB_API_KEY") or "").strip()
     if not k and isinstance(cfg, dict):
         k = str(cfg.get("steamgriddb_api_key") or "").strip()
-    return k or SGDB_DEFAULT_KEY
+    return k
+
+
+def _sgdb_key_status(cfg=None):
+    env_k = (os.environ.get("STEAMGRIDDB_API_KEY") or "").strip()
+    cfg_k = str(cfg.get("steamgriddb_api_key") or "").strip() if isinstance(cfg, dict) else ""
+    active = env_k or cfg_k
+    masked = ("••••" + active[-4:]) if len(active) >= 4 else ("••••" if active else "")
+    return {
+        "configured": bool(active),
+        "masked": masked,
+        "source": "env" if env_k else ("config" if cfg_k else "none"),
+    }
 
 
 def _http_get_json(url, headers=None, timeout=8):
@@ -1576,6 +2194,8 @@ def sgdb_search(query, cfg=None):
     if not q:
         return []
     key = get_sgdb_key(cfg)
+    if not key:
+        return []
     encoded = urllib.parse.quote(q)
     try:
         j = _http_get_json(
@@ -1616,6 +2236,8 @@ def _asset_is_video(a):
 
 def sgdb_assets(sgdb_game_id, kind="grid", cfg=None, types="all", dimensions=""):
     key = get_sgdb_key(cfg)
+    if not key:
+        return []
     endpoint_map = {"grid": "grids", "hero": "heroes", "logo": "logos"}
     ep = endpoint_map.get(kind, "grids")
     params = ["nsfw=false", "humor=any"]
@@ -2392,14 +3014,15 @@ def fetch_online_game_info(item, cfg=None):
     # Never replace or flash existing grid/hero/logo artwork once present
     needs = [k for k in ("grid", "hero", "logo") if k not in files]
 
-    if needs and title and not info_data.get("sgdbChecked"):
+    sgdb_key = get_sgdb_key(cfg)
+    if needs and title and sgdb_key and not info_data.get("sgdbChecked"):
         info_data["sgdbChecked"] = True
         sgdb_id = info_data.get("sgdbId")
         if not sgdb_id and appid:
             try:
                 g = _http_get_json(
                     "%s/games/steam/%d" % (SGDB_BASE, int(appid)),
-                    headers={"Authorization": "Bearer " + get_sgdb_key(cfg)},
+                    headers={"Authorization": "Bearer " + sgdb_key},
                     timeout=6,
                 )
                 if g.get("success") and isinstance(g.get("data"), dict):
@@ -7649,9 +8272,16 @@ def _de_write_session_conf(patch):
             cur[k] = re.sub(r"[^A-Za-z0-9._-]+", "", str(v))[:32]
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        with open(_DE_CONF_FILE, "w", encoding="utf-8") as f:
+        tmp = _DE_CONF_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             for k, v in cur.items():
                 f.write("%s=%s\n" % (k, v))
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, _DE_CONF_FILE)
     except Exception as e:
         log("Failed writing de-session.conf:", e)
     return cur
@@ -7745,6 +8375,7 @@ def _desktop_session_info():
         pass
     with _DE_NOTIF_LOCK:
         unread = sum(1 for n in _DE_NOTIFICATIONS if not n.get("read"))
+    inst_info = _resolve_install_info()
     return {
         "ok": True,
         "version": VERSION,
@@ -7772,6 +8403,17 @@ def _desktop_session_info():
         "unreadNotifications": unread,
         "openWindowCount": len(_desktop_windows_list()),
         "powerProfile": _desktop_power_profile(),
+        "installType": inst_info["installType"],
+        "installLabel": inst_info["installLabel"],
+        "installDir": inst_info["installDir"],
+        "installedVersion": inst_info["installedVersion"],
+        "runningVersion": inst_info["runningVersion"],
+        "previousDir": inst_info["previousDir"],
+        "previousVersion": inst_info["previousVersion"],
+        "canRollback": inst_info["canRollback"],
+        "needsElevation": inst_info["needsElevation"],
+        "isRecoveryBoot": inst_info["isRecoveryBoot"],
+        "security": _get_security_status(cfg),
     }
 
 
@@ -7795,8 +8437,20 @@ _DE_UPDATE_STATE = {
     "error": "",
     "latestVersion": "v" + VERSION,
     "assetUrl": "",
+    "checksumUrl": "",
+    "checksumStatus": "",
+    "computedSha256": "",
+    "expectedSha256": "",
+    "requiresChecksumConfirm": False,
     "shouldReloadShell": False,
 }
+
+_ALLOWED_UPDATE_URL_PREFIXES = (
+    "https://github.com/",
+    "https://objects.githubusercontent.com/",
+    "https://release-assets.githubusercontent.com/",
+    "https://codeload.github.com/",
+)
 
 
 def _pick_update_release_asset(assets, fallback_url):
@@ -7818,6 +8472,144 @@ def _pick_update_release_asset(assets, fallback_url):
     return fallback_url
 
 
+def _pick_update_checksum_asset(assets, asset_url=""):
+    if not isinstance(assets, list):
+        return "", ""
+    target_base = os.path.basename(urlparse(asset_url).path).lower() if asset_url else ""
+    exact_names = {target_base + ".sha256", target_base + ".sha256sum"} if target_base else set()
+    for a in assets:
+        if not isinstance(a, dict):
+            continue
+        raw_name = str(a.get("name") or "").strip()
+        name = raw_name.lower()
+        dl = str(a.get("browser_download_url") or "").strip()
+        if dl and name in exact_names:
+            return dl, raw_name
+    for a in assets:
+        if not isinstance(a, dict):
+            continue
+        raw_name = str(a.get("name") or "").strip()
+        name = raw_name.lower()
+        dl = str(a.get("browser_download_url") or "").strip()
+        if dl and (name.endswith(".sha256") or name.endswith(".sha256sum") or name in ("sha256sums", "sha256sums.txt")):
+            return dl, raw_name
+    return "", ""
+
+
+def _parse_sha256_text(text, asset_filename=""):
+    raw = str(text or "")
+    target_base = os.path.basename(str(asset_filename or "")).lower()
+    candidates = []
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = re.match(r"^([0-9a-fA-F]{64})(?:\s+\*?(.+))?$", s)
+        if not m:
+            continue
+        digest = m.group(1).lower()
+        fname = os.path.basename((m.group(2) or "").strip()).lower()
+        candidates.append((digest, fname))
+    if not candidates:
+        return ""
+    if target_base:
+        for digest, fname in candidates:
+            if fname == target_base:
+                return digest
+    if len(candidates) == 1:
+        return candidates[0][0]
+    for digest, fname in candidates:
+        if fname.endswith(".tar.gz"):
+            return digest
+    return ""
+
+
+def _compute_file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def _verify_update_archive_sha256(archive_path, asset_url="", checksum_url="", allow_unverified=False, confirmed_sha256="", fetch_text_fn=None):
+    """Verify downloaded update archive against a SHA-256 checksum file before extraction or root install."""
+    actual = _compute_file_sha256(archive_path)
+    asset_name = os.path.basename(urlparse(asset_url).path) if asset_url else ""
+    expected = ""
+    checksum_fetch_err = ""
+
+    if checksum_url:
+        try:
+            if fetch_text_fn is not None:
+                raw_txt = fetch_text_fn(checksum_url)
+            else:
+                req = urllib.request.Request(checksum_url, headers={"User-Agent": "BuildSlateDE/" + VERSION})
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    raw_txt = resp.read(65536).decode("utf-8", "replace")
+            expected = _parse_sha256_text(raw_txt, asset_filename=asset_name)
+            if not expected:
+                checksum_fetch_err = "Checksum file did not contain a valid SHA-256 hash."
+        except Exception as e:
+            checksum_fetch_err = "Could not download SHA-256 checksum file (%s)." % e
+
+    if expected:
+        if hmac.compare_digest(actual, expected):
+            return {
+                "ok": True,
+                "status": "verified",
+                "computedSha256": actual,
+                "expectedSha256": expected,
+                "requiresConfirm": False,
+                "error": "",
+            }
+        return {
+            "ok": False,
+            "status": "mismatch",
+            "computedSha256": actual,
+            "expectedSha256": expected,
+            "requiresConfirm": False,
+            "error": (
+                "SHA-256 checksum mismatch! Expected %s… but downloaded %s…. "
+                "The downloaded update file was deleted and installation was aborted for your safety."
+                % (expected[:16], actual[:16])
+            ),
+        }
+
+    # No usable checksum found (older release or unreadable checksum file)
+    if allow_unverified:
+        if confirmed_sha256 and not hmac.compare_digest(actual, str(confirmed_sha256).strip().lower()):
+            return {
+                "ok": False,
+                "status": "mismatch",
+                "computedSha256": actual,
+                "expectedSha256": str(confirmed_sha256).strip().lower(),
+                "requiresConfirm": False,
+                "error": "Downloaded update file changed since confirmation — aborted for your safety.",
+            }
+        return {
+            "ok": True,
+            "status": "unverified_confirmed",
+            "computedSha256": actual,
+            "expectedSha256": "",
+            "requiresConfirm": False,
+            "error": "",
+        }
+
+    reason = checksum_fetch_err or "This release does not include a SHA-256 checksum file."
+    return {
+        "ok": False,
+        "status": "missing",
+        "computedSha256": actual,
+        "expectedSha256": "",
+        "requiresConfirm": True,
+        "error": "%s Installation was paused by default for your safety." % reason,
+    }
+
+
 def _desktop_check_update():
     cur_tag = "v" + VERSION
     latest = cur_tag
@@ -7826,6 +8618,8 @@ def _desktop_check_update():
     url = "https://github.com/LocalEClown/BuildSlateOS-rebuild"
     fallback_asset = "https://github.com/LocalEClown/BuildSlateOS-rebuild/archive/refs/heads/main.tar.gz"
     asset_url = fallback_asset
+    checksum_url = ""
+    checksum_name = ""
     try:
         req = urllib.request.Request(
             "https://api.github.com/repos/LocalEClown/BuildSlateOS-rebuild/releases/latest",
@@ -7842,7 +8636,9 @@ def _desktop_check_update():
                     body = str(data["body"])
                 if data.get("html_url"):
                     url = str(data["html_url"])
-                asset_url = _pick_update_release_asset(data.get("assets"), fallback_asset)
+                assets = data.get("assets")
+                asset_url = _pick_update_release_asset(assets, fallback_asset)
+                checksum_url, checksum_name = _pick_update_checksum_asset(assets, asset_url)
     except Exception:
         pass
     if _desktop_parse_semver(latest) < _desktop_parse_semver(cur_tag):
@@ -7858,6 +8654,9 @@ def _desktop_check_update():
         "releaseNotes": body,
         "htmlUrl": url,
         "assetUrl": asset_url,
+        "checksumUrl": checksum_url,
+        "checksumAssetName": checksum_name,
+        "hasChecksum": bool(checksum_url),
     }
 
 
@@ -7882,10 +8681,23 @@ def _find_extracted_de_dir(root_dir):
     return None
 
 
+_DE_RUNTIME_FILES = (
+    "launcher.py",
+    "index.html",
+    "styles.css",
+    "icon.svg",
+    "SETUP.txt",
+    "install-de.sh",
+    "install.py",
+    "Install Launcher",
+    "Install Desktop Environment",
+)
+
+
 def _copy_de_tree(src_dir, dst_dir):
     os.makedirs(os.path.join(dst_dir, "js"), exist_ok=True)
     os.makedirs(os.path.join(dst_dir, "session"), exist_ok=True)
-    for fn in ("launcher.py", "index.html", "styles.css", "icon.svg", "SETUP.txt", "install-de.sh"):
+    for fn in _DE_RUNTIME_FILES:
         sp = os.path.join(src_dir, fn)
         if os.path.isfile(sp):
             shutil.copy2(sp, os.path.join(dst_dir, fn))
@@ -7915,10 +8727,15 @@ def _chmod_de_tree_exec(target_dir):
     for rel in (
         "launcher.py",
         "install-de.sh",
+        "install.py",
+        "Install Launcher",
+        "Install Desktop Environment",
         "session/buildslate-de-session",
         "session/buildslate-de-inner",
         "session/buildslate-de-shell.py",
         "session/buildslate-de-overlay.py",
+        "session/buildslate-de-recovery.py",
+        "session/buildslate-de-app-runner",
     ):
         p = os.path.join(target_dir, rel)
         if os.path.isfile(p):
@@ -7928,9 +8745,154 @@ def _chmod_de_tree_exec(target_dir):
                 pass
 
 
-def _run_system_installer_elevated(installer_path):
-    os.chmod(installer_path, 0o755)
-    base_cmd = ["bash", installer_path, "--skip-deps"]
+def _state_dir():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state")
+    return os.path.join(base, "buildslate-de")
+
+
+def _pending_update_path():
+    return os.path.join(_state_dir(), "pending-update")
+
+
+def _write_pending_update_marker(install_dir, prev_dir, new_ver, prev_ver):
+    """Record a pending post-update boot check in ~/.local/state (never touches ~/.config)."""
+    try:
+        sdir = _state_dir()
+        os.makedirs(sdir, exist_ok=True)
+        marker = _pending_update_path()
+        tmp = marker + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(
+                "install_dir=%s\nprev_dir=%s\nnew_version=%s\nprev_version=%s\ntimestamp=%d\n"
+                % (install_dir, prev_dir, new_ver or "", prev_ver or "", int(time.time()))
+            )
+        os.replace(tmp, marker)
+    except Exception as e:
+        log("Warning: could not write pending-update marker:", e)
+
+
+def _clear_pending_update_marker():
+    try:
+        mp = _pending_update_path()
+        if os.path.isfile(mp):
+            os.unlink(mp)
+    except Exception:
+        pass
+
+
+def _backup_user_de_tree(src_dir, prev_dir):
+    """Safely snapshot BuildSlateDE runtime files to <dir>.prev without touching steamcmd/ or ~/.config."""
+    if not os.path.isfile(os.path.join(src_dir, "launcher.py")):
+        return False
+    tmp_dir = prev_dir + ".tmp.%d" % os.getpid()
+    try:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        os.makedirs(tmp_dir, exist_ok=True)
+        _copy_de_tree(src_dir, tmp_dir)
+        _chmod_de_tree_exec(tmp_dir)
+        old_tmp = prev_dir + ".old.%d" % os.getpid()
+        shutil.rmtree(old_tmp, ignore_errors=True)
+        if os.path.exists(prev_dir):
+            os.replace(prev_dir, old_tmp)
+        os.replace(tmp_dir, prev_dir)
+        shutil.rmtree(old_tmp, ignore_errors=True)
+        return True
+    except Exception as e:
+        log("Warning: failed to back up previous version to %s: %s" % (prev_dir, e))
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return False
+
+
+def _swap_user_de_tree(active_dir, prev_dir):
+    """Swap runtime files between ~/.local/share/buildslate-de and .prev while keeping steamcmd/ untouched."""
+    if not os.path.isfile(os.path.join(prev_dir, "launcher.py")):
+        return False, "No previous version found in %s." % prev_dir
+    stage_old = active_dir + ".swap-cur.%d" % os.getpid()
+    stage_new = active_dir + ".swap-prev.%d" % os.getpid()
+    try:
+        shutil.rmtree(stage_old, ignore_errors=True)
+        shutil.rmtree(stage_new, ignore_errors=True)
+        os.makedirs(stage_old, exist_ok=True)
+        os.makedirs(stage_new, exist_ok=True)
+        if os.path.isfile(os.path.join(active_dir, "launcher.py")):
+            _copy_de_tree(active_dir, stage_old)
+            _chmod_de_tree_exec(stage_old)
+        _copy_de_tree(prev_dir, stage_new)
+        _chmod_de_tree_exec(stage_new)
+        # Apply restored version into active_dir (preserves steamcmd/ or any non-runtime subdirectories)
+        _copy_de_tree(stage_new, active_dir)
+        _chmod_de_tree_exec(active_dir)
+        # Store previous active version into prev_dir so rollback is reversible
+        if os.path.isfile(os.path.join(stage_old, "launcher.py")):
+            old_prev = prev_dir + ".old.%d" % os.getpid()
+            shutil.rmtree(old_prev, ignore_errors=True)
+            if os.path.exists(prev_dir):
+                os.replace(prev_dir, old_prev)
+            os.replace(stage_old, prev_dir)
+            shutil.rmtree(old_prev, ignore_errors=True)
+        shutil.rmtree(stage_new, ignore_errors=True)
+        return True, ""
+    except Exception as e:
+        shutil.rmtree(stage_old, ignore_errors=True)
+        shutil.rmtree(stage_new, ignore_errors=True)
+        return False, "Failed to swap app-mode version: %s" % e
+
+
+def _resolve_install_info():
+    """Identify whether BuildSlateDE is running from the System install, App-mode install, or recovery boot."""
+    norm_app = os.path.abspath(APP_DIR).rstrip("/")
+    user_app_dir = os.path.abspath(os.path.join(HOME, ".local", "share", "buildslate-de")).rstrip("/")
+    sys_app_dir = "/opt/buildslate-de"
+    recovery_flag = os.environ.get("BUILDSLATE_DE_RECOVERY_BOOT") == "1"
+    primary_override = (os.environ.get("BUILDSLATE_DE_PRIMARY_DIR") or "").strip().rstrip("/")
+
+    if norm_app.endswith(".prev"):
+        recovery_flag = True
+        install_dir = primary_override or norm_app[:-5]
+        prev_dir = norm_app
+    else:
+        install_dir = primary_override if (recovery_flag and primary_override) else norm_app
+        prev_dir = install_dir + ".prev"
+
+    if install_dir == sys_app_dir:
+        install_type = "system"
+        install_label = "System Install (/opt/buildslate-de)"
+    elif install_dir == user_app_dir:
+        install_type = "app"
+        install_label = "App-Mode Install (~/.local/share/buildslate-de)"
+    else:
+        install_type = "custom"
+        install_label = "Local Folder (%s)" % install_dir
+
+    prev_launcher = os.path.join(prev_dir, "launcher.py")
+    prev_ver = _read_launcher_version(prev_launcher) if os.path.isfile(prev_launcher) else ""
+    active_launcher = os.path.join(install_dir, "launcher.py")
+    active_ver = _read_launcher_version(active_launcher) if os.path.isfile(active_launcher) else VERSION
+
+    # In recovery boot, we are already executing prev_dir, while install_dir holds the broken update.
+    # Rolling back permanently swaps prev_dir into install_dir.
+    return {
+        "installType": install_type,
+        "installLabel": install_label,
+        "installDir": install_dir,
+        "activeDir": norm_app,
+        "installedVersion": active_ver or VERSION,
+        "runningVersion": VERSION,
+        "previousDir": prev_dir,
+        "previousVersion": prev_ver,
+        "canRollback": bool(prev_ver),
+        "needsElevation": bool(install_type == "system" or not os.access(install_dir, os.W_OK)),
+        "isRecoveryBoot": bool(recovery_flag),
+    }
+
+
+def _run_system_installer_elevated(installer_path, extra_args=None, title_label="BuildSlateDE Update"):
+    try:
+        os.chmod(installer_path, 0o755)
+    except Exception:
+        pass
+    args = list(extra_args) if extra_args is not None else ["--skip-deps"]
+    base_cmd = ["bash", installer_path] + args
 
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         res = subprocess.run(base_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
@@ -7971,7 +8933,7 @@ def _run_system_installer_elevated(installer_path):
             pk_msg = (r_pk.stderr or r_pk.stdout or "").strip()
             last_err = pk_msg.splitlines()[-1] if pk_msg else ("pkexec failed (%s)" % r_pk.returncode)
             # Explicit user cancel from Polkit (126) -> don't prompt a second time via kdialog/zenity
-            if r_pk.returncode == 126 and "dismiss" in pk_msg.lower():
+            if r_pk.returncode == 126 and ("dismiss" in pk_msg.lower() or "cancel" in pk_msg.lower() or not pk_msg):
                 return False, "Authentication cancelled"
         except Exception as e:
             last_err = str(e)
@@ -7980,9 +8942,9 @@ def _run_system_installer_elevated(installer_path):
     if shutil.which("sudo") and has_display:
         askpass_helper = None
         if shutil.which("kdialog"):
-            askpass_helper = 'exec kdialog --title "BuildSlateDE Update" --password "Administrator password required to install BuildSlateDE update:"'
+            askpass_helper = 'exec kdialog --title "%s" --password "Administrator password required for %s:"' % (title_label, title_label)
         elif shutil.which("zenity"):
-            askpass_helper = 'exec zenity --password --title="BuildSlateDE System Update"'
+            askpass_helper = 'exec zenity --password --title="%s"' % title_label
         if askpass_helper:
             ask_fd, ask_path = tempfile.mkstemp(prefix="bsde-askpass-", suffix=".sh")
             try:
@@ -8011,7 +8973,83 @@ def _run_system_installer_elevated(installer_path):
                 except Exception:
                     pass
 
-    return False, (last_err or "Administrator permission required to update /opt/buildslate-de")
+    return False, (last_err or "Administrator permission required to modify /opt/buildslate-de")
+
+
+def _desktop_apply_rollback(req_body=None):
+    """Roll back the active BuildSlateDE install (System or App-mode) to its .prev folder without touching ~/.config."""
+    body = req_body if isinstance(req_body, dict) else {}
+    if body.get("confirmed") is not True:
+        return 400, {"ok": False, "requiresConfirm": True, "error": "Confirmation required to roll back BuildSlateDE."}
+
+    info = _resolve_install_info()
+    if not info.get("canRollback"):
+        return 400, {"ok": False, "error": "No previous version is saved in %s yet." % info.get("previousDir")}
+
+    install_dir = info["installDir"]
+    prev_dir = info["previousDir"]
+    target_ver = info["previousVersion"]
+    install_type = info["installType"]
+
+    if DRY_LAUNCH:
+        return 200, {
+            "ok": True,
+            "message": "Dry-run rollback to v%s (%s)" % (target_ver, info["installLabel"]),
+            "restoredVersion": target_ver,
+            "shouldReloadShell": False,
+        }
+
+    if install_type == "system" or not os.access(install_dir, os.W_OK):
+        # Find install-de.sh (prefer active install, fall back to .prev)
+        installer_path = ""
+        for cand in (
+            os.path.join(install_dir, "install-de.sh"),
+            os.path.join(prev_dir, "install-de.sh"),
+            os.path.join(APP_DIR, "install-de.sh"),
+        ):
+            if os.path.isfile(cand):
+                installer_path = cand
+                break
+        if not installer_path:
+            return 500, {"ok": False, "error": "Could not find install-de.sh to perform system rollback."}
+        ok_sys, sys_err = _run_system_installer_elevated(
+            installer_path,
+            extra_args=["--rollback"],
+            title_label="BuildSlateDE Rollback",
+        )
+        if not ok_sys:
+            return 403 if "cancel" in sys_err.lower() else 500, {"ok": False, "error": sys_err}
+    else:
+        ok_usr, usr_err = _swap_user_de_tree(install_dir, prev_dir)
+        if not ok_usr:
+            return 500, {"ok": False, "error": usr_err}
+
+    _clear_pending_update_marker()
+    restored_ver = _read_launcher_version(os.path.join(install_dir, "launcher.py")) or target_ver
+    in_de_session = (
+        os.environ.get("BUILDSLATE_DE_SESSION") == "1"
+        or os.environ.get("COUCH_DE_SESSION") == "1"
+    )
+    action_mode = "logout" if in_de_session else "restart"
+    msg = (
+        "Rolled back to v%s! Logging out so the restored session can start…" % restored_ver
+        if in_de_session
+        else "Rolled back to v%s! Restarting BuildSlateDE shell…" % restored_ver
+    )
+    _de_push_notification("System Rollback", "BuildSlateDE v%s Restored" % restored_ver, msg)
+
+    def _delayed_restart():
+        time.sleep(1.0)
+        _perform_power_action(action_mode)
+    threading.Thread(target=_delayed_restart, daemon=True).start()
+
+    return 200, {
+        "ok": True,
+        "restoredVersion": restored_ver,
+        "installType": install_type,
+        "message": msg,
+        "shouldReloadShell": not in_de_session,
+    }
 
 
 def _desktop_apply_update(req_body=None):
@@ -8023,8 +9061,14 @@ def _desktop_apply_update(req_body=None):
     info = _desktop_check_update()
     target_version = str(body.get("latestVersion") or info.get("latestVersion") or ("v" + VERSION))
     asset_url = str(body.get("assetUrl") or info.get("assetUrl") or "https://github.com/LocalEClown/BuildSlateOS-rebuild/archive/refs/heads/main.tar.gz").strip()
-    if not asset_url.startswith(("https://github.com/", "https://objects.githubusercontent.com/", "https://release-assets.githubusercontent.com/", "https://codeload.github.com/")):
+    if not asset_url.startswith(_ALLOWED_UPDATE_URL_PREFIXES):
         asset_url = "https://github.com/LocalEClown/BuildSlateOS-rebuild/archive/refs/heads/main.tar.gz"
+
+    checksum_url = str(body.get("checksumUrl") or info.get("checksumUrl") or "").strip()
+    if checksum_url and not checksum_url.startswith(_ALLOWED_UPDATE_URL_PREFIXES):
+        checksum_url = ""
+    allow_unverified = body.get("allowUnverified") is True
+    confirmed_sha256 = str(body.get("confirmedSha256") or "").strip().lower()
 
     _set_de_update_state(
         ok=True,
@@ -8038,6 +9082,11 @@ def _desktop_apply_update(req_body=None):
         error="",
         latestVersion=target_version,
         assetUrl=asset_url,
+        checksumUrl=checksum_url,
+        checksumStatus="pending",
+        computedSha256="",
+        expectedSha256="",
+        requiresChecksumConfirm=False,
         shouldReloadShell=False,
     )
 
@@ -8064,8 +9113,8 @@ def _desktop_apply_update(req_body=None):
                     out_f.write(chunk)
                     downloaded += len(chunk)
                     if total_bytes > 0:
-                        pct = 10 + int((downloaded / float(total_bytes)) * 48.0)
-                        pct = max(10, min(58, pct))
+                        pct = 10 + int((downloaded / float(total_bytes)) * 45.0)
+                        pct = max(10, min(55, pct))
                         if pct >= last_pct + 3 or downloaded >= total_bytes:
                             last_pct = pct
                             mb_done = downloaded / (1024.0 * 1024.0)
@@ -8079,7 +9128,7 @@ def _desktop_apply_update(req_body=None):
                                 message="Downloading %s… %d%% (%.1f / %.1f MB)" % (target_version, pct, mb_done, mb_tot),
                             )
                     else:
-                        pct = min(56, 12 + int(downloaded / (384 * 1024)))
+                        pct = min(54, 12 + int(downloaded / (384 * 1024)))
                         if pct > last_pct:
                             last_pct = pct
                             _set_de_update_state(
@@ -8091,10 +9140,67 @@ def _desktop_apply_update(req_body=None):
                             )
 
             _set_de_update_state(
+                stage="verifying",
+                stageLabel="Verifying SHA-256",
+                progressPct=60,
+                message="Verifying SHA-256 checksum before installing %s…" % target_version,
+            )
+            chk = _verify_update_archive_sha256(
+                archive_path,
+                asset_url=asset_url,
+                checksum_url=checksum_url,
+                allow_unverified=allow_unverified,
+                confirmed_sha256=confirmed_sha256,
+            )
+            if not chk["ok"]:
+                if chk.get("requiresConfirm"):
+                    log("Update paused: missing SHA-256 checksum for %s (computed=%s)" % (target_version, chk.get("computedSha256", "")))
+                    _set_de_update_state(
+                        ok=False,
+                        running=False,
+                        stage="needs_checksum_confirm",
+                        stageLabel="Checksum Missing",
+                        progressPct=0,
+                        checksumStatus="missing",
+                        computedSha256=chk.get("computedSha256") or "",
+                        expectedSha256="",
+                        requiresChecksumConfirm=True,
+                        error=chk.get("error") or "No SHA-256 checksum file found for this release.",
+                        message="No SHA-256 checksum file was found for %s. Confirm to install anyway, or cancel." % target_version,
+                        shouldReloadShell=False,
+                    )
+                    return
+                log("Update aborted due to SHA-256 verification failure:", chk.get("error"))
+                _set_de_update_state(
+                    ok=False,
+                    running=False,
+                    stage="error",
+                    stageLabel="Verification Failed",
+                    progressPct=0,
+                    checksumStatus=chk.get("status") or "mismatch",
+                    computedSha256=chk.get("computedSha256") or "",
+                    expectedSha256=chk.get("expectedSha256") or "",
+                    requiresChecksumConfirm=False,
+                    error=chk.get("error") or "SHA-256 verification failed.",
+                    message=chk.get("error") or "SHA-256 verification failed.",
+                    shouldReloadShell=False,
+                )
+                return
+
+            log("Update SHA-256 check passed [%s]: %s" % (chk.get("status"), chk.get("computedSha256")))
+            _set_de_update_state(
                 stage="extracting",
                 stageLabel="Extracting",
-                progressPct=65,
-                message="Extracting BuildSlateDE %s update package…" % target_version,
+                progressPct=68,
+                checksumStatus=chk.get("status") or "verified",
+                computedSha256=chk.get("computedSha256") or "",
+                expectedSha256=chk.get("expectedSha256") or "",
+                requiresChecksumConfirm=False,
+                message=(
+                    "SHA-256 verified! Extracting BuildSlateDE %s update package…" % target_version
+                    if chk.get("status") == "verified"
+                    else "Extracting BuildSlateDE %s update package (unverified override confirmed)…" % target_version
+                ),
             )
 
             with tarfile.open(archive_path, "r:gz") as tf:
@@ -8128,8 +9234,14 @@ def _desktop_apply_update(req_body=None):
             installer_path = os.path.join(src_de, "install-de.sh")
             installed_ok = False
 
-            # Always update writable local/user APP_DIR directly first so active user installs never go stale
+            # Always back up and update writable local/user APP_DIR directly first (never touches steamcmd/ or ~/.config)
             if app_writable:
+                prev_user_dir = norm_app_dir + ".prev"
+                _set_de_update_state(
+                    progressPct=83,
+                    message="Saving previous version into %s…" % prev_user_dir,
+                )
+                _backup_user_de_tree(norm_app_dir, prev_user_dir)
                 _copy_de_tree(src_de, APP_DIR)
                 _chmod_de_tree_exec(APP_DIR)
                 installed_ok = True
@@ -8158,10 +9270,14 @@ def _desktop_apply_update(req_body=None):
                 raise PermissionError("BuildSlateDE directory is not writable and system installer could not run.")
 
             # Verify updated launcher.py version on disk before celebrating
-            verify_target = os.path.join("/opt/buildslate-de" if not app_writable else APP_DIR, "launcher.py")
+            updated_root = "/opt/buildslate-de" if not app_writable else norm_app_dir
+            verify_target = os.path.join(updated_root, "launcher.py")
             disk_ver = _read_launcher_version(verify_target)
             if new_ver and disk_ver and disk_ver != new_ver:
                 raise RuntimeError("Install finished but %s still reports v%s instead of v%s" % (verify_target, disk_ver, new_ver))
+
+            # Arm 15-second startup failure watchdog for next launch (stored in ~/.local/state, never ~/.config)
+            _write_pending_update_marker(updated_root, updated_root + ".prev", disk_ver or new_ver, VERSION)
 
             _set_de_update_state(
                 stage="installing",
@@ -8544,6 +9660,10 @@ def _register_active_run(proc, item_type, title, appid=None, item_id=None, track
             "started_at": time.time(),
             "recorded": False,
         })
+    try:
+        _INPUT_SERVICE_BRIDGE.sync_game_state(True)
+    except Exception:
+        pass
 
 
 def _unregister_active_run(pid):
@@ -8558,6 +9678,10 @@ def _unregister_active_run(pid):
         _ACTIVE_RUNS[:] = kept
     if entry:
         _flush_run_playtime_entry(entry)
+    try:
+        _INPUT_SERVICE_BRIDGE.sync_game_state(None)
+    except Exception:
+        pass
 
 
 def _detect_running_steam_appids():
@@ -8648,6 +9772,10 @@ def _clear_launch_tracking(clear_steam=True):
         _BRIDGE_STATE["phase"] = ""
         _BRIDGE_STATE["appid"] = ""
         _BRIDGE_STATE["guideOpen"] = False
+    try:
+        _INPUT_SERVICE_BRIDGE.sync_game_state(False)
+    except Exception:
+        pass
     if not DRY_LAUNCH:
         _set_launcher_layer(keep_above=False, focus=True)
 
@@ -9199,8 +10327,16 @@ def _sort_evdev_paths(paths, limit=128):
     return sorted(paths or [], key=_ev_key)[:max(1, int(limit))]
 
 
-def _is_evdev_keyboard_device(fd, ev_path):
-    """Return True if /dev/input/eventN is a physical keyboard capable of global Super+G / Alt+Home shortcuts."""
+def _is_evdev_keyboard_device(fd, ev_path, excluded_devnodes=None):
+    """Return True ONLY for physical typing keyboards capable of Super+G / Alt+Home shortcuts.
+
+    Explicitly excludes every devnode opened by buildslate-input and rejects Bluetooth controller
+    consumer-control companion devices so only buildslate-input handles controller Guide/Home keys.
+    """
+    if excluded_devnodes:
+        rp = os.path.realpath(ev_path)
+        if ev_path in excluded_devnodes or rp in excluded_devnodes:
+            return False
     name = ""
     try:
         nbuf = bytearray(128)
@@ -9209,7 +10345,28 @@ def _is_evdev_keyboard_device(fd, ev_path):
     except OSError:
         return False
     low = name.lower()
-    if any(k in low for k in ("buildslatede input bridge", "ydotool", "power button", "sleep button", "video bus", "lid switch", "pc speaker")):
+    if any(k in low for k in (
+        "buildslate input virtual mouse",
+        "buildslatede input bridge",
+        "ydotool",
+        "power button",
+        "sleep button",
+        "video bus",
+        "lid switch",
+        "pc speaker",
+        "consumer control",
+        "gamepad",
+        "controller",
+        "joystick",
+        "xbox",
+        "x-box",
+        "8bitdo",
+        "dualsense",
+        "dualshock",
+        "playstation",
+        "nintendo",
+        "switch pro",
+    )):
         return False
     try:
         kbuf = bytearray(96)
@@ -9220,10 +10377,14 @@ def _is_evdev_keyboard_device(fd, ev_path):
     def _has_bit(code):
         return bool(kbuf[code // 8] & (1 << (code % 8)))
 
-    # Must have KEY_G (34) + (Super or Alt) OR KEY_HOMEPAGE (172) / KEY_GUIDE (362)
-    has_g_and_mod = _has_bit(34) and (_has_bit(125) or _has_bit(126) or _has_bit(56) or _has_bit(100))
-    has_home_key = _has_bit(172) or _has_bit(362)
-    return bool(has_g_and_mod or has_home_key)
+    # Reject anything that exposes gamepad buttons (BTN_SOUTH / BTN_MODE)
+    if _has_bit(0x130) or _has_bit(0x13C):
+        return False
+
+    # Require genuine typing keyboard keys (KEY_A=30, KEY_ENTER=28, KEY_G=34) plus Super or Alt
+    has_typing_keys = _has_bit(30) and _has_bit(28) and _has_bit(34)
+    has_mod = _has_bit(125) or _has_bit(126) or _has_bit(56) or _has_bit(100)
+    return bool(has_typing_keys and has_mod)
 
 
 def _collect_gamepad_diagnostics():
@@ -9757,8 +10918,7 @@ def _sync_gog_direct(code=""):
         "email": str(user_info.get("email") or ""),
         "savedAt": int(time.time()),
     }
-    with open(auth_path, "w", encoding="utf-8") as f:
-        json.dump(saved_auth, f, indent=2)
+    _write_private_json_atomic(auth_path, saved_auth)
 
     games = _fetch_gog_catalog_with_token(access_token)
     with open(lib_path, "w", encoding="utf-8") as f:
@@ -9876,19 +11036,16 @@ def _sync_epic_direct(code=""):
     saved_auth["displayName"] = display_name
     saved_auth["account_id"] = account_id
     saved_auth["savedAt"] = int(time.time())
-    with open(auth_path, "w", encoding="utf-8") as f:
-        json.dump(saved_auth, f, indent=2)
+    _write_private_json_atomic(auth_path, saved_auth)
 
     # Also write ~/.config/legendary/user.json when empty so Legendary / Heroic share this login automatically
     leg_dir = os.path.join(HOME, ".config", "legendary")
     leg_user_f = os.path.join(leg_dir, "user.json")
     if not os.path.isfile(leg_user_f):
         try:
-            os.makedirs(leg_dir, exist_ok=True)
             leg_payload = dict(saved_auth)
             leg_payload["_couchLauncherManaged"] = True
-            with open(leg_user_f, "w", encoding="utf-8") as f:
-                json.dump(leg_payload, f, indent=2)
+            _write_private_json_atomic(leg_user_f, leg_payload)
         except Exception:
             pass
 
@@ -10223,10 +11380,13 @@ def _sync_native_overlay_host(force_wake=False):
     if want_running and not alive:
         try:
             url = "http://127.0.0.1:%d" % int(_SERVER_PORT or 8777)
+            ov_env = dict(os.environ)
+            ov_env["BUILDSLATE_DE_API_TOKEN"] = SESSION_TOKEN
             _OVERLAY_HOST_PROC = subprocess.Popen(
                 [sys.executable, overlay_script, "--url", url],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                env=ov_env,
                 start_new_session=True,
             )
             alive = True
@@ -11823,6 +12983,1141 @@ def _show_desktop_mouse_osd(enabled):
         pass
 
 
+def _find_buildslate_input_dir():
+    """Locate standalone buildslate-input project directory if installed or bundled nearby."""
+    candidates = [
+        os.path.join(os.path.dirname(APP_DIR), "buildslate-input"),
+        os.path.join(APP_DIR, "buildslate-input"),
+        "/opt/buildslate-input",
+        os.path.join(HOME, ".local", "share", "buildslate-input"),
+    ]
+    for cand in candidates:
+        if os.path.isdir(os.path.join(cand, "buildslate_input")):
+            return cand
+    return ""
+
+
+def _import_buildslate_input_diagnostics():
+    in_dir = _find_buildslate_input_dir()
+    if in_dir and in_dir not in sys.path:
+        sys.path.insert(0, in_dir)
+    try:
+        from buildslate_input import diagnostics as diag_mod  # type: ignore
+        return diag_mod
+    except Exception:
+        return None
+
+
+def _input_socket_path():
+    override = os.environ.get("BUILDSLATE_INPUT_SOCKET")
+    if override:
+        return override
+    xdg_rt = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg_rt and os.path.isdir(xdg_rt):
+        return os.path.join(xdg_rt, "buildslate-de", "input.sock")
+    state_dir = os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state")
+    return os.path.join(state_dir, "buildslate-de", "input.sock")
+
+
+def _run_input_self_check():
+    in_dir = _find_buildslate_input_dir()
+    diag_mod = _import_buildslate_input_diagnostics()
+    if diag_mod is not None:
+        rep = diag_mod.run_self_check()
+    else:
+        uinput_ok = os.path.exists("/dev/uinput") and os.access("/dev/uinput", os.W_OK)
+        rep = {
+            "ok": True,
+            "version": VERSION,
+            "status": "error",
+            "headline": "buildslate-input is not installed on this system yet.",
+            "daemonRunning": False,
+            "owner": "fallback",
+            "grabbed": False,
+            "mouseActive": False,
+            "udevMode": "unavailable",
+            "checks": [
+                {
+                    "id": "service",
+                    "title": "Background Input Service",
+                    "status": "error",
+                    "summary": "buildslate-input package was not found. BuildSlateDE is using its built-in fallback reader.",
+                    "fix": "Update or reinstall BuildSlateDE to include buildslate-input.",
+                },
+                {
+                    "id": "uinput_permissions",
+                    "title": "Virtual Mouse Permissions (/dev/uinput)",
+                    "status": "ok" if uinput_ok else "error",
+                    "summary": "/dev/uinput is writable." if uinput_ok else "Permission denied or missing /dev/uinput.",
+                    "fix": "" if uinput_ok else "Install the BuildSlate udev rule using the graphical installer.",
+                },
+            ],
+            "fixes": [],
+        }
+    rep["installerAvailable"] = bool(in_dir and os.path.isfile(os.path.join(in_dir, "install-gui.py")))
+    rep["protocolDocPath"] = os.path.join(in_dir, "PROTOCOL.md") if in_dir else ""
+    rep["bridgeConnected"] = bool(_INPUT_SERVICE_BRIDGE.connected)
+    return rep
+
+
+def _install_or_uninstall_input_service(uninstall=False):
+    in_dir = _find_buildslate_input_dir()
+    gui_script = os.path.join(in_dir, "install-gui.py") if in_dir else ""
+    if not gui_script or not os.path.isfile(gui_script):
+        return False, {"ok": False, "error": "buildslate-input graphical installer was not found."}
+    flag = "--uninstall-now" if uninstall else "--apply-now"
+    try:
+        proc = subprocess.run(
+            [sys.executable, gui_script, flag],
+            capture_output=True,
+            text=True,
+            timeout=150,
+        )
+        out = (proc.stdout or "").strip()
+        err = (proc.stderr or "").strip()
+        parsed = None
+        for line in reversed(out.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    parsed = json.loads(line)
+                    break
+                except Exception:
+                    pass
+        if isinstance(parsed, dict):
+            parsed["selfCheck"] = _run_input_self_check()
+            return bool(parsed.get("ok")), parsed
+        if proc.returncode == 0:
+            return True, {"ok": True, "message": out or "Completed.", "selfCheck": _run_input_self_check()}
+        return False, {"ok": False, "error": err or out or f"Installer exited with code {proc.returncode}", "selfCheck": _run_input_self_check()}
+    except Exception as exc:
+        return False, {"ok": False, "error": str(exc), "selfCheck": _run_input_self_check()}
+
+
+def _input_service_action(action):
+    act = str(action or "").strip().lower()
+    if act in ("start", "stop", "restart"):
+        if not shutil.which("systemctl"):
+            err_msg = "systemctl is not available on this system."
+            log("[input-service] %s failed: %s" % (act, err_msg))
+            _de_push_notification("Input Service", "Input Service %s Failed" % act.capitalize(), err_msg)
+            return False, {"ok": False, "error": err_msg, "selfCheck": _run_input_self_check()}
+        try:
+            # NOTE: "stop" runs strictly `systemctl --user stop` (never `disable`) so autostart at login stays intact.
+            proc = subprocess.run(
+                ["systemctl", "--user", act, "buildslate-input.service"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if proc.returncode != 0:
+                msg = (proc.stderr or proc.stdout or f"systemctl --user {act} buildslate-input.service exited with code {proc.returncode}").strip()
+                log("[input-service] systemctl --user %s buildslate-input.service failed: %s" % (act, msg))
+                _de_push_notification("Input Service", "Input Service %s Failed" % act.capitalize(), msg)
+                return False, {"ok": False, "error": msg, "selfCheck": _run_input_self_check()}
+            time.sleep(0.55 if act in ("start", "restart") else 0.35)
+            if act == "stop":
+                done_msg = "Stopped buildslate-input for now (autostart at login is still enabled)."
+                log("[input-service] %s" % done_msg)
+            elif act == "start":
+                done_msg = "Started buildslate-input service."
+                log("[input-service] %s" % done_msg)
+            else:
+                done_msg = "Restarted buildslate-input service."
+                log("[input-service] %s" % done_msg)
+            return True, {
+                "ok": True,
+                "message": done_msg,
+                "selfCheck": _run_input_self_check(),
+            }
+        except Exception as exc:
+            err_msg = str(exc) or f"systemctl {act} raised {type(exc).__name__}"
+            log("[input-service] systemctl --user %s exception: %s" % (act, err_msg))
+            _de_push_notification("Input Service", "Input Service %s Failed" % act.capitalize(), err_msg)
+            return False, {"ok": False, "error": err_msg, "selfCheck": _run_input_self_check()}
+    if act == "fix_steam_guide":
+        diag_mod = _import_buildslate_input_diagnostics()
+        if diag_mod is None:
+            return False, {"ok": False, "error": "buildslate-input diagnostics module not found."}
+        ok, msg = diag_mod.fix_steam_guide_focus()
+        return ok, {"ok": ok, "message": msg if ok else "", "error": "" if ok else msg, "selfCheck": _run_input_self_check()}
+    if act == "emergency_ungrab":
+        sent = _INPUT_SERVICE_BRIDGE.send_command({"cmd": "emergency_ungrab"})
+        return True, {
+            "ok": True,
+            "message": "Sent emergency ungrab to buildslate-input." if sent else "buildslate-input is not connected (no grab active).",
+            "selfCheck": _run_input_self_check(),
+        }
+    if act == "open_installer":
+        in_dir = _find_buildslate_input_dir()
+        gui_script = os.path.join(in_dir, "install-gui.py") if in_dir else ""
+        if not gui_script or not os.path.isfile(gui_script):
+            return False, {"ok": False, "error": "Graphical installer script was not found."}
+        try:
+            subprocess.Popen([sys.executable, gui_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True, {"ok": True, "message": "Opened graphical Controller Input Service installer."}
+        except Exception as exc:
+            return False, {"ok": False, "error": str(exc)}
+    return False, {"ok": False, "error": f"Unknown input service action '{act}'."}
+
+
+def _input_mappings_dir():
+    return os.path.join(CONFIG_DIR, "input-mappings")
+
+
+# Standard W3C button slot -> buildslate-input semantic action name
+_UI_KEY_TO_SERVICE_ACTION = {
+    "confirm": "confirm",
+    "back": "back",
+    "dockShortcut": "west",
+    "grabAction": "north",
+    "prevTab": "lb",
+    "nextTab": "rb",
+    "lt": "lt",
+    "rt": "rt",
+    "select": "select",
+    "settings": "start",
+    "l3": "l3",
+    "r3": "r3",
+    "sortCards": "r3",
+    "dpadUp": "up",
+    "dpadDown": "down",
+    "dpadLeft": "left",
+    "dpadRight": "right",
+    "guide": "guide",
+    "backPaddleLeft": "paddle_l4",
+    "backPaddleRight": "paddle_r4",
+}
+
+_SERVICE_ACTION_TO_UI_ACTION = {
+    "confirm": "confirm",
+    "back": "back",
+    "west": "dockShortcut",
+    "north": "grabAction",
+    "up": "up",
+    "down": "down",
+    "left": "left",
+    "right": "right",
+    "lb": "prevTab",
+    "rb": "nextTab",
+    "lt": "jumpFirst",
+    "rt": "jumpLast",
+    "l3": "l3",
+    "r3": "sortCards",
+    "select": "select",
+    "start": "settings",
+}
+
+_SERVICE_ACTION_TO_TESTER_BTN = {
+    "confirm": 0,
+    "back": 1,
+    "west": 2,
+    "north": 3,
+    "lb": 4,
+    "rb": 5,
+    "lt": 6,
+    "rt": 7,
+    "select": 8,
+    "start": 9,
+    "l3": 10,
+    "r3": 11,
+    "up": 12,
+    "down": 13,
+    "left": 14,
+    "right": 15,
+    "guide": 16,
+    "paddle_l4": 17,
+    "paddle_r4": 18,
+    "paddle_l5": 19,
+    "paddle_r5": 20,
+}
+
+_DEFAULT_W3C_SLOT_TO_EVDEV = {
+    0: 0x130, 1: 0x131, 2: 0x134, 3: 0x133,
+    4: 0x136, 5: 0x137, 6: 0x138, 7: 0x139,
+    8: 0x13A, 9: 0x13B, 10: 0x13D, 11: 0x13E,
+    12: 0x220, 13: 0x221, 14: 0x222, 15: 0x223,
+    16: 0x13C, 17: 0x2C5, 18: 0x2C4, 19: 0x2C7, 20: 0x2C6,
+}
+
+_DEFAULT_AXIS_IDX_TO_EVDEV = {
+    0: 0x00, 1: 0x01, 2: 0x02, 3: 0x03, 4: 0x04, 5: 0x05, 6: 0x10, 7: 0x11,
+}
+
+
+def _translate_ui_map_to_service_mapping(ui_map, device_summary, source_tag="custom-user"):
+    """Translate a BuildSlateDE ui.gamepad.map dictionary into buildslate-input VID:PID JSON schema."""
+    vendor = str((device_summary or {}).get("vendor") or "").strip().lower().zfill(4)
+    product = str((device_summary or {}).get("product") or "").strip().lower().zfill(4)
+    name = str((device_summary or {}).get("name") or "Controller")
+    key_codes = [int(c) for c in ((device_summary or {}).get("key_codes") or []) if isinstance(c, int)]
+    abs_codes = [int(c) for c in ((device_summary or {}).get("abs_codes") or []) if isinstance(c, int)]
+    sdl_btn_list = [c for c in sorted(key_codes) if c >= 0x100]
+    sdl_abs_list = [c for c in sorted(abs_codes) if not (0x10 <= c <= 0x17)]
+
+    button_codes = {}
+    axis_codes = {
+        "0": "lx", "1": "ly", "3": "rx", "4": "ry", "2": "lt", "5": "rt",
+    }
+    invert_axes = {}
+    hat_bindings = {
+        "0:1": "up", "0:4": "down", "0:8": "left", "0:2": "right",
+    }
+
+    if isinstance(ui_map, dict):
+        for ui_key, spec in ui_map.items():
+            svc_action = _UI_KEY_TO_SERVICE_ACTION.get(str(ui_key))
+            if not svc_action or spec is None:
+                continue
+            if isinstance(spec, int) and not isinstance(spec, bool):
+                if spec >= 0x100:
+                    ev_code = spec
+                elif 0 <= spec < len(sdl_btn_list):
+                    ev_code = sdl_btn_list[spec]
+                else:
+                    ev_code = _DEFAULT_W3C_SLOT_TO_EVDEV.get(spec)
+                if ev_code is not None:
+                    button_codes[str(int(ev_code))] = svc_action
+            elif isinstance(spec, str):
+                m_raw = re.match(r"^evdev:(\d+|0x[0-9a-fA-F]+)$", spec.strip())
+                if m_raw:
+                    ev_code = int(m_raw.group(1), 0)
+                    button_codes[str(ev_code)] = svc_action
+                    continue
+                m_ax = re.match(r"^(?:axis|trig):(\d+):(\+1|-1)$", spec.strip())
+                if m_ax and svc_action in ("lt", "rt", "lx", "ly", "rx", "ry"):
+                    ax_idx = int(m_ax.group(1))
+                    ev_ax = sdl_abs_list[ax_idx] if 0 <= ax_idx < len(sdl_abs_list) else _DEFAULT_AXIS_IDX_TO_EVDEV.get(ax_idx)
+                    if ev_ax is not None:
+                        axis_codes[str(int(ev_ax))] = svc_action
+                        if m_ax.group(2) == "-1":
+                            invert_axes[str(int(ev_ax))] = True
+
+    # Always keep Guide hardware keycodes intact so Guide never breaks
+    for gcode in (0x13C, 0x0AC, 0x16A):
+        if str(gcode) not in button_codes:
+            button_codes[str(gcode)] = "guide"
+
+    return {
+        "vendor": vendor,
+        "product": product,
+        "name": name,
+        "source": source_tag,
+        "sdl_guid": "",
+        "button_codes": button_codes,
+        "axis_codes": axis_codes,
+        "hat_bindings": hat_bindings,
+        "invert_axes": invert_axes,
+        "ui_map_backup": dict(ui_map) if isinstance(ui_map, dict) else {},
+    }
+
+
+def _save_service_mapping_file(vendor_hex, product_hex, payload):
+    """Atomically write ~/.config/buildslate-de/input-mappings/<vid>_<pid>.json with 0600 permissions."""
+    v = str(vendor_hex or "").strip().lower().zfill(4)
+    p = str(product_hex or "").strip().lower().zfill(4)
+    if not re.match(r"^[0-9a-f]{4}$", v) or not re.match(r"^[0-9a-f]{4}$", p) or (v == "0000" and p == "0000"):
+        raise ValueError("Controller vendor/product ID is missing.")
+    mdir = _input_mappings_dir()
+    os.makedirs(mdir, exist_ok=True)
+    fp = os.path.join(mdir, f"{v}_{p}.json")
+    fd, tmp_path = tempfile.mkstemp(prefix=".map-", suffix=".tmp", dir=mdir)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, fp)
+        os.chmod(fp, 0o600)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    return fp
+
+
+class _InputServiceBridge:
+    """Authoritative Unix-socket client & SSE fan-out hub bridging BuildSlateDE to buildslate-input."""
+
+    HEARTBEAT_INTERVAL_S = 15.0
+    TESTER_FRAME_MIN_INTERVAL_S = 1.0 / 60.0
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._sock = None
+        self._connected = False
+        self._started = False
+        self._ever_connected = False
+        self._fallback_notified = False
+        self._uinput_warned = False
+        self._startup_ts = time.monotonic()
+
+        self._owner = "launcher"
+        self._game_running = False
+        self._guide_open = False
+        self._mouse_active = False
+        self._mouse_mode = "hold"
+        self._mouse_available = True
+        self._mouse_unavailable_reason = ""
+        self._mappings_dir = _input_mappings_dir()
+        self._dpad_enabled = True
+
+        self._devices = {}          # device_id -> summary dict
+        self._opened_devnodes = set()  # /dev/input/eventN paths owned by buildslate-input
+        self._pressed_actions = {}  # device_id -> set(action)
+        self._axes_by_dev = {}      # device_id -> {axis: float}
+        self._stick_dirs = {"left": False, "right": False, "up": False, "down": False}
+
+        self._last_guide_open = False
+        self._last_game_running = False
+        self._last_cfg_sig = None
+        self._last_renew_ts = 0.0
+        self._last_prune_ts = 0.0
+        self._last_tester_push_ts = 0.0
+        self._last_cursor_push_ts = 0.0
+        self._migrated_log = []     # [{"controllerName": ..., "path": ..., "ts": ...}]
+
+        # SSE subscribers: id -> {"role": "launcher"|"guide", "q": queue.Queue}
+        self._sse_lock = threading.Lock()
+        self._sse_clients = {}
+        self._next_sse_id = 1
+        self._tester_clients = 0
+
+    @property
+    def connected(self):
+        with self._lock:
+            return bool(self._connected)
+
+    def opened_devnodes(self):
+        with self._lock:
+            return set(self._opened_devnodes)
+
+    def start(self):
+        with self._lock:
+            if self._started or not sys.platform.startswith("linux"):
+                return
+            self._started = True
+            self._startup_ts = time.monotonic()
+        threading.Thread(target=self._loop, daemon=True, name="buildslate-input-bridge").start()
+
+    def register_sse(self, role="launcher"):
+        r = "guide" if str(role or "").strip().lower() == "guide" else "launcher"
+        q = queue.Queue(maxsize=128)
+        with self._sse_lock:
+            cid = self._next_sse_id
+            self._next_sse_id += 1
+            self._sse_clients[cid] = {"role": r, "q": q}
+        return cid, q
+
+    def unregister_sse(self, cid):
+        with self._sse_lock:
+            self._sse_clients.pop(cid, None)
+
+    def set_tester_active(self, active):
+        with self._lock:
+            if active:
+                self._tester_clients = min(16, self._tester_clients + 1)
+            else:
+                self._tester_clients = max(0, self._tester_clients - 1)
+            cnt = self._tester_clients
+        if active and self.connected:
+            self._push_tester_frame(force=True)
+        return cnt
+
+    def _emit_sse(self, event_name, data, target_roles=None):
+        payload = {"event": event_name, "data": data}
+        with self._sse_lock:
+            clients = list(self._sse_clients.values())
+        for c in clients:
+            if target_roles is not None and c["role"] not in target_roles:
+                continue
+            q = c["q"]
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    q.put_nowait(payload)
+                except queue.Full:
+                    pass
+
+    def _action_target_roles(self):
+        with self._lock:
+            guide_open = bool(self._guide_open)
+            game_running = bool(self._game_running)
+            tester_open = self._tester_clients > 0
+        with self._sse_lock:
+            has_guide_client = any(c["role"] == "guide" for c in self._sse_clients.values())
+        if guide_open:
+            return {"guide"} if has_guide_client else {"launcher"}
+        if game_running and not tester_open:
+            return set()
+        return {"launcher"}
+
+    def state_snapshot(self):
+        with self._lock:
+            devs = list(self._devices.values())
+            mode = "service" if self._connected else "fallback"
+            return {
+                "ok": True,
+                "mode": mode,
+                "connected": bool(self._connected),
+                "owner": self._owner,
+                "gameRunning": bool(self._game_running),
+                "guideOpen": bool(self._guide_open),
+                "mouseActive": bool(self._mouse_active),
+                "mouseMode": self._mouse_mode,
+                "mouseAvailable": bool(self._mouse_available),
+                "mouseUnavailableReason": self._mouse_unavailable_reason,
+                "dpadEnabled": bool(self._dpad_enabled),
+                "mappingsDir": self._mappings_dir,
+                "devices": devs,
+                "gamepadCount": sum(1 for d in devs if d.get("role") == "gamepad"),
+                "migratedMappings": list(self._migrated_log[-5:]),
+                "ts": time.time(),
+            }
+
+    def tester_snapshot(self):
+        with self._lock:
+            devs = [d for d in self._devices.values() if d.get("role") == "gamepad"]
+            pads = []
+            for idx, d in enumerate(devs):
+                did = str(d.get("device_id") or "")
+                held_set = self._pressed_actions.get(did) or set()
+                axes_map = self._axes_by_dev.get(did) or {}
+                btns = [0.0] * 21
+                for act, slot in _SERVICE_ACTION_TO_TESTER_BTN.items():
+                    if act in held_set:
+                        btns[slot] = 1.0
+                lt_v = max(0.0, min(1.0, float(axes_map.get("lt", 0.0))))
+                rt_v = max(0.0, min(1.0, float(axes_map.get("rt", 0.0))))
+                if lt_v > btns[6]:
+                    btns[6] = round(lt_v, 3)
+                if rt_v > btns[7]:
+                    btns[7] = round(rt_v, 3)
+                axes = [
+                    round(float(axes_map.get("lx", 0.0)), 4),
+                    round(float(axes_map.get("ly", 0.0)), 4),
+                    round(float(axes_map.get("rx", 0.0)), 4),
+                    round(float(axes_map.get("ry", 0.0)), 4),
+                    round(lt_v, 4),
+                    round(rt_v, 4),
+                ]
+                pads.append({
+                    "index": idx,
+                    "deviceId": did,
+                    "id": str(d.get("name") or "Controller"),
+                    "name": str(d.get("name") or "Controller"),
+                    "vendor": str(d.get("vendor") or ""),
+                    "product": str(d.get("product") or ""),
+                    "driver": str(d.get("driver") or "evdev"),
+                    "devnode": str(d.get("devnode") or ""),
+                    "mapping": "standard",
+                    "mappingSource": str(d.get("mapping_source") or "sdl"),
+                    "grabbed": bool(d.get("grabbed")),
+                    "buttons": btns,
+                    "axes": axes,
+                    "heldActions": sorted(held_set),
+                    "keyCodes": list(d.get("key_codes") or []),
+                    "absCodes": list(d.get("abs_codes") or []),
+                })
+            return {
+                "connected": bool(self._connected),
+                "mode": "service" if self._connected else "fallback",
+                "owner": self._owner,
+                "mouseAvailable": bool(self._mouse_available),
+                "mouseUnavailableReason": self._mouse_unavailable_reason,
+                "mappingsDir": self._mappings_dir,
+                "pads": pads,
+                "ts": time.time(),
+            }
+
+    def _push_tester_frame(self, force=False):
+        now = time.monotonic()
+        with self._lock:
+            if self._tester_clients <= 0:
+                return
+            if not force and (now - self._last_tester_push_ts) < self.TESTER_FRAME_MIN_INTERVAL_S:
+                return
+            self._last_tester_push_ts = now
+        self._emit_sse("tester_frame", self.tester_snapshot(), target_roles={"launcher"})
+
+    def _push_fallback_cursor_axes(self, force=False):
+        now = time.monotonic()
+        with self._lock:
+            if not (self._mouse_active and not self._mouse_available):
+                return
+            if not force and (now - self._last_cursor_push_ts) < self.TESTER_FRAME_MIN_INTERVAL_S:
+                return
+            self._last_cursor_push_ts = now
+            rx = ry = lx = ly = 0.0
+            for am in self._axes_by_dev.values():
+                if abs(am.get("rx", 0.0)) > abs(rx):
+                    rx = float(am.get("rx", 0.0))
+                if abs(am.get("ry", 0.0)) > abs(ry):
+                    ry = float(am.get("ry", 0.0))
+                if abs(am.get("lx", 0.0)) > abs(lx):
+                    lx = float(am.get("lx", 0.0))
+                if abs(am.get("ly", 0.0)) > abs(ly):
+                    ly = float(am.get("ly", 0.0))
+        self._emit_sse("cursor_axes", {"rx": round(rx, 4), "ry": round(ry, 4), "lx": round(lx, 4), "ly": round(ly, 4)}, target_roles={"launcher"})
+
+    def send_command(self, payload):
+        with self._lock:
+            sock = self._sock
+        if sock is None:
+            return False
+        try:
+            sock.sendall((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
+            return True
+        except OSError:
+            return False
+
+    def set_owner(self, owner, lease_seconds=None):
+        if owner not in ("game", "launcher", "guide_bar"):
+            return False
+        msg = {"cmd": "set_owner", "owner": owner}
+        if lease_seconds is not None:
+            msg["lease_seconds"] = float(lease_seconds)
+        ok = self.send_command(msg)
+        if ok:
+            with self._lock:
+                self._owner = owner
+                if owner == "launcher":
+                    self._guide_open = False
+                    self._last_guide_open = False
+        return ok
+
+    def set_guide_open(self, is_open):
+        is_open = bool(is_open)
+        with self._lock:
+            self._last_guide_open = is_open
+            self._guide_open = is_open
+            if is_open:
+                self._owner = "guide_bar"
+            else:
+                self._owner = "game" if self._game_running else "launcher"
+        if not self.connected:
+            return False
+        if is_open:
+            return self.set_owner("guide_bar", lease_seconds=15.0)
+        return self.send_command({"cmd": "release_owner"})
+
+    def set_mouse_mode(self, active=None, mode=None):
+        msg = {"cmd": "set_mouse_mode"}
+        if mode in ("hold", "toggle", "modifier"):
+            msg["mode"] = mode
+        if active is not None:
+            msg["active"] = bool(active)
+        return self.send_command(msg)
+
+    def sync_game_state(self, running_hint=None):
+        if not self.connected:
+            return
+        session_active = bool(_has_active_launch_session()) if running_hint is None else bool(running_hint)
+        with self._lock:
+            changed = session_active != self._last_game_running
+            self._last_game_running = session_active
+            self._game_running = session_active
+            guide_open = bool(self._last_guide_open)
+        if changed:
+            self.send_command({"cmd": "set_game_running", "running": session_active})
+            if not guide_open:
+                self.set_owner("game" if session_active else "launcher")
+            self._emit_sse("state", self.state_snapshot())
+
+    def sync_config_now(self, force=False):
+        if not self.connected:
+            return False
+        try:
+            ui_cfg = (load_config().get("ui") or {})
+            gp = ui_cfg.get("gamepad") if isinstance(ui_cfg.get("gamepad"), dict) else {}
+            bp_mode = str(gp.get("backPaddleMode") or "hold").lower()
+            if bp_mode not in ("hold", "toggle", "modifier"):
+                bp_mode = "hold"
+            try:
+                cur_spd = max(0.25, min(3.0, float(gp.get("cursorSpeed") or 1.0)))
+            except (TypeError, ValueError):
+                cur_spd = 1.0
+            dpad_on = gp.get("dpadEnabled", True) is not False
+            raw_holds = gp.get("holdTimesMs") if isinstance(gp.get("holdTimesMs"), dict) else {}
+            hold_times = {
+                "select": max(500, int(raw_holds.get("select", gp.get("selectHoldMs", 2500)) or 2500)),
+                "guide": max(200, int(raw_holds.get("guide", 900) or 900)),
+                "start": max(200, int(raw_holds.get("start", 800) or 800)),
+                "default": max(150, int(raw_holds.get("default", 600) or 600)),
+            }
+            sig = (bp_mode, round(cur_spd, 3), dpad_on, tuple(sorted(hold_times.items())))
+            with self._lock:
+                self._dpad_enabled = dpad_on
+                if not force and sig == self._last_cfg_sig:
+                    return True
+                self._last_cfg_sig = sig
+            return self.send_command({
+                "cmd": "set_config",
+                "config": {
+                    "mouse_mode": bp_mode,
+                    "cursor_speed": cur_spd,
+                    "dpad_enabled": dpad_on,
+                    "hold_times_ms": hold_times,
+                },
+            })
+        except Exception:
+            return False
+
+    def _maybe_migrate_ui_map_for_device(self, dev):
+        """Non-destructively copy existing custom ui.gamepad.map to per-controller VID:PID file once."""
+        if not isinstance(dev, dict) or dev.get("role") != "gamepad":
+            return
+        vendor = str(dev.get("vendor") or "").strip().lower().zfill(4)
+        product = str(dev.get("product") or "").strip().lower().zfill(4)
+        if not re.match(r"^[0-9a-f]{4}$", vendor) or not re.match(r"^[0-9a-f]{4}$", product) or (vendor == "0000" and product == "0000"):
+            return
+        cfg = load_config()
+        ui_cfg = cfg.get("ui") if isinstance(cfg.get("ui"), dict) else {}
+        gp = ui_cfg.get("gamepad") if isinstance(ui_cfg.get("gamepad"), dict) else {}
+        ui_map = gp.get("map") if isinstance(gp.get("map"), dict) else None
+        if not gp.get("customized") or not ui_map:
+            return
+
+        fp = os.path.join(_input_mappings_dir(), f"{vendor}_{product}.json")
+        if os.path.isfile(fp):
+            try:
+                existing = json.loads(open(fp, "r", encoding="utf-8").read())
+                src = str(existing.get("source") or "")
+                # Never overwrite an already migrated or user-saved custom mapping!
+                if src in ("custom-user", "migrated_from_config_json"):
+                    return
+            except Exception:
+                return
+
+        try:
+            translated = _translate_ui_map_to_service_mapping(ui_map, dev, source_tag="migrated_from_config_json")
+            saved_path = _save_service_mapping_file(vendor, product, translated)
+            self.send_command({"cmd": "reload_mappings"})
+            cname = str(dev.get("name") or f"{vendor}:{product}")
+            info = {"controllerName": cname, "path": saved_path, "ts": time.time()}
+            with self._lock:
+                self._migrated_log.append(info)
+            msg = f"Copied your custom button map for {cname} to {saved_path} (your original config.json map was kept)."
+            log("[input-service] %s" % msg)
+            _de_push_notification("Input Service", "Custom Controller Map Copied", msg)
+            self._emit_sse("migration", {**info, "message": msg})
+        except Exception as exc:
+            log("[input-service] Custom map migration warning:", exc)
+
+    def _prune_dead_active_runs(self):
+        """Detect crashed or exited launched processes so game_running/owner resets cleanly."""
+        dead_entries = []
+        with _active_lock:
+            kept = []
+            for e in _ACTIVE_RUNS:
+                proc = e.get("proc")
+                pid = e.get("pid")
+                alive = True
+                if proc is not None and proc.poll() is not None:
+                    alive = False
+                elif pid:
+                    try:
+                        os.kill(int(pid), 0)
+                    except OSError:
+                        alive = False
+                if alive:
+                    kept.append(e)
+                else:
+                    dead_entries.append(e)
+            if dead_entries:
+                _ACTIVE_RUNS[:] = kept
+        for e in dead_entries:
+            _flush_run_playtime_entry(e)
+        return bool(dead_entries)
+
+    def _sync_runtime_state(self):
+        now = time.monotonic()
+        try:
+            if now - self._last_prune_ts >= 0.75:
+                self._last_prune_ts = now
+                self._prune_dead_active_runs()
+
+            self.sync_game_state(None)
+            self.sync_config_now(force=False)
+
+            if self._last_guide_open and (now - self._last_renew_ts >= 5.0):
+                self._last_renew_ts = now
+                self.send_command({"cmd": "renew_owner", "lease_seconds": 15.0})
+        except Exception:
+            pass
+
+    def _apply_state_payload(self, data):
+        if not isinstance(data, dict):
+            return
+        uinput_ok = bool(data.get("uinput_available", True))
+        uinput_err = str(data.get("uinput_error") or "")
+        devs_list = data.get("devices") if isinstance(data.get("devices"), list) else []
+        new_devs = {}
+        new_nodes = set()
+        for d in devs_list:
+            if isinstance(d, dict) and d.get("device_id"):
+                did = str(d["device_id"])
+                new_devs[did] = d
+                if d.get("devnode"):
+                    dn = str(d["devnode"])
+                    new_nodes.add(dn)
+                    try:
+                        new_nodes.add(os.path.realpath(dn))
+                    except OSError:
+                        pass
+        warn_now = False
+        with self._lock:
+            self._devices = new_devs
+            self._opened_devnodes = new_nodes
+            self._owner = str(data.get("owner") or self._owner)
+            self._game_running = bool(data.get("game_running", self._game_running))
+            self._mouse_active = bool(data.get("mouse_active", self._mouse_active))
+            self._mouse_mode = str(data.get("mouse_mode") or self._mouse_mode)
+            if data.get("mappings_dir"):
+                self._mappings_dir = str(data["mappings_dir"])
+            prev_avail = self._mouse_available
+            self._mouse_available = uinput_ok
+            self._mouse_unavailable_reason = uinput_err
+            if not uinput_ok and (prev_avail or not self._uinput_warned):
+                self._uinput_warned = True
+                warn_now = True
+            elif uinput_ok:
+                self._uinput_warned = False
+
+        if warn_now:
+            wmsg = f"System mouse unavailable ({uinput_err or 'no /dev/uinput permission'}) — using in-launcher fallback cursor. Open Self-Check to fix."
+            log("[input-service] %s" % wmsg)
+            _de_push_notification("Input Service", "System Mouse Unavailable (Using In-Launcher Cursor)", wmsg)
+            self._emit_sse("uinput_warning", {"available": False, "reason": uinput_err, "message": wmsg})
+
+        for d in devs_list:
+            self._maybe_migrate_ui_map_for_device(d)
+
+        self._emit_sse("state", self.state_snapshot())
+        self._push_tester_frame(force=True)
+
+    def _update_stick_nav_edges(self):
+        with self._lock:
+            lx = ly = 0.0
+            for am in self._axes_by_dev.values():
+                if abs(am.get("lx", 0.0)) > abs(lx):
+                    lx = float(am.get("lx", 0.0))
+                if abs(am.get("ly", 0.0)) > abs(ly):
+                    ly = float(am.get("ly", 0.0))
+            press_t = 0.46
+            rel_t = 0.22
+            nxt = {
+                "left": (lx < -rel_t) if self._stick_dirs["left"] else (lx < -press_t),
+                "right": (lx > rel_t) if self._stick_dirs["right"] else (lx > press_t),
+                "up": (ly < -rel_t) if self._stick_dirs["up"] else (ly < -press_t),
+                "down": (ly > rel_t) if self._stick_dirs["down"] else (ly > press_t),
+            }
+            changes = []
+            for dname, val in nxt.items():
+                if val != self._stick_dirs[dname]:
+                    self._stick_dirs[dname] = val
+                    changes.append((dname, val))
+        if changes:
+            roles = self._action_target_roles()
+            if roles:
+                for dname, pressed in changes:
+                    self._emit_sse("action", {
+                        "action": dname,
+                        "pressed": pressed,
+                        "source": "stick",
+                        "ts": time.time(),
+                    }, target_roles=roles)
+
+    def _handle_event(self, ev):
+        global _MOUSE_MODE_ACTIVE, _MOUSE_MODE_SEQ
+        etype = str(ev.get("type") or "")
+
+        if etype == "hello":
+            self._apply_state_payload(ev)
+            return
+        if etype == "reply":
+            if ev.get("ok") and isinstance(ev.get("data"), dict) and "devices" in ev["data"] and "owner" in ev["data"]:
+                self._apply_state_payload(ev["data"])
+            return
+
+        if etype == "device_added":
+            dev = ev.get("device") if isinstance(ev.get("device"), dict) else None
+            if dev and dev.get("device_id"):
+                did = str(dev["device_id"])
+                with self._lock:
+                    self._devices[did] = dev
+                    if dev.get("devnode"):
+                        self._opened_devnodes.add(str(dev["devnode"]))
+                        try:
+                            self._opened_devnodes.add(os.path.realpath(str(dev["devnode"])))
+                        except OSError:
+                            pass
+                self._maybe_migrate_ui_map_for_device(dev)
+                self._emit_sse("devices", self.state_snapshot())
+                self._push_tester_frame(force=True)
+            return
+
+        if etype == "device_removed":
+            dev = ev.get("device") if isinstance(ev.get("device"), dict) else {}
+            did = str(dev.get("device_id") or "")
+            dn = str(dev.get("devnode") or "")
+            with self._lock:
+                self._devices.pop(did, None)
+                self._pressed_actions.pop(did, None)
+                self._axes_by_dev.pop(did, None)
+                if dn:
+                    self._opened_devnodes.discard(dn)
+                    try:
+                        self._opened_devnodes.discard(os.path.realpath(dn))
+                    except OSError:
+                        pass
+            self._emit_sse("devices", self.state_snapshot())
+            self._push_tester_frame(force=True)
+            return
+
+        if etype == "owner_changed":
+            with self._lock:
+                if ev.get("owner"):
+                    self._owner = str(ev["owner"])
+                if "game_running" in ev:
+                    self._game_running = bool(ev["game_running"])
+            self._emit_sse("state", self.state_snapshot())
+            return
+
+        if etype == "emergency_ungrab":
+            with self._lock:
+                self._owner = str(ev.get("owner") or "launcher")
+                self._mouse_active = False
+            log("[input-service] Emergency ungrab triggered (%s)" % ev.get("reason", "chord"))
+            self._emit_sse("state", self.state_snapshot())
+            return
+
+        if etype == "tap" and ev.get("action") == "guide":
+            # Authoritative backend Guide handling (works over fullscreen apps/games without duplicate debounce)
+            if _has_active_launch_session() or not DRY_LAUNCH:
+                _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.0)
+            return
+
+        if etype == "long_press" and ev.get("action") == "select":
+            ui_cfg = (load_config().get("ui") or {})
+            mode = str(ui_cfg.get("selectHoldExitMode") or "apps")
+            if mode not in ("apps", "all"):
+                mode = "apps"
+            if _has_active_launch_session():
+                stopped = exit_focused_launched_target(mode)
+                if stopped > 0:
+                    log("buildslate-input Select long-press [mode=%s]: stopped %d" % (mode, stopped))
+                    _set_launcher_layer(keep_above=False, focus=True, minimize=False)
+                    _focus_launcher_window()
+                    self.sync_game_state(False)
+            self._emit_sse("select_long_press", {"mode": mode, "ts": time.time()})
+            return
+
+        if etype == "mouse_mode":
+            active = bool(ev.get("active"))
+            uinput_ok = bool(ev.get("uinput_available", self._mouse_available))
+            uinput_err = str(ev.get("uinput_error") or self._mouse_unavailable_reason or "")
+            warn_now = False
+            with self._lock:
+                self._mouse_active = active
+                if ev.get("mode"):
+                    self._mouse_mode = str(ev["mode"])
+                self._mouse_available = uinput_ok
+                self._mouse_unavailable_reason = uinput_err
+                if active and not uinput_ok and not self._uinput_warned:
+                    self._uinput_warned = True
+                    warn_now = True
+            with _active_lock:
+                _MOUSE_MODE_ACTIVE = active
+                _MOUSE_MODE_SEQ += 1
+            if uinput_ok:
+                _show_desktop_mouse_osd(active)
+            elif warn_now:
+                wmsg = f"System mouse unavailable ({uinput_err or 'no /dev/uinput permission'}) — using in-launcher fallback cursor. Open Self-Check to fix."
+                log("[input-service] %s" % wmsg)
+                _de_push_notification("Input Service", "System Mouse Unavailable (Using In-Launcher Cursor)", wmsg)
+                self._emit_sse("uinput_warning", {"available": False, "reason": uinput_err, "message": wmsg})
+            self._emit_sse("mouse_mode", {
+                "active": active,
+                "mode": self._mouse_mode,
+                "mouseAvailable": uinput_ok,
+                "mouseUnavailableReason": uinput_err,
+                "seq": _MOUSE_MODE_SEQ,
+                "ts": time.time(),
+            })
+            return
+
+        if etype == "button":
+            did = str(ev.get("device_id") or "")
+            svc_act = str(ev.get("action") or "")
+            pressed = bool(ev.get("pressed"))
+            src = str(ev.get("source") or "evdev")
+            raw_code = ev.get("raw_code")
+            with self._lock:
+                hset = self._pressed_actions.setdefault(did, set())
+                if pressed:
+                    hset.add(svc_act)
+                else:
+                    hset.discard(svc_act)
+                dpad_ok = bool(self._dpad_enabled)
+                mouse_on = bool(self._mouse_active)
+                mouse_avail = bool(self._mouse_available)
+
+            self._push_tester_frame(force=False)
+
+            if svc_act == "guide":
+                return
+            # Suppress D-Pad navigation when user disabled D-Pad in Settings (Tester still receives it above)
+            if not dpad_ok and src in ("hat", "dpad") and svc_act in ("up", "down", "left", "right"):
+                return
+            # When system /dev/uinput mouse mode is active & available, don't forward click/nav buttons into menus
+            if mouse_on and mouse_avail and svc_act not in ("back", "select"):
+                return
+
+            ui_act = _SERVICE_ACTION_TO_UI_ACTION.get(svc_act)
+            if ui_act:
+                roles = self._action_target_roles()
+                if roles:
+                    self._emit_sse("action", {
+                        "action": ui_act,
+                        "serviceAction": svc_act,
+                        "pressed": pressed,
+                        "source": src,
+                        "rawCode": raw_code,
+                        "deviceId": did,
+                        "ts": time.time(),
+                    }, target_roles=roles)
+            return
+
+        if etype == "axis":
+            did = str(ev.get("device_id") or "")
+            axis = str(ev.get("axis") or "")
+            try:
+                val = float(ev.get("value", 0.0))
+            except (TypeError, ValueError):
+                val = 0.0
+            with self._lock:
+                self._axes_by_dev.setdefault(did, {})[axis] = val
+                mouse_on = bool(self._mouse_active)
+                mouse_avail = bool(self._mouse_available)
+            if axis in ("lx", "ly") and not (mouse_on and mouse_avail):
+                self._update_stick_nav_edges()
+            self._push_tester_frame(force=False)
+            if mouse_on and not mouse_avail:
+                self._push_fallback_cursor_axes(force=False)
+            return
+
+    def _mark_fallback_active(self, reason):
+        with self._lock:
+            was_connected = self._connected
+            self._connected = False
+            self._sock = None
+            self._opened_devnodes.clear()
+            self._pressed_actions.clear()
+            self._axes_by_dev.clear()
+            self._stick_dirs = {"left": False, "right": False, "up": False, "down": False}
+            should_notify = (was_connected or not self._fallback_notified)
+            self._fallback_notified = True
+        if should_notify:
+            msg = f"Input service: Not running (using fallback). {reason} Open Settings -> Controls -> Self-Check to fix."
+            log("[input-service] %s" % msg)
+            _de_push_notification("Input Service", "Input Service Not Running (Using Fallback)", msg)
+            self._emit_sse("state", self.state_snapshot())
+
+    def _loop(self):
+        while True:
+            sp = _input_socket_path()
+            if not os.path.exists(sp):
+                if (time.monotonic() - self._startup_ts) >= 2.0:
+                    self._mark_fallback_active("buildslate-input socket not found.")
+                time.sleep(1.0)
+                continue
+            sock = None
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(1.0)
+                sock.connect(sp)
+                sock.setblocking(False)
+                was_fallback = self._fallback_notified
+                with self._lock:
+                    self._sock = sock
+                    self._connected = True
+                    self._ever_connected = True
+                    self._fallback_notified = False
+                self._last_cfg_sig = None
+                self._last_game_running = not bool(_has_active_launch_session())
+                self.send_command({
+                    "cmd": "hello",
+                    "client": "buildslate-de-launcher",
+                    "subscribe": [
+                        "button",
+                        "tap",
+                        "long_press",
+                        "chord",
+                        "axis",
+                        "mouse_mode",
+                        "owner_changed",
+                        "device_added",
+                        "device_removed",
+                        "emergency_ungrab",
+                    ],
+                })
+                self.sync_config_now(force=True)
+                self.sync_game_state(None)
+                log("[input-service] Connected to standalone buildslate-input service at %s" % sp)
+                if was_fallback:
+                    _de_push_notification("Input Service", "Input Service Running", "Reconnected to buildslate-input. Legacy fallback reader paused.")
+                self._emit_sse("state", self.state_snapshot())
+                buf = bytearray()
+                while True:
+                    self._sync_runtime_state()
+                    rlist, _, _ = select.select([sock], [], [], 0.25)
+                    if not rlist:
+                        continue
+                    try:
+                        chunk = sock.recv(8192)
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    while b"\n" in buf:
+                        idx = buf.index(b"\n")
+                        raw = bytes(buf[:idx]).strip()
+                        del buf[: idx + 1]
+                        if not raw:
+                            continue
+                        try:
+                            msg = json.loads(raw.decode("utf-8", "replace"))
+                            if isinstance(msg, dict):
+                                self._handle_event(msg)
+                        except Exception:
+                            pass
+            except Exception as exc:
+                self._mark_fallback_active(f"Disconnected from buildslate-input ({exc}).")
+            else:
+                self._mark_fallback_active("buildslate-input connection closed.")
+            finally:
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+            time.sleep(1.0)
+
+
+_INPUT_SERVICE_BRIDGE = _InputServiceBridge()
+
+
 def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55):
     """Toggle or set Quick Guide overlay state across Wayland Layer-Shell, KWin 6, labwc, and X11."""
     global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
@@ -11837,9 +14132,13 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
         else:
             next_open = bool(force_open)
         _GUIDE_TOGGLE_SEQ += 1
+        seq_now = _GUIDE_TOGGLE_SEQ
         _BRIDGE_STATE["guideOpen"] = next_open
 
+    _INPUT_SERVICE_BRIDGE.set_guide_open(next_open)
+
     if DRY_LAUNCH:
+        _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {"open": next_open, "seq": seq_now, "focusedGame": False})
         return next_open, False
 
     use_native_layer = bool(
@@ -11867,6 +14166,7 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
             _minimize_launcher_window()
             focused_game = _focus_active_run_target()
             _LAST_FOREGROUND_WIN = None
+    _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {"open": next_open, "seq": seq_now, "focusedGame": focused_game})
     return next_open, focused_game
 
 
@@ -12060,36 +14360,70 @@ def _js_select_exit_watcher():
             system_bridge_active = bool(session_active and bridge_mode in ("hybrid", "keys") and not guide_open_now)
             bridge_keys_active = system_bridge_active or bp_mouse_active
 
+            # When standalone buildslate-input is connected, yield ALL controller reading to it while
+            # keeping ONLY the real-keyboard shortcut watcher (Super+G / Alt+Home) active and
+            # skipping every devnode opened by buildslate-input (including BT consumer-control devices).
+            service_connected = _INPUT_SERVICE_BRIDGE.connected
+            excluded_nodes = _INPUT_SERVICE_BRIDGE.opened_devnodes() if service_connected else set()
+            if service_connected:
+                if fds or ev_fds:
+                    _close_js_fds(fds)
+                    _close_js_fds(ev_fds)
+                    ev_meta.clear()
+                    ev_btns.clear()
+                    ev_axes.clear()
+                    dev_meta.clear()
+                    ax_maps.clear()
+                    ax_vals.clear()
+                    btn_vals.clear()
+                    held.clear()
+                    bp_btns_down.clear()
+                    bridge.close()
+                    _sync_live_pad_state(False)
+                # Close any keyboard fd whose devnode buildslate-input has opened
+                for kfd, kpath in list(kbd_fds.items()):
+                    if kpath in excluded_nodes or os.path.realpath(kpath) in excluded_nodes:
+                        try:
+                            os.close(kfd)
+                        except OSError:
+                            pass
+                        kbd_fds.pop(kfd, None)
+
             if now - last_scan >= 1.5:
                 last_scan = now
-                existing_paths = set(fds.values())
-                for path in sorted(glob.glob("/dev/input/js*"))[:8]:
-                    if path in existing_paths:
-                        continue
-                    try:
-                        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-                        fds[fd] = path
-                        dname, bmap, is_ph = _detect_js_device_info(fd)
-                        dev_meta[fd] = {"name": dname, "bmap": bmap, "phantom": is_ph}
-                        ax_maps[fd] = _detect_js_axis_map(fd)
-                        ax_vals[fd] = {}
-                        btn_vals[fd] = {}
-                    except OSError:
-                        pass
+                if not service_connected:
+                    existing_paths = set(fds.values())
+                    for path in sorted(glob.glob("/dev/input/js*"))[:8]:
+                        if path in existing_paths:
+                            continue
+                        try:
+                            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                            fds[fd] = path
+                            dname, bmap, is_ph = _detect_js_device_info(fd)
+                            dev_meta[fd] = {"name": dname, "bmap": bmap, "phantom": is_ph}
+                            ax_maps[fd] = _detect_js_axis_map(fd)
+                            ax_vals[fd] = {}
+                            btn_vals[fd] = {}
+                        except OSError:
+                            pass
                 existing_ev = set(ev_fds.values()) | set(kbd_fds.values())
                 for evp in _sort_evdev_paths(glob.glob("/dev/input/event*"), limit=128):
                     if evp in existing_ev:
                         continue
+                    if service_connected and (evp in excluded_nodes or os.path.realpath(evp) in excluded_nodes):
+                        continue
                     fd = None
                     try:
                         fd = os.open(evp, os.O_RDONLY | os.O_NONBLOCK)
-                        meta = _read_evdev_gamepad_meta(fd, evp)
-                        if meta:
-                            ev_fds[fd] = evp
-                            ev_meta[fd] = meta
-                            ev_btns[fd] = {}
-                            ev_axes[fd] = {}
-                        elif _is_evdev_keyboard_device(fd, evp):
+                        if not service_connected:
+                            meta = _read_evdev_gamepad_meta(fd, evp)
+                            if meta:
+                                ev_fds[fd] = evp
+                                ev_meta[fd] = meta
+                                ev_btns[fd] = {}
+                                ev_axes[fd] = {}
+                                continue
+                        if _is_evdev_keyboard_device(fd, evp, excluded_devnodes=excluded_nodes):
                             kbd_fds[fd] = evp
                         else:
                             os.close(fd)
@@ -12099,18 +14433,21 @@ def _js_select_exit_watcher():
                                 os.close(fd)
                             except OSError:
                                 pass
-                _sync_live_pad_state(bp_mouse_active)
+                if not service_connected:
+                    _sync_live_pad_state(bp_mouse_active)
 
-            all_watch_fds = list(fds.keys()) + list(ev_fds.keys()) + list(kbd_fds.keys())
+            all_watch_fds = list(kbd_fds.keys()) if service_connected else (list(fds.keys()) + list(ev_fds.keys()) + list(kbd_fds.keys()))
             if not all_watch_fds:
-                _sync_live_pad_state(bp_mouse_active)
-                if not bridge_keys_active and not bp_mouse_active:
-                    bridge.close()
-                time.sleep(0.45)
+                if not service_connected:
+                    _sync_live_pad_state(bp_mouse_active)
+                    if not bridge_keys_active and not bp_mouse_active:
+                        bridge.close()
+                time.sleep(0.35 if service_connected else 0.45)
                 continue
 
             try:
-                readable, _, _ = select.select(all_watch_fds, [], [], CURSOR_TICK_S if (bridge_keys_active or bp_mouse_active) else 0.08)
+                wait_s = 0.25 if service_connected else (CURSOR_TICK_S if (bridge_keys_active or bp_mouse_active) else 0.08)
+                readable, _, _ = select.select(all_watch_fds, [], [], wait_s)
             except (OSError, ValueError):
                 _close_js_fds(fds)
                 _close_js_fds(ev_fds)
@@ -12155,8 +14492,11 @@ def _js_select_exit_watcher():
                             if ev_v == 1:
                                 has_super = (125 in kbd_held) or (126 in kbd_held)
                                 has_alt = (56 in kbd_held) or (100 in kbd_held)
-                                if ev_c in (0xAC, 0x16A) or (ev_c == 34 and has_super) or (ev_c == 102 and has_alt):
-                                    _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55)
+                                # Real keyboard shortcuts ONLY (Super+G or Alt+Home); never consumer-control Guide
+                                if (ev_c == 34 and has_super) or (ev_c == 102 and has_alt):
+                                    _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.35)
+                    continue
+                if service_connected:
                     continue
 
                 if fd in ev_fds:
@@ -12334,6 +14674,9 @@ def _js_select_exit_watcher():
                         if role:
                             avals[role] = value
 
+            if service_connected:
+                continue
+
             # Evaluate hold/modifier states for Back-Paddle Mouse Mode
             merged = {}
             for av in ax_vals.values():
@@ -12349,6 +14692,9 @@ def _js_select_exit_watcher():
                     bp_mouse_active = False
                 elif rstick_moving or manual_mouse:
                     bp_mouse_active = True
+                    # Cancel Select-hold-to-close timer immediately when Select acts as mouse modifier
+                    if held:
+                        triggered = True
             # Note: In "toggle" mode, bp_mouse_active is flipped ONLY on paddle press OR force_seq_now change above!
 
             _sync_live_pad_state(bp_mouse_active)
@@ -12462,6 +14808,7 @@ def _js_select_exit_watcher():
 def _start_select_exit_watcher():
     if not sys.platform.startswith("linux"):
         return
+    _INPUT_SERVICE_BRIDGE.start()
     threading.Thread(target=_js_select_exit_watcher, daemon=True, name="js-select-watcher").start()
 
 
@@ -12876,6 +15223,42 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _extract_request_token(self):
+        tok = (self.headers.get("X-BuildSlate-Token") or "").strip()
+        if tok:
+            return tok
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+        return ""
+
+    def _has_valid_header_token(self):
+        tok = self._extract_request_token()
+        return bool(tok) and hmac.compare_digest(tok, SESSION_TOKEN)
+
+    def _has_valid_session_cookie(self):
+        raw_cookie = self.headers.get("Cookie") or ""
+        if not raw_cookie:
+            return False
+        try:
+            jar = SimpleCookie()
+            jar.load(raw_cookie)
+            morsel = jar.get(SESSION_COOKIE_NAME)
+            val = morsel.value if morsel else ""
+            return bool(val) and hmac.compare_digest(val, SESSION_TOKEN)
+        except Exception:
+            return False
+
+    def _session_cookie_header(self):
+        return "%s=%s; Path=/; HttpOnly; SameSite=Strict" % (SESSION_COOKIE_NAME, SESSION_TOKEN)
+
+    def _reject_missing_token(self):
+        return self._json(401, {
+            "ok": False,
+            "code": "MISSING_SESSION_TOKEN",
+            "error": "Missing session token",
+        })
+
     def _file(self, path):
         ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
         if path.endswith(".js"):
@@ -12950,6 +15333,36 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/styles.css", "/icon.svg") or (path.startswith("/js/") and path.endswith(".js")):
             return self._serve_app_asset(path.lstrip("/"))
 
+        # Single-use launch nonce exchange sets HttpOnly SameSite=Strict session cookie
+        if path == "/auth/launch":
+            qs = parse_qs(parsed.query)
+            nonce = (qs.get("nonce") or [""])[0]
+            nxt = (qs.get("next") or [""])[0].strip().lower()
+            if not _consume_launch_nonce(nonce):
+                return self._reject_missing_token()
+            loc = "/?overlay=guide" if nxt == "guide" else "/"
+            return self._send(302, b"", headers={
+                "Location": loc,
+                "Set-Cookie": self._session_cookie_header(),
+            })
+
+        # Fallback browser bootstrap: exchanges HttpOnly SameSite=Strict cookie for in-memory token
+        if path == "/api/auth/token":
+            sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sfs and sfs not in ("same-origin", "none"):
+                return self._reject_missing_token()
+            if not (self._has_valid_session_cookie() or self._has_valid_header_token()):
+                return self._reject_missing_token()
+            return self._json(200, {"ok": True, "token": SESSION_TOKEN})
+
+        # Browser-tag media/script/download endpoints allow either header token OR HttpOnly session cookie
+        if path == "/library.js" or path.startswith("/art/") or path in ("/api/local-file", "/api/theme/proxy", "/api/config/export"):
+            if not (self._has_valid_header_token() or self._has_valid_session_cookie()):
+                return self._reject_missing_token()
+        elif path.startswith("/api/"):
+            if not self._has_valid_header_token():
+                return self._reject_missing_token()
+
         if path == "/library.js":
             body = ("window.LIBRARY = " + json.dumps(lib.public()) + ";\n").encode()
             return self._send(200, body, "application/javascript; charset=utf-8")
@@ -13004,6 +15417,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/system/quick-status":
             return self._json(200, {"ok": True, **_quick_controls_status()})
 
+        if path == "/api/desktop/boot-health":
+            return self._json(200, {"ok": True, "version": VERSION, "pid": os.getpid()})
+        if path == "/api/desktop/rollback/status":
+            return self._json(200, {"ok": True, **_resolve_install_info()})
         if path == "/api/desktop/session":
             return self._json(200, _desktop_session_info())
         if path == "/api/desktop/update/check":
@@ -13035,12 +15452,44 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "tasks": tasks})
         if path == "/api/system/scanner":
             return self._json(200, {"ok": True, "apps": scan_native_linux_apps(load_config())})
-        if path == "/api/gamepad-state":
+        if path in ("/api/gamepad-state", "/api/gamepad-live"):
             with _active_lock:
                 snap = dict(_LIVE_PAD_STATE)
                 snap["axes"] = list(snap.get("axes") or [0.0, 0.0, 0.0, 0.0])
                 snap["buttons"] = list(snap.get("buttons") or [0.0] * 32)
             return self._json(200, {"ok": True, **snap})
+        if path == "/api/input/state":
+            return self._json(200, _INPUT_SERVICE_BRIDGE.state_snapshot())
+        if path == "/api/input/stream":
+            qs = parse_qs(parsed.query)
+            role = (qs.get("role") or ["launcher"])[0]
+            cid, q = _INPUT_SERVICE_BRIDGE.register_sse(role=role)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                init_frame = "event: state\ndata: %s\n\n" % json.dumps(_INPUT_SERVICE_BRIDGE.state_snapshot(), separators=(",", ":"))
+                self.wfile.write(init_frame.encode("utf-8"))
+                self.wfile.flush()
+                while True:
+                    try:
+                        item = q.get(timeout=_INPUT_SERVICE_BRIDGE.HEARTBEAT_INTERVAL_S)
+                        ev_name = str(item.get("event") or "message")
+                        ev_json = json.dumps(item.get("data"), separators=(",", ":"))
+                        chunk = f"event: {ev_name}\ndata: {ev_json}\n\n".encode("utf-8")
+                    except queue.Empty:
+                        hb_json = json.dumps({"ts": time.time(), "connected": _INPUT_SERVICE_BRIDGE.connected}, separators=(",", ":"))
+                        chunk = f"event: heartbeat\ndata: {hb_json}\n\n".encode("utf-8")
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
+            finally:
+                _INPUT_SERVICE_BRIDGE.unregister_sse(cid)
+            return
         if path == "/api/gamepad/diagnostics":
             return self._json(200, {"ok": True, **_collect_gamepad_diagnostics()})
         if path == "/api/storefronts/oauth/status":
@@ -13089,7 +15538,16 @@ class Handler(BaseHTTPRequestHandler):
             })
         if path == "/api/config":
             cfg = load_config()
-            return self._json(200, {"ok": True, "ui": cfg.get("ui", {}), "config": cfg})
+            safe_cfg = dict(cfg)
+            if safe_cfg.get("steamgriddb_api_key"):
+                safe_cfg["steamgriddb_api_key"] = ""
+            return self._json(200, {"ok": True, "ui": cfg.get("ui", {}), "config": safe_cfg, "sgdb": _sgdb_key_status(cfg)})
+        if path == "/api/config/security-status":
+            return self._json(200, {"ok": True, **_get_security_status(load_config())})
+        if path == "/api/input/self-check":
+            return self._json(200, _run_input_self_check())
+        if path == "/api/config/backups":
+            return self._json(200, _list_config_backups())
         if path == "/api/config/export":
             cfg = load_config()
             return self._send(
@@ -13120,9 +15578,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"not found")
             return self._file(rp)
 
+        if path == "/api/sgdb/key":
+            return self._json(200, {"ok": True, **_sgdb_key_status(load_config())})
+
         if path == "/api/sgdb/search":
             q = (parse_qs(parsed.query).get("q") or [""])[0]
             cfg = load_config()
+            if not get_sgdb_key(cfg):
+                return self._json(400, {"ok": False, "needsSgdbKey": True, "results": [], "error": SGDB_NO_KEY_ERROR})
             return self._json(200, {"ok": True, "results": sgdb_search(q, cfg)})
 
         if path == "/api/sgdb/assets":
@@ -13134,6 +15597,8 @@ class Handler(BaseHTTPRequestHandler):
             if not gid.isdigit():
                 return self._json(400, {"error": "Invalid SteamGridDB gameId"})
             cfg = load_config()
+            if not get_sgdb_key(cfg):
+                return self._json(400, {"ok": False, "needsSgdbKey": True, "assets": [], "error": SGDB_NO_KEY_ERROR})
             return self._json(200, {"ok": True, "assets": sgdb_assets(int(gid), kind, cfg, types=types, dimensions=dims)})
 
         if path == "/api/theme/auto":
@@ -13425,6 +15890,20 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         lib = self.server.library
 
+        if not self._has_valid_header_token():
+            return self._reject_missing_token()
+
+        if path == "/api/auth/session-cookie":
+            return self._send(
+                200,
+                json.dumps({"ok": True}).encode(),
+                "application/json",
+                headers={"Set-Cookie": self._session_cookie_header()},
+            )
+
+        if path == "/api/auth/mint-nonce":
+            return self._json(200, {"ok": True, "nonce": _mint_launch_nonce(30.0)})
+
         if path == "/api/upload-splash":
             qs = parse_qs(parsed.query)
             kind = "audio" if (qs.get("kind") or ["video"])[0] == "audio" else "video"
@@ -13562,6 +16041,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"ok": False, "error": "Incorrect PIN"})
             return self._json(200, {"ok": True})
 
+        if path == "/api/desktop/boot-ok":
+            if os.environ.get("BUILDSLATE_DE_RECOVERY_BOOT") != "1":
+                _clear_pending_update_marker()
+            return self._json(200, {"ok": True, "version": VERSION})
+        if path == "/api/desktop/rollback":
+            code, payload = _desktop_apply_rollback(req)
+            return self._json(code, payload)
         if path == "/api/desktop/displays":
             return self._json(200, _desktop_apply_display(req))
         if path == "/api/desktop/update/apply":
@@ -13712,7 +16198,10 @@ class Handler(BaseHTTPRequestHandler):
                 _MOUSE_MODE_SEQ += 1
                 _MOUSE_MODE_FORCE_SEQ += 1
                 seq_now = _MOUSE_MODE_SEQ
-            _show_desktop_mouse_osd(next_on)
+            if _INPUT_SERVICE_BRIDGE.connected:
+                _INPUT_SERVICE_BRIDGE.set_mouse_mode(active=next_on)
+            else:
+                _show_desktop_mouse_osd(next_on)
             return self._json(200, {"ok": True, "enabled": next_on, "active": next_on, "seq": seq_now})
 
         if path == "/api/steam/apply-silent-config":
@@ -13900,12 +16389,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/resume-launcher":
             _clear_launch_tracking(clear_steam=True)
+            _INPUT_SERVICE_BRIDGE.set_owner("launcher")
             return self._json(200, {"ok": True})
 
         if path == "/api/exit-running":
             mode = "all" if str(req.get("mode", "apps")) == "all" else "apps"
             focused_only = req.get("focusedOnly", True) is not False
             stopped = exit_focused_launched_target(mode) if focused_only else exit_running_items(mode)
+            _INPUT_SERVICE_BRIDGE.sync_game_state(None)
             return self._json(200, {"ok": True, "stopped": stopped, "mode": mode, "focusedOnly": focused_only})
 
         if path == "/api/rescan":
@@ -13924,6 +16415,7 @@ class Handler(BaseHTTPRequestHandler):
                 update_user_config(save_ui)
             except (ValueError, OSError) as e:
                 return self._json(500, {"error": str(e)})
+            _INPUT_SERVICE_BRIDGE.sync_config_now(force=True)
             lib.get(force=True)
             return self._json(200, {"ok": True})
 
@@ -13941,8 +16433,40 @@ class Handler(BaseHTTPRequestHandler):
                 update_user_config(replace_cfg)
             except (ValueError, OSError) as e:
                 return self._json(500, {"error": str(e)})
+            _INPUT_SERVICE_BRIDGE.sync_config_now(force=True)
             lib.get(force=True)
             return self._json(200, {"ok": True, "library": lib.public()})
+
+        if path == "/api/config/backups/create":
+            try:
+                load_config()
+                with _cfg_lock:
+                    created = _create_config_backup("manual", skip_if_identical=False)
+                if not created:
+                    return self._json(500, {"ok": False, "error": "Could not create settings backup."})
+                info_out = _list_config_backups()
+                info_out["backup"] = created
+                info_out["message"] = "Saved settings backup (%s)." % created["label"]
+                return self._json(200, info_out)
+            except Exception as e:
+                return self._json(500, {"ok": False, "error": "Backup failed: %s" % e})
+
+        if path == "/api/config/backups/restore":
+            if not req.get("confirmed"):
+                return self._json(400, {"ok": False, "requiresConfirm": True, "error": "Confirmation required to restore settings backup."})
+            ok, msg, detail = _restore_config_backup(req.get("backupId"))
+            if not ok:
+                return self._json(400, {"ok": False, "error": msg})
+            lib.get(force=True)
+            out = {"ok": True, "message": msg}
+            if isinstance(detail, dict):
+                out.update(detail)
+            out["backups"] = _list_config_backups().get("backups", [])
+            return self._json(200, out)
+
+        if path == "/api/config/notices/ack":
+            _ack_config_notices()
+            return self._json(200, {"ok": True})
 
         if path == "/api/set-item-media":
             item_id = str(req.get("id", ""))
@@ -14019,12 +16543,131 @@ class Handler(BaseHTTPRequestHandler):
             lib.get(force=True)
             return self._json(200, {"ok": True})
 
+        if path == "/api/sgdb/key":
+            raw_key = req.get("apiKey")
+            if raw_key is None:
+                raw_key = req.get("key")
+            if raw_key is None or not isinstance(raw_key, str):
+                return self._json(400, {"ok": False, "error": "apiKey must be a string"})
+            clean_key = raw_key.strip()
+            if len(clean_key) > 128 or any(ch.isspace() or ord(ch) < 33 or ord(ch) > 126 for ch in clean_key):
+                return self._json(400, {"ok": False, "error": "Invalid SteamGridDB API key format."})
+            def save_sgdb_key(d):
+                d["steamgriddb_api_key"] = clean_key
+            try:
+                update_user_config(save_sgdb_key)
+                _harden_secret_permissions(record_report=True)
+            except (ValueError, OSError) as e:
+                return self._json(500, {"ok": False, "error": str(e)})
+            st = _sgdb_key_status(load_config())
+            msg = "SteamGridDB API key saved." if clean_key else "SteamGridDB API key cleared."
+            return self._json(200, {"ok": True, "message": msg, **st})
+
+        if path == "/api/input/install-service":
+            uninstall = bool(req.get("uninstall")) or str(req.get("action") or "").lower() == "uninstall"
+            ok, payload = _install_or_uninstall_input_service(uninstall=uninstall)
+            return self._json(200 if ok else 400, payload)
+
+        if path == "/api/input/service-action":
+            ok, payload = _input_service_action(req.get("action"))
+            return self._json(200 if ok else 400, payload)
+
+        if path == "/api/input/owner":
+            owner = str(req.get("owner") or "").strip().lower()
+            if owner not in ("game", "launcher", "guide_bar"):
+                return self._json(400, {"ok": False, "error": "Invalid owner (expected game, launcher, or guide_bar)."})
+            lease = req.get("leaseSeconds")
+            sent = _INPUT_SERVICE_BRIDGE.set_owner(owner, lease_seconds=lease)
+            return self._json(200, {"ok": True, "owner": owner, "forwarded": bool(sent)})
+
+        if path == "/api/input/tester":
+            active = bool(req.get("active"))
+            cnt = _INPUT_SERVICE_BRIDGE.set_tester_active(active)
+            return self._json(200, {"ok": True, "active": active, "testerClients": cnt, "snapshot": _INPUT_SERVICE_BRIDGE.tester_snapshot()})
+
+        if path == "/api/input/mapping":
+            ui_map = req.get("map")
+            if not isinstance(ui_map, dict):
+                return self._json(400, {"ok": False, "error": "map must be a JSON object"})
+            snap = _INPUT_SERVICE_BRIDGE.state_snapshot()
+            devs = [d for d in (snap.get("devices") or []) if d.get("role") == "gamepad"]
+            req_v = str(req.get("vendor") or "").strip().lower()
+            req_p = str(req.get("product") or "").strip().lower()
+            target_dev = None
+            if req_v and req_p:
+                for d in devs:
+                    if str(d.get("vendor") or "").lower() == req_v and str(d.get("product") or "").lower() == req_p:
+                        target_dev = d
+                        break
+                if target_dev is None:
+                    target_dev = {
+                        "vendor": req_v,
+                        "product": req_p,
+                        "name": str(req.get("name") or f"Controller {req_v}:{req_p}"),
+                        "key_codes": req.get("keyCodes") if isinstance(req.get("keyCodes"), list) else [],
+                        "abs_codes": req.get("absCodes") if isinstance(req.get("absCodes"), list) else [],
+                    }
+            elif devs:
+                target_dev = devs[0]
+            if not target_dev:
+                return self._json(200, {
+                    "ok": True,
+                    "savedToService": False,
+                    "mappingsDir": _input_mappings_dir(),
+                    "message": "Saved in config.json (plug in a controller to write its per-controller input-mappings file).",
+                })
+            try:
+                if bool(req.get("reset")):
+                    vid = str(target_dev.get("vendor") or "0000").lower().zfill(4)
+                    pid = str(target_dev.get("product") or "0000").lower().zfill(4)
+                    override_fp = os.path.join(_input_mappings_dir(), f"{vid}_{pid}.json")
+                    if os.path.isfile(override_fp):
+                        os.unlink(override_fp)
+                    reloaded = _INPUT_SERVICE_BRIDGE.send_command({"cmd": "reload_mappings"})
+                    log("[input-service] Reset per-controller map %s to SDL defaults (reloaded=%s)" % (override_fp, reloaded))
+                    return self._json(200, {
+                        "ok": True,
+                        "savedToService": True,
+                        "reset": True,
+                        "path": override_fp,
+                        "reloaded": bool(reloaded),
+                        "mappingsDir": _input_mappings_dir(),
+                    })
+                translated = _translate_ui_map_to_service_mapping(ui_map, target_dev, source_tag="custom-user")
+                saved_fp = _save_service_mapping_file(translated["vendor"], translated["product"], translated)
+                reloaded = _INPUT_SERVICE_BRIDGE.send_command({"cmd": "reload_mappings"})
+                log("[input-service] Saved custom controller map to %s (reloaded=%s)" % (saved_fp, reloaded))
+                return self._json(200, {
+                    "ok": True,
+                    "savedToService": True,
+                    "path": saved_fp,
+                    "reloaded": bool(reloaded),
+                    "mappingsDir": _input_mappings_dir(),
+                })
+            except Exception as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+
+        if path == "/api/input/fallback-notice":
+            ev_kind = str(req.get("event") or "fallback").strip().lower()
+            reason = str(req.get("reason") or "").strip()[:200]
+            if ev_kind == "recovered":
+                msg = reason or "Input service stream reconnected. Legacy polling paused."
+                log("[input-service] %s" % msg)
+                _de_push_notification("Input Service", "Input Service Running", msg)
+            else:
+                msg = reason or "Input stream dropped — switched to legacy controller fallback."
+                log("[input-service] %s" % msg)
+                _de_push_notification("Input Service", "Input Service Not Running (Using Fallback)", msg)
+            return self._json(200, {"ok": True})
+
         if path == "/api/sgdb/refetch":
             item_id = str(req.get("id", ""))
             it = lib.by_id(item_id)
             if not it:
                 return self._json(404, {"error": "Item not found"})
             cfg = load_config()
+            if not get_sgdb_key(cfg):
+                return self._json(400, {"ok": False, "needsSgdbKey": True, "error": SGDB_NO_KEY_ERROR})
             matches = sgdb_search(it.get("title") or "", cfg)
             if not matches:
                 return self._json(404, {"error": "No SteamGridDB matches found"})
@@ -15387,11 +18030,17 @@ def shell_candidates(url, session_mode=False):
         except Exception:
             return False
 
+    def _launch_url_for_candidate():
+        p = urlparse(url)
+        if p.scheme in ("http", "https") and p.netloc:
+            return "%s://%s/auth/launch?nonce=%s" % (p.scheme, p.netloc, _mint_launch_nonce(30.0))
+        return url
+
     if (session_mode or preferred_shell in ("webkitgtk", "qtwebengine")) and preferred_shell not in ("chromium", "firefox"):
         if preferred_shell in ("auto", "webkitgtk") and _probe_host("webkitgtk"):
-            candidates.append(("webkitgtk", [sys.executable, shell_host, url, "--backend", "webkitgtk"]))
+            candidates.append(("webkitgtk", [sys.executable, shell_host, _launch_url_for_candidate(), "--reload-url", url, "--backend", "webkitgtk"]))
         if preferred_shell in ("auto", "qtwebengine") and _probe_host("qtwebengine"):
-            candidates.append(("qtwebengine", [sys.executable, shell_host, url, "--backend", "qtwebengine"]))
+            candidates.append(("qtwebengine", [sys.executable, shell_host, _launch_url_for_candidate(), "--reload-url", url, "--backend", "qtwebengine"]))
 
     profile = os.path.join(CONFIG_DIR, "browser-profile")
     os.makedirs(profile, exist_ok=True)
@@ -15412,7 +18061,7 @@ def shell_candidates(url, session_mode=False):
             ch, "--kiosk", "--class=buildslate-de-shell", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
             "--autoplay-policy=no-user-gesture-required", "--disable-infobars",
             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
-            "--enable-features=VaapiVideoDecoder,VaapiIgnoreDriverChecks", ozone_flag, url,
+            "--enable-features=VaapiVideoDecoder,VaapiIgnoreDriverChecks", ozone_flag, _launch_url_for_candidate(),
         ]
         if preferred_shell == "chromium":
             candidates.insert(0, ("chromium", ch_cmd))
@@ -15431,7 +18080,7 @@ def shell_candidates(url, session_mode=False):
                 )
         except Exception:
             pass
-        ff_cmd = [ff, "--kiosk", "--no-remote", "--profile", profile, url]
+        ff_cmd = [ff, "--kiosk", "--no-remote", "--profile", profile, _launch_url_for_candidate()]
         if preferred_shell == "firefox":
             candidates.insert(0, ("firefox", ff_cmd))
         else:
@@ -15452,8 +18101,17 @@ def browser_command(url, session_mode=False):
 # ---------------------------------------------------------------- installer (desktop icon + native DE)
 def install():
     dest = os.path.join(HOME, ".local/share/buildslate-de")
+    prev_dest = dest + ".prev"
     os.makedirs(dest, exist_ok=True)
-    for name in ("launcher.py", "index.html", "styles.css", "icon.svg", "SETUP.txt", "install-de.sh"):
+
+    # Save previous app-mode install into ~/.local/share/buildslate-de.prev before overwriting (preserves steamcmd/ and never touches ~/.config)
+    backed_up_prev = False
+    prev_ver = ""
+    if os.path.isfile(os.path.join(dest, "launcher.py")) and os.path.realpath(APP_DIR) != os.path.realpath(dest):
+        prev_ver = _read_launcher_version(os.path.join(dest, "launcher.py"))
+        backed_up_prev = _backup_user_de_tree(dest, prev_dest)
+
+    for name in _DE_RUNTIME_FILES:
         src, dst = os.path.join(APP_DIR, name), os.path.join(dest, name)
         if os.path.isfile(src) and os.path.realpath(src) != os.path.realpath(dst):
             shutil.copy2(src, dst)
@@ -15468,18 +18126,20 @@ def install():
                 if os.path.isfile(sp):
                     shutil.copy2(sp, os.path.join(s_dst, fn))
 
-    os.chmod(os.path.join(dest, "launcher.py"), 0o755)
-    for ex in ("install-de.sh", "session/buildslate-de-session", "session/buildslate-de-inner", "session/buildslate-de-shell.py", "session/buildslate-de-overlay.py"):
-        ep = os.path.join(dest, ex)
-        if os.path.isfile(ep):
-            os.chmod(ep, 0o755)
-    os.makedirs(FONTS_DIR, exist_ok=True)
-    os.makedirs(SOUNDS_DIR, exist_ok=True)
+    _chmod_de_tree_exec(dest)
+    if backed_up_prev:
+        _write_pending_update_marker(dest, prev_dest, VERSION, prev_ver)
 
+    runner_path = os.path.join(dest, "session", "buildslate-de-app-runner")
+    exec_line = (
+        'Exec=bash "%s"' % runner_path
+        if os.path.isfile(runner_path)
+        else 'Exec=python3 "%s"' % os.path.join(dest, "launcher.py")
+    )
     entry = (
         "[Desktop Entry]\nType=Application\nName=BuildSlateDE\nComment=BuildSlateDE & Game Launcher\n"
-        'Exec=python3 "%s"\nIcon=%s\nTerminal=false\nCategories=Game;System;\n'
-        % (os.path.join(dest, "launcher.py"), os.path.join(dest, "icon.svg"))
+        "%s\nIcon=%s\nTerminal=false\nCategories=Game;System;\n"
+        % (exec_line, os.path.join(dest, "icon.svg"))
     )
     placed = []
     apps = os.path.join(HOME, ".local/share/applications")
@@ -15504,7 +18164,12 @@ def install():
             subprocess.run(["gio", "set", t, "metadata::trusted", "true"], capture_output=True)
         placed.append(t)
     log("Installed to", dest, "and", ", ".join(placed))
-    info("BuildSlateDE %s is installed.\n\nTo install as a full Native Linux Desktop Environment at your login screen, run:\nsudo %s/install-de.sh" % (VERSION, dest))
+    extra_prev = (
+        "\nPrevious version (v%s) was saved in %s." % (prev_ver or "unknown", prev_dest)
+        if backed_up_prev
+        else ""
+    )
+    info("BuildSlateDE %s is installed.%s\n\nTo install as a full Native Linux Desktop Environment at your login screen, run:\nsudo %s/install-de.sh" % (VERSION, extra_prev, dest))
     return 0
 
 
@@ -15535,8 +18200,14 @@ def main():
     VERBOSE, DRY_LAUNCH = args.verbose, args.dry_launch
     if args.session:
         os.environ["COUCH_DE_SESSION"] = "1"
+    mig_receipt = _migrate_legacy_config_dir()
     open_log()
     log("BuildSlateDE", VERSION, "starting", "(session mode)" if args.session else "(app mode)")
+    if mig_receipt:
+        log(
+            "Copied %d file(s) from %s to %s (old folder kept untouched as backup)"
+            % (int(mig_receipt.get("copiedFiles") or 0), LEGACY_CONFIG_DIR, CONFIG_DIR)
+        )
 
     if args.install_de or args.uninstall_de:
         return install_desktop_environment(uninstall=args.uninstall_de)
@@ -15566,6 +18237,14 @@ def main():
     _SERVER_PORT = int(server.server_address[1])
     _SERVER_REF = server
     url = "http://127.0.0.1:%d/" % _SERVER_PORT
+    _write_runtime_session_token(_SERVER_PORT)
+    perm_report = _harden_secret_permissions(record_report=True)
+    if perm_report.get("changedFiles"):
+        changed_desc = ", ".join(
+            "%s (%s->600)" % (f["path"], f["previousMode"])
+            for f in perm_report["changedFiles"]
+        )
+        log("Locked secret file permissions to owner-only 600:", changed_desc)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def _initial_hydrate():
@@ -15599,10 +18278,12 @@ def main():
                 time.sleep(3600)
         except KeyboardInterrupt:
             _stop_native_overlay_host()
+            _remove_runtime_session_token()
             return 0
 
     candidates = shell_candidates(url, session_mode=bool(args.session))
     if not candidates:
+        _remove_runtime_session_token()
         alert("No supported shell host or browser found. Install webkitgtk6.0/webkit2gtk4.1, Chromium, or Firefox.")
         return 1
 
@@ -15610,9 +18291,12 @@ def main():
     try:
         for idx, (backend_name, cmd) in enumerate(candidates):
             os.environ["COUCH_DE_SHELL_ACTIVE"] = backend_name
-            log("Opening shell host [%s]: %s" % (backend_name, " ".join(cmd)))
+            log("Opening shell host [%s]" % backend_name)
             started_at = time.monotonic()
-            _LAUNCHER_BROWSER_PROC = subprocess.Popen(cmd, start_new_session=True)
+            shell_env = dict(os.environ)
+            if backend_name in ("webkitgtk", "qtwebengine"):
+                shell_env["BUILDSLATE_DE_API_TOKEN"] = SESSION_TOKEN
+            _LAUNCHER_BROWSER_PROC = subprocess.Popen(cmd, env=shell_env, start_new_session=True)
             last_rc = _LAUNCHER_BROWSER_PROC.wait()
             elapsed = time.monotonic() - started_at
             log("Shell host [%s] exited rc=%s after %.1fs" % (backend_name, last_rc, elapsed))
@@ -15625,6 +18309,7 @@ def main():
             break
     finally:
         _stop_native_overlay_host()
+        _remove_runtime_session_token()
         _LAUNCHER_BROWSER_PROC = None
         server.shutdown()
     return int(last_rc) if last_rc != 42 else 1

@@ -106,7 +106,11 @@
       if (path) qs.set("path", path);
       qs.set("mode", state.mode);
       const r = await fetch("/api/browse?" + qs.toString());
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) {
+        if (window.toast) window.toast(j.error || "Missing session token");
+        return false;
+      }
       if (!r.ok) {
         if (window.toast) window.toast(j.error || "Could not open folder");
         return false;

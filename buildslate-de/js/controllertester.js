@@ -99,6 +99,38 @@
   let kbDpad = { up: false, down: false, left: false, right: false };
   let kbListenerBound = false;
   let domCache = null;
+  let unsubTesterFrame = null;
+  let unsubStatusChange = null;
+
+  function getInputService() {
+    return window.BuildSlateInputService || null;
+  }
+
+  function isServiceMode() {
+    const svc = getInputService();
+    return Boolean(svc && typeof svc.isServiceActive === "function" && svc.isServiceActive());
+  }
+
+  function syncMappingToService(uiMap, opts = {}) {
+    const svc = getInputService();
+    if (!svc || typeof svc.saveCustomMapping !== "function") return;
+    const pads = getConnectedPads();
+    const pad = pickDisplayPad(pads);
+    const payload = {
+      map: uiMap || {},
+      reset: Boolean(opts.reset),
+    };
+    if (pad) {
+      if (pad._vendor) payload.vendor = pad._vendor;
+      if (pad._product) payload.product = pad._product;
+      if (pad.id) payload.name = pad.id;
+    }
+    svc.saveCustomMapping(payload).then((res) => {
+      if (res && res.ok && res.savedToService && res.path && window.toast && opts.announcePath) {
+        window.toast(`Saved per-controller map to ${res.path}`);
+      }
+    }).catch(() => {});
+  }
 
   function isOpen() {
     return openState;
@@ -435,6 +467,10 @@
   }
 
   function getConnectedPads() {
+    if (isServiceMode()) {
+      const svc = getInputService();
+      return svc && typeof svc.getTesterPads === "function" ? svc.getTesterPads() : [];
+    }
     if (typeof window.getBuildSlateGamepads === "function") {
       return window.getBuildSlateGamepads();
     }
@@ -543,6 +579,7 @@
         Object.assign(ui.gamepad.map, wizardState.collected);
         ui.gamepad.customized = true;
         if (typeof ctx.onSave === "function") ctx.onSave();
+        syncMappingToService(ui.gamepad.map, { announcePath: true });
       }
       const count = Object.keys(wizardState.collected).length;
       wizardState = null;
@@ -583,6 +620,7 @@
     focusKey = "bind-" + key;
     const pretty = formatBindingSpec(spec);
     if (typeof ctx.onSave === "function") ctx.onSave();
+    syncMappingToService(ui.gamepad.map, { announcePath: false });
     if (window.toast) window.toast("Bound " + key + " → " + pretty);
     render();
   }
@@ -598,6 +636,7 @@
     ui.gamepad.customized = preset.customized;
     listeningKey = null;
     if (typeof ctx.onSave === "function") ctx.onSave();
+    syncMappingToService(ui.gamepad.map, { reset: !preset.customized, announcePath: preset.customized });
     if (window.toast) window.toast("Applied preset: " + preset.label);
     render();
   }
@@ -609,6 +648,7 @@
     ui.gamepad = JSON.parse(JSON.stringify(def));
     listeningKey = null;
     if (typeof ctx.onSave === "function") ctx.onSave();
+    syncMappingToService(ui.gamepad.map, { reset: true, announcePath: false });
     if (window.toast) window.toast("Controller mapping reset to defaults");
     render();
   }
@@ -726,58 +766,79 @@
   }
 
   function assessPadDiagnostics(pad) {
+    const svc = getInputService();
+    const svcState = svc && typeof svc.getState === "function" ? svc.getState() : null;
+    const svcRunning = isServiceMode();
+    const mapDir = (svcState && svcState.mappingsDir) || "~/.config/buildslate-de/input-mappings";
+
+    if (svcRunning) {
+      const mouseWarn = svcState && svcState.mouseAvailable === false;
+      const vid = pad && pad._vendor ? pad._vendor : "<vid>";
+      const pid = pad && pad._product ? pad._product : "<pid>";
+      const mapSrc = (pad && pad._mappingSource) ? pad._mappingSource : "SDL GameControllerDB";
+      const mapFile = `${mapDir}/${vid}_${pid}.json`;
+      if (!pad) {
+        return {
+          protoLabel: "Input service: Running",
+          paddleBadge: mouseWarn ? "Mouse Fallback (No /dev/uinput)" : "Live buildslate-input Stream (≤60 Hz)",
+          ok: !mouseWarn,
+          detail: mouseWarn
+            ? "buildslate-input is running, but /dev/uinput permission is missing (using in-launcher fallback cursor). Open Settings → Controls → Self-Check to fix. Press any button on your controller to inspect live signals."
+            : `Showing live controller state from buildslate-input (udev hotplug). Custom rebinds save per controller to ${mapDir}/<vid>_<pid>.json.`,
+        };
+      }
+      return {
+        protoLabel: `Input service: Running · ${mapSrc}`,
+        paddleBadge: mouseWarn
+          ? "Mouse Fallback (No /dev/uinput)"
+          : ((pad._hasSeparatePaddles ? "L4 / R4 Paddles Active ✓" : `buildslate-input (${vid}:${pid})`)),
+        ok: !mouseWarn,
+        detail: mouseWarn
+          ? `Showing live events from buildslate-input (${pad._devnode || "evdev"}). System mouse unavailable (no /dev/uinput permission — open Self-Check to fix). Custom map file: ${mapFile}`
+          : `Showing live events from buildslate-input (${pad._devnode || "evdev"}, owner: ${svcState ? svcState.owner : "launcher"}). Custom rebinds save to ${mapFile}.`,
+      };
+    }
+
     const name = pad ? String(pad.id || "").toLowerCase() : "";
     const drv = pad && pad._driver ? String(pad._driver).toLowerCase() : "";
     const codes = (pad && Array.isArray(pad._evdevKeycodes)) ? pad._evdevKeycodes : [];
     const btnLen = pad && pad.buttons ? pad.buttons.length : 0;
-    const xoneLoaded = Boolean(diagData && diagData.xoneLoaded);
     const hasPaddleCodes = Boolean(
       (pad && pad._hasSeparatePaddles)
       || btnLen >= 18
       || codes.some((c) => c === 0x13f || (c >= 0x224 && c <= 0x227) || (c >= 0x2c0 && c <= 0x2cf)),
     );
+    const fallbackHint = "Input service: Not running (using fallback) — open Settings → Controls → Self-Check to install or start buildslate-input without a terminal.";
 
     if (!pad) {
       return {
-        protoLabel: "Waiting for Controller",
-        paddleBadge: xoneLoaded ? "Xbox GIP (xone) Ready" : "DInput Evdev Bridge Active",
-        ok: true,
-        detail: "DirectInput (B0-B31 & BTN_TRIGGER_HAPPY) and Xbox One GIP (xone) separate back paddles are supported automatically once you press any button.",
+        protoLabel: "Input service: Not running (using fallback)",
+        paddleBadge: "Open Self-Check to Enable Service",
+        ok: false,
+        detail: `${fallbackHint} Press any button to test fallback signals.`,
       };
     }
     if (drv.includes("xone") || drv.includes("xpadneo") || (pad._protocol === "xone-gip")) {
       return {
-        protoLabel: `Xbox GIP (${drv || "xone"})`,
-        paddleBadge: "L4 / R4 Separate Active ✓",
-        ok: true,
-        detail: "Xbox GIP driver detected. Separate back paddles (P1-P4 / BTN_TRIGGER_HAPPY5-8) are read natively over Linux evdev alongside triggers.",
+        protoLabel: "Input service: Not running (using fallback)",
+        paddleBadge: `Xbox GIP (${drv || "xone"}) · Fallback`,
+        ok: false,
+        detail: `${fallbackHint} Currently reading Xbox GIP over legacy fallback.`,
       };
     }
     if (drv === "xpad" || pad._protocol === "xinput-360" || (pad.mapping === "standard" && (name.includes("xbox 360") || name.includes("xinput")))) {
       return {
-        protoLabel: drv ? `Xbox 360 XInput (${drv})` : "Xbox 360 XInput",
-        paddleBadge: hasPaddleCodes ? "Separate Grips Detected ✓" : "360 XInput: No USB Paddle Bits",
-        ok: hasPaddleCodes,
-        detail: hasPaddleCodes
-          ? "Extra grip codes detected alongside XInput."
-          : "Xbox 360 XInput USB packets only contain 14 button bits and cannot carry separate L4/R4 back paddles in hardware. Keep DirectInput (mapped via B17/B18 evdev) for independent paddles, or use Xbox One/Elite + Linux 'xone' driver.",
-      };
-    }
-    if (drv.includes("playstation") || name.includes("dualsense") || name.includes("dualshock")) {
-      return {
-        protoLabel: "PlayStation HID",
-        paddleBadge: hasPaddleCodes ? "L4 / R4 Native Evdev ✓" : "Standard DualSense",
-        ok: true,
-        detail: hasPaddleCodes
-          ? "DualSense Edge rear paddles & Fn keys read via hid-playstation evdev."
-          : "PlayStation HID active. Use Auto-Map Wizard below if face/trigger layout differs.",
+        protoLabel: "Input service: Not running (using fallback)",
+        paddleBadge: hasPaddleCodes ? "XInput + Grips · Fallback" : "Xbox 360 XInput · Fallback",
+        ok: false,
+        detail: `${fallbackHint} Currently reading XInput over legacy fallback.`,
       };
     }
     return {
-      protoLabel: pad._evdevOnly ? "DInput (Evdev Direct)" : (pad.mapping ? "Standard HID" : "DirectInput / Linux HID"),
-      paddleBadge: hasPaddleCodes ? "L4 / R4 Separate (Evdev B17-B31) ✓" : "Full 32-Slot Evdev Active",
-      ok: true,
-      detail: "DirectInput & evdev pass-through active: extended buttons beyond B16 (L4=B17, R4=B18, BTN_TRIGGER_HAPPY*) map independently. Click Auto-Map Controller to calibrate A/B/LT/RT/D-Pad & paddles.",
+      protoLabel: "Input service: Not running (using fallback)",
+      paddleBadge: pad._evdevOnly ? "Evdev Fallback Active" : "Web Gamepad Fallback Active",
+      ok: false,
+      detail: `${fallbackHint} Rebinds currently save to config.json and will auto-copy to ${mapDir}/<vid>_<pid>.json once the service connects.`,
     };
   }
 
@@ -1159,6 +1220,11 @@
       }
     }
 
+    if (isServiceMode()) {
+      // Driven by ≤60 Hz tester_frame SSE pushes from buildslate-input (zero polling while idle)
+      return;
+    }
+
     if (listeningKey || (wizardState && wizardState.active) || testMode || pads.length > 0) {
       rafId = requestAnimationFrame(updateLiveDom);
     } else {
@@ -1172,6 +1238,10 @@
     rafId = null;
     clearTimeout(idleTimerId);
     idleTimerId = null;
+    if (isServiceMode()) {
+      updateLiveDom();
+      return;
+    }
     rafId = requestAnimationFrame(updateLiveDom);
   }
 
@@ -1197,6 +1267,25 @@
     domCache = null;
     setKbListeners(true);
     setPadConnListener(true);
+    const svc = getInputService();
+    if (svc) {
+      if (typeof svc.setTesterActive === "function") svc.setTesterActive(true);
+      if (typeof svc.onTesterFrame === "function") {
+        if (unsubTesterFrame) unsubTesterFrame();
+        unsubTesterFrame = svc.onTesterFrame(() => {
+          if (openState) updateLiveDom();
+        });
+      }
+      if (typeof svc.onStatusChange === "function") {
+        if (unsubStatusChange) unsubStatusChange();
+        unsubStatusChange = svc.onStatusChange(() => {
+          if (openState) {
+            render();
+            wakeLiveDom();
+          }
+        });
+      }
+    }
     const modal = $("#ct-modal");
     if (modal) modal.classList.remove("hidden");
     fetch("/api/gamepad/diagnostics")
@@ -1225,6 +1314,12 @@
     domCache = null;
     setKbListeners(false);
     setPadConnListener(false);
+    if (unsubTesterFrame) { unsubTesterFrame(); unsubTesterFrame = null; }
+    if (unsubStatusChange) { unsubStatusChange(); unsubStatusChange = null; }
+    const svc = getInputService();
+    if (svc && typeof svc.setTesterActive === "function") {
+      svc.setTesterActive(false);
+    }
     cancelAnimationFrame(rafId);
     rafId = null;
     clearTimeout(idleTimerId);

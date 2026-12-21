@@ -26,6 +26,7 @@ import signal
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 
@@ -178,12 +179,68 @@ def format_perf_chips(data):
     return chips
 
 
+def _load_session_token() -> str:
+    tok = (os.environ.pop("BUILDSLATE_DE_API_TOKEN", "") or "").strip()
+    if tok:
+        return tok
+    cands = []
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt:
+        cands.append(os.path.join(rt, "buildslate-de", "session.token"))
+    st = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    cands.append(os.path.join(st, "buildslate-de", "session.token"))
+    for fp in cands:
+        try:
+            if os.path.isfile(fp):
+                with open(fp, "r", encoding="utf-8") as f:
+                    d = json.loads(f.read())
+                if isinstance(d, dict) and d.get("token"):
+                    return str(d["token"]).strip()
+        except Exception:
+            pass
+    return ""
+
+
+def _build_token_bootstrap_js(token: str) -> str:
+    if not token:
+        return ""
+    return (
+        "(function(){try{Object.defineProperty(window,'__BUILDSLATE_TOKEN__',"
+        "{value:" + json.dumps(token) + ",configurable:true,writable:true});"
+        "}catch(e){window.__BUILDSLATE_TOKEN__=" + json.dumps(token) + ";}})();"
+    )
+
+
+def _guide_launch_url(base_url: str, api_token: str) -> str:
+    clean_base = base_url.rstrip("/")
+    if api_token:
+        try:
+            req = urllib.request.Request(
+                clean_base + "/api/auth/mint-nonce",
+                data=b"{}",
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "X-BuildSlate-Token": api_token,
+                },
+            )
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            if isinstance(data, dict) and data.get("nonce"):
+                return f"{clean_base}/auth/launch?nonce={data['nonce']}&next=guide"
+        except Exception:
+            pass
+    return clean_base + "/?overlay=guide"
+
+
 class _BackendPoller:
     """Background daemon polling BuildSlateDE's local HTTP API without blocking GUI threads."""
 
-    def __init__(self, base_url: str, guide_layer_capable: bool):
+    def __init__(self, base_url: str, guide_layer_capable: bool, api_token: str = ""):
         self.base_url = base_url.rstrip("/")
         self.guide_layer_capable = guide_layer_capable
+        self.api_token = (api_token or "").strip()
         self.lock = threading.Lock()
         self.stop_ev = threading.Event()
         self.wake_ev = threading.Event()
@@ -204,6 +261,7 @@ class _BackendPoller:
         self.osd_until = 0.0
         self._last_perf_fetch = 0.0
         self._fail_count = 0
+        self._auth_warned = False
 
     def wake(self):
         self.wake_ev.set()
@@ -213,9 +271,18 @@ class _BackendPoller:
         self.wake_ev.set()
 
     def _get_json(self, path: str, timeout: float = 0.9):
-        req = urllib.request.Request(self.base_url + path, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", "replace"))
+        hdrs = {"Accept": "application/json"}
+        if self.api_token:
+            hdrs["X-BuildSlate-Token"] = self.api_token
+        req = urllib.request.Request(self.base_url + path, headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and not self._auth_warned:
+                self._auth_warned = True
+                print("[buildslate-de-overlay] Missing session token (HTTP 401)", file=sys.stderr)
+            raise
 
     def start(self):
         t = threading.Thread(target=self._run, daemon=True)
@@ -289,7 +356,7 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
     Gtk4LayerShell.set_margin(win, edge.RIGHT, 14 if right else 0)
 
 
-def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool) -> int:
+def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api_token: str = "") -> int:
     import cairo
     import gi
     gi.require_version("Gtk", "4.0")
@@ -314,7 +381,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool) -> 
         except Exception:
             WebKit = None
 
-    poller = _BackendPoller(base_url, guide_layer_capable=(WebKit is not None))
+    poller = _BackendPoller(base_url, guide_layer_capable=(WebKit is not None), api_token=api_token)
     poller.start()
 
     app = Gtk.Application(
@@ -416,14 +483,27 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool) -> 
             g_settings = WebKit.Settings()
             g_settings.set_enable_javascript(True)
             g_settings.set_media_playback_requires_user_gesture(False)
-            guide_wv = WebKit.WebView(settings=g_settings)
+            g_ucm = WebKit.UserContentManager()
+            boot_js = _build_token_bootstrap_js(api_token)
+            if boot_js:
+                try:
+                    g_ucm.add_script(WebKit.UserScript.new(
+                        boot_js,
+                        WebKit.UserContentInjectedFrames.TOP_FRAME,
+                        WebKit.UserScriptInjectionTime.START,
+                        ["http://127.0.0.1/*", "http://localhost/*"],
+                        None,
+                    ))
+                except Exception:
+                    pass
+            guide_wv = WebKit.WebView(settings=g_settings, user_content_manager=g_ucm)
             rgba_tr = Gdk.RGBA()
             rgba_tr.parse("rgba(0,0,0,0)")
             try:
                 guide_wv.set_background_color(rgba_tr)
             except Exception:
                 pass
-            guide_wv.load_uri(base_url.rstrip("/") + "/?overlay=guide")
+            guide_wv.load_uri(_guide_launch_url(base_url, api_token))
             guide_win.set_child(guide_wv)
             guide_win.set_visible(False)
 
@@ -496,7 +576,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool) -> 
     return int(app.run([]))
 
 
-def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool) -> int:
+def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api_token: str = "") -> int:
     import cairo
     import gi
     gi.require_version("Gtk", "3.0")
@@ -523,7 +603,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool) -> 
             except Exception:
                 continue
 
-    poller = _BackendPoller(base_url, guide_layer_capable=(WebKit2 is not None))
+    poller = _BackendPoller(base_url, guide_layer_capable=(WebKit2 is not None), api_token=api_token)
     poller.start()
 
     css = b"""
@@ -633,10 +713,24 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool) -> 
             GtkLayerShell.set_anchor(guide_win, ed, True)
         gset = WebKit2.Settings()
         gset.set_enable_javascript(True)
-        gwv = WebKit2.WebView.new_with_settings(gset)
+        g_ucm = WebKit2.UserContentManager()
+        boot_js = _build_token_bootstrap_js(api_token)
+        if boot_js:
+            try:
+                g_ucm.add_script(WebKit2.UserScript.new(
+                    boot_js,
+                    WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                    WebKit2.UserScriptInjectionTime.START,
+                    ["http://127.0.0.1/*", "http://localhost/*"],
+                    None,
+                ))
+            except Exception:
+                pass
+        gwv = WebKit2.WebView.new_with_user_content_manager(g_ucm)
+        gwv.set_settings(gset)
         rgba_tr = Gdk.RGBA(0, 0, 0, 0)
         gwv.set_background_color(rgba_tr)
-        gwv.load_uri(base_url.rstrip("/") + "/?overlay=guide")
+        gwv.load_uri(_guide_launch_url(base_url, api_token))
         guide_win.add(gwv)
 
     state = {"pos": "top-right", "hud_vis": False, "guide_vis": False, "last_sig": ""}
@@ -704,11 +798,11 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool) -> 
     return 0
 
 
-def run_qt6(base_url: str) -> int:
+def run_qt6(base_url: str, api_token: str = "") -> int:
     from PyQt6.QtCore import Qt, QTimer  # type: ignore
     from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QWidget  # type: ignore
 
-    poller = _BackendPoller(base_url, guide_layer_capable=False)
+    poller = _BackendPoller(base_url, guide_layer_capable=False, api_token=api_token)
     poller.start()
 
     app = QApplication(sys.argv)
@@ -823,16 +917,18 @@ def main() -> int:
         print(json.dumps({"backend": backend, "guideLayer": guide_layer, "caps": caps}))
         return 0 if backend != "none" else 42
 
+    api_token = _load_session_token()
+
     if backend == "gtk4-layer-shell":
-        return run_gtk4(args.url, use_layer_shell=True, enable_guide_layer=guide_layer)
+        return run_gtk4(args.url, use_layer_shell=True, enable_guide_layer=guide_layer, api_token=api_token)
     if backend == "gtk3-layer-shell":
-        return run_gtk3(args.url, use_layer_shell=True, enable_guide_layer=guide_layer)
+        return run_gtk3(args.url, use_layer_shell=True, enable_guide_layer=guide_layer, api_token=api_token)
     if backend == "gtk3-x11":
-        return run_gtk3(args.url, use_layer_shell=False, enable_guide_layer=False)
+        return run_gtk3(args.url, use_layer_shell=False, enable_guide_layer=False, api_token=api_token)
     if backend == "qt6-overlay":
-        return run_qt6(args.url)
+        return run_qt6(args.url, api_token=api_token)
     if backend == "gtk4-window":
-        return run_gtk4(args.url, use_layer_shell=False, enable_guide_layer=False)
+        return run_gtk4(args.url, use_layer_shell=False, enable_guide_layer=False, api_token=api_token)
     return 42
 
 

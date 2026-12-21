@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.16 — Native Linux Desktop Environment Session Entrypoint
+# BuildSlateDE v0.7.21 — Native Linux Desktop Environment Session Entrypoint
 # Invoked by SDDM / GDM / LightDM / Greetd via /usr/share/wayland-sessions/buildslate-de.desktop
 # or /usr/share/xsessions/buildslate-de-x11.desktop, or directly from a TTY.
 
@@ -45,8 +45,8 @@ export XDG_SESSION_DESKTOP="buildslate-de"
 export DESKTOP_SESSION="buildslate-de"
 export BUILDSLATE_DE_SESSION="1"
 export COUCH_DE_SESSION="1"
-export BUILDSLATE_DE_VERSION="0.7.16"
-export COUCH_DE_VERSION="0.7.16"
+export BUILDSLATE_DE_VERSION="0.7.21"
+export COUCH_DE_VERSION="0.7.21"
 
 # Prevent WebKitGTK DMA-BUF renderer crash/blank screen on Fedora Wayland & X11
 if [[ "${BUILDSLATE_DE_WEBKIT_DMABUF:-0}" != "1" && "${COUCH_DE_WEBKIT_DMABUF:-0}" != "1" ]]; then
@@ -143,7 +143,7 @@ for comp in kwin_wayland labwc cage gamescope; do
 done
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  echo "BuildSlateDE v0.7.16 Pre-Flight Check"
+  echo "BuildSlateDE v0.7.21 Pre-Flight Check"
   echo "  APP_DIR           : ${APP_DIR:-MISSING}"
   echo "  INNER_BIN         : ${INNER_BIN:-MISSING}"
   echo "  PREFERRED_COMP    : $PREFERRED_COMPOSITOR"
@@ -155,7 +155,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
 fi
 
 log_msg "=========================================="
-log_msg "BuildSlateDE v0.7.16 session starting (mode=$MODE, user=${USER:-$(id -un)}, vtnr=${XDG_VTNR:-none}, dbus=${DBUS_SESSION_BUS_ADDRESS:-unset})"
+log_msg "BuildSlateDE v0.7.21 session starting (mode=$MODE, user=${USER:-$(id -un)}, vtnr=${XDG_VTNR:-none}, dbus=${DBUS_SESSION_BUS_ADDRESS:-unset})"
 
 if [[ -z "$APP_DIR" ]]; then
   log_msg "FATAL: launcher.py not found in /opt/buildslate-de or ~/.local/share/buildslate-de"
@@ -164,8 +164,8 @@ fi
 export BUILDSLATE_DE_HOME="$APP_DIR"
 export COUCH_DE_HOME="$APP_DIR"
 
-# Write/refresh universal labwc config (including global Super+G & Alt+Home Guide overlay bindings)
-if [[ ! -f "$LABWC_DIR/rc.xml" ]] || ! grep -q 'guide-toggle' "$LABWC_DIR/rc.xml" 2>/dev/null || grep -qE '<allowTearing>|<name>BuildSlateDE</name>' "$LABWC_DIR/rc.xml" 2>/dev/null; then
+# Write/refresh universal labwc config (including token-authenticated Super+G & Alt+Home Guide overlay bindings)
+if [[ ! -f "$LABWC_DIR/rc.xml" ]] || ! grep -q 'X-BuildSlate-Token' "$LABWC_DIR/rc.xml" 2>/dev/null || grep -qE '<allowTearing>|<name>BuildSlateDE</name>' "$LABWC_DIR/rc.xml" 2>/dev/null; then
   cat > "$LABWC_DIR/rc.xml" <<'EOF'
 <?xml version="1.0"?>
 <labwc_config>
@@ -176,10 +176,10 @@ if [[ ! -f "$LABWC_DIR/rc.xml" ]] || ! grep -q 'guide-toggle' "$LABWC_DIR/rc.xml
   <keyboard>
     <default />
     <keybind key="W-g">
-      <action name="Execute" command="sh -c 'curl -fsS -m 1 -X POST http://127.0.0.1:8777/api/system/guide-toggle >/dev/null 2>&1 || true'" />
+      <action name="Execute" command="python3 -c 'import json,os,urllib.request; c=[os.path.join(os.environ.get(&quot;XDG_RUNTIME_DIR&quot;,&quot;&quot;),&quot;buildslate-de&quot;,&quot;session.token&quot;),os.path.join(os.environ.get(&quot;XDG_STATE_HOME&quot;,os.path.expanduser(&quot;~/.local/state&quot;)),&quot;buildslate-de&quot;,&quot;session.token&quot;)]; d=next((json.load(open(p)) for p in c if p and os.path.isfile(p)),{}); req=urllib.request.Request(f&quot;http://127.0.0.1:{d.get(&quot;port&quot;,8777)}/api/system/guide-toggle&quot;,data=b&quot;{}&quot;,headers={&quot;X-BuildSlate-Token&quot;:d.get(&quot;token&quot;,&quot;&quot;),&quot;Content-Type&quot;:&quot;application/json&quot;},method=&quot;POST&quot;); urllib.request.urlopen(req,timeout=1)'" />
     </keybind>
     <keybind key="A-Home">
-      <action name="Execute" command="sh -c 'curl -fsS -m 1 -X POST http://127.0.0.1:8777/api/system/guide-toggle >/dev/null 2>&1 || true'" />
+      <action name="Execute" command="python3 -c 'import json,os,urllib.request; c=[os.path.join(os.environ.get(&quot;XDG_RUNTIME_DIR&quot;,&quot;&quot;),&quot;buildslate-de&quot;,&quot;session.token&quot;),os.path.join(os.environ.get(&quot;XDG_STATE_HOME&quot;,os.path.expanduser(&quot;~/.local/state&quot;)),&quot;buildslate-de&quot;,&quot;session.token&quot;)]; d=next((json.load(open(p)) for p in c if p and os.path.isfile(p)),{}); req=urllib.request.Request(f&quot;http://127.0.0.1:{d.get(&quot;port&quot;,8777)}/api/system/guide-toggle&quot;,data=b&quot;{}&quot;,headers={&quot;X-BuildSlate-Token&quot;:d.get(&quot;token&quot;,&quot;&quot;),&quot;Content-Type&quot;:&quot;application/json&quot;},method=&quot;POST&quot;); urllib.request.urlopen(req,timeout=1)'" />
     </keybind>
     <keybind key="A-Tab">
       <action name="NextWindow" />

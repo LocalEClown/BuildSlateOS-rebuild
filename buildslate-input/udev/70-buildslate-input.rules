@@ -1,0 +1,20 @@
+# BuildSlateOS Controller Input Service udev rules
+# Grants the active logged-in desktop user (uaccess ACL) and the 'input' group
+# access to /dev/uinput (virtual mouse/scroll) and game controller event devices.
+# Never modifies normal typing keyboards or system power buttons.
+
+# Virtual input device (/dev/uinput) for back-paddle mouse mode
+KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess", OPTIONS+="static_node=uinput"
+
+# Game controllers and joysticks exposed through Linux evdev
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_JOYSTICK}=="1", MODE="0660", GROUP="input", TAG+="uaccess"
+
+# HID Consumer Control sibling nodes on common wireless controllers (Guide/Home button path)
+# Microsoft (045e), Sony (054c), Nintendo (057e), 8BitDo (2dc8), Valve (28de), Logitech (046d), GameSir (3537)
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="045e", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="054c", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="057e", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="2dc8", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="28de", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="046d", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="3537", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
