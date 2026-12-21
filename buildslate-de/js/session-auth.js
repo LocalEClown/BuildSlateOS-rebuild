@@ -1,4 +1,4 @@
-/* BuildSlateDE Session Token Auth Bootstrap (v0.7.35)
+/* BuildSlateDE Session Token Auth Bootstrap (v0.7.36)
  * Loaded first before all other scripts so every /api/* request carries the per-session
  * X-BuildSlate-Token header and missing-token 401 errors surface as "Missing session token".
  */
@@ -64,8 +64,9 @@
     }
   }
 
-  async function syncSessionCookie() {
-    if (!origFetch || !sessionToken || cookieSynced) return;
+  async function syncSessionCookie(force = false) {
+    if (!origFetch || !sessionToken) return false;
+    if (cookieSynced && !force) return true;
     if (cookieSyncPromise) return cookieSyncPromise;
     cookieSyncPromise = (async () => {
       try {
@@ -80,12 +81,14 @@
         });
         if (resp && resp.ok) {
           cookieSynced = true;
+          return true;
         }
       } catch {
         cookieSynced = false;
       } finally {
         cookieSyncPromise = null;
       }
+      return false;
     })();
     return cookieSyncPromise;
   }
@@ -211,6 +214,11 @@
   window.BuildSlateAuth = {
     hasToken: () => Boolean(sessionToken),
     ensureReady: ensureToken,
+    syncCookie: async (force = true) => {
+      const tok = sessionToken || await ensureToken();
+      if (!tok) return false;
+      return syncSessionCookie(Boolean(force));
+    },
     fetch: buildSlateFetch || origFetch,
     formatApiError,
     onMissingToken: (fn) => {

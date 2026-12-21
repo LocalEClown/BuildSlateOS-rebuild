@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.35"
+VERSION = "0.7.36"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -5658,8 +5658,89 @@ def _set_input_repair_status(**kwargs):
         _INPUT_REPAIR_STATUS.update(kwargs)
 
 
+_POLKIT_AGENT_NAMES = (
+    "polkit-kde-authentication-agent-1",
+    "polkit-gnome-authentication-agent-1",
+    "lxqt-policykit-agent",
+    "polkit-mate-authentication-agent-1",
+    "xfce-polkit",
+    "hyprpolkitagent",
+    "pantheon-agent-polkit",
+    "ukui-polkit",
+    "cinnamon-polkit-agent",
+)
+
+
+def _has_polkit_agent_running():
+    """Return True if a graphical Polkit authentication agent is running for the current user."""
+    if not sys.platform.startswith("linux"):
+        return False
+    uid = os.getuid()
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            pdir = f"/proc/{entry}"
+            try:
+                if os.stat(pdir).st_uid != uid:
+                    continue
+                comm = open(os.path.join(pdir, "comm"), "r", encoding="utf-8", errors="ignore").read().strip()
+                if comm in _POLKIT_AGENT_NAMES or ("polkit" in comm.lower() and "polkitd" not in comm.lower()):
+                    return True
+                cmdline = open(os.path.join(pdir, "cmdline"), "r", encoding="utf-8", errors="ignore").read().replace("\x00", " ").lower()
+                if any(name in cmdline for name in _POLKIT_AGENT_NAMES) or "authentication-agent" in cmdline:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
+def _wait_for_polkit_agent_ready(timeout_s=10.0):
+    """Wait for the desktop Polkit authentication agent to start before invoking pkexec at boot."""
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while True:
+        if _has_polkit_agent_running():
+            # Give the agent a brief moment to finish registering org.freedesktop.PolicyKit1 on D-Bus
+            time.sleep(0.5)
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.25)
+
+
+def _evaluate_input_self_check_health(rep, expected_version=VERSION):
+    """Pure evaluation of buildslate-input self-check health for startup & post-repair verification."""
+    rep = rep if isinstance(rep, dict) else {}
+    cmap = {str(c.get("id") or ""): c for c in (rep.get("checks") or []) if isinstance(c, dict)}
+    svc_chk = cmap.get("service") or {}
+    uinput_chk = cmap.get("uinput_permissions") or {}
+    ctrl_chk = cmap.get("controllers") or {}
+    svc_ok = (svc_chk.get("status") == "ok") and bool(rep.get("daemonRunning"))
+    uinput_ok = (uinput_chk.get("status") == "ok")
+    controllers_ok = (ctrl_chk.get("status") != "error")
+    daemon_ver = str(rep.get("daemonVersion") or "").strip()
+    version_ok = (not daemon_ver) or (not expected_version) or (daemon_ver == str(expected_version).strip())
+    uinput_writable = bool(uinput_chk.get("uinputWritable")) or (
+        uinput_ok or (os.path.exists("/dev/uinput") and os.access("/dev/uinput", os.W_OK))
+    )
+    healthy = bool(svc_ok and uinput_ok and controllers_ok and version_ok)
+    can_silent_restart = bool(uinput_ok and controllers_ok and uinput_writable and (not svc_ok or not version_ok))
+    return {
+        "healthy": healthy,
+        "svc_ok": svc_ok,
+        "uinput_ok": uinput_ok,
+        "controllers_ok": controllers_ok,
+        "version_ok": version_ok,
+        "daemon_version": daemon_ver,
+        "uinput_writable": uinput_writable,
+        "can_silent_restart": can_silent_restart,
+    }
+
+
 def _start_input_service_repair_async():
-    """Verify controller input service & /dev/uinput health at startup without prompting pkexec if healthy."""
+    """Verify controller input service & permissions at startup, waiting for boot services/Polkit before repairing."""
     with _INPUT_REPAIR_LOCK:
         if _INPUT_REPAIR_STATUS.get("loading"):
             return
@@ -5674,9 +5755,6 @@ def _start_input_service_repair_async():
             "message": "Checking Controller Input…",
         })
 
-    def _checks_map(rep):
-        return {str(c.get("id") or ""): c for c in (rep.get("checks") or []) if isinstance(c, dict)}
-
     def _worker():
         try:
             if not sys.platform.startswith("linux"):
@@ -5687,14 +5765,19 @@ def _start_input_service_repair_async():
                 )
                 return
 
+            unit_file = os.path.join(HOME, ".config", "systemd", "user", "buildslate-input.service")
             rep = _run_input_self_check()
-            cmap = _checks_map(rep)
-            svc_chk = cmap.get("service") or {}
-            uinput_chk = cmap.get("uinput_permissions") or {}
-            svc_ok = (svc_chk.get("status") == "ok") and bool(rep.get("daemonRunning"))
-            uinput_ok = uinput_chk.get("status") == "ok"
+            health = _evaluate_input_self_check_health(rep, expected_version=VERSION)
 
-            if svc_ok and uinput_ok:
+            # Give buildslate-input.service (just launched by buildslate-de-inner) a brief grace window to finish starting.
+            if (not health["svc_ok"]) and os.path.isfile(unit_file) and not DRY_LAUNCH:
+                grace_deadline = time.monotonic() + 2.5
+                while time.monotonic() < grace_deadline and not health["svc_ok"]:
+                    time.sleep(0.3)
+                    rep = _run_input_self_check()
+                    health = _evaluate_input_self_check_health(rep, expected_version=VERSION)
+
+            if health["healthy"]:
                 for _ in range(15):
                     if _INPUT_SERVICE_BRIDGE.connected:
                         break
@@ -5704,17 +5787,15 @@ def _start_input_service_repair_async():
                     repaired=False, needsAttention=False, stage="ready",
                     message="Controller Input Ready",
                 )
-                log("[input-service] Startup self-check: healthy (service running, /dev/uinput ready).")
+                log("[input-service] Startup self-check: healthy (service running, permissions ready).")
                 return
 
-            uinput_writable = bool(uinput_chk.get("uinputWritable")) or (
-                os.path.exists("/dev/uinput") and os.access("/dev/uinput", os.W_OK)
-            )
-            unit_file = os.path.join(HOME, ".config", "systemd", "user", "buildslate-input.service")
-
             # Try non-privileged systemd --user start/restart when udev permissions are already present.
-            if (not svc_ok) and uinput_writable and os.path.isfile(unit_file) and shutil.which("systemctl"):
-                _set_input_repair_status(stage="starting", message="Starting Controller Input…")
+            if health["can_silent_restart"] and os.path.isfile(unit_file) and shutil.which("systemctl"):
+                _set_input_repair_status(
+                    stage="starting",
+                    message="Updating Controller Input…" if not health["version_ok"] else "Starting Controller Input…",
+                )
                 if not DRY_LAUNCH:
                     try:
                         subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, text=True, timeout=10)
@@ -5722,15 +5803,13 @@ def _start_input_service_repair_async():
                     except Exception:
                         pass
                     _input_service_action("restart")
-                    for _ in range(15):
+                    for _ in range(20):
                         if _INPUT_SERVICE_BRIDGE.connected:
                             break
                         time.sleep(0.1)
                     rep2 = _run_input_self_check()
-                    cmap2 = _checks_map(rep2)
-                    svc_ok2 = ((cmap2.get("service") or {}).get("status") == "ok") and bool(rep2.get("daemonRunning"))
-                    uinput_ok2 = (cmap2.get("uinput_permissions") or {}).get("status") == "ok"
-                    if svc_ok2 and uinput_ok2:
+                    health2 = _evaluate_input_self_check_health(rep2, expected_version=VERSION)
+                    if health2["healthy"] or (health2["svc_ok"] and health2["uinput_ok"] and health2["controllers_ok"]):
                         _set_input_repair_status(
                             checking=False, loading=False, done=True, ok=True,
                             repaired=True, needsAttention=False, stage="ready",
@@ -5740,28 +5819,34 @@ def _start_input_service_repair_async():
                         return
 
             if DRY_LAUNCH:
+                ok_dry = bool(health["svc_ok"] and health["uinput_ok"] and health["controllers_ok"])
                 _set_input_repair_status(
-                    checking=False, loading=False, done=True, ok=bool(svc_ok and uinput_ok),
-                    repaired=False, needsAttention=not (svc_ok and uinput_ok),
-                    stage="ready" if (svc_ok and uinput_ok) else "error",
-                    message="Controller Input Ready" if (svc_ok and uinput_ok) else "Controller Input Needs Attention",
+                    checking=False, loading=False, done=True, ok=ok_dry,
+                    repaired=False, needsAttention=not ok_dry,
+                    stage="ready" if ok_dry else "error",
+                    message="Controller Input Ready" if ok_dry else "Controller Input Needs Attention",
                 )
                 return
 
-            # Full repair via graphical installer helper only when permissions or service installation actually failed.
+            # Full repair via graphical installer helper: wait for the desktop Polkit agent so pkexec never races boot!
             _set_input_repair_status(stage="repairing", message="Repairing Controller Input…")
-            log("[input-service] Startup self-check detected missing service/permissions — running repair.")
+            log("[input-service] Startup self-check detected missing service/permissions — waiting for Polkit agent before repair.")
+            _wait_for_polkit_agent_ready(timeout_s=10.0)
             ok_inst, payload_inst = _install_or_uninstall_input_service(uninstall=False)
+            if (not ok_inst) and isinstance(payload_inst, dict) and payload_inst.get("noAuthAgent"):
+                log("[input-service] Polkit agent not ready on first attempt — retrying startup repair shortly.")
+                time.sleep(3.0)
+                _wait_for_polkit_agent_ready(timeout_s=5.0)
+                ok_inst, payload_inst = _install_or_uninstall_input_service(uninstall=False)
+
             rep_after = (
                 payload_inst.get("selfCheck")
                 if isinstance(payload_inst, dict) and isinstance(payload_inst.get("selfCheck"), dict)
                 else _run_input_self_check()
             )
-            cmap_after = _checks_map(rep_after)
-            svc_after = ((cmap_after.get("service") or {}).get("status") == "ok") and bool(rep_after.get("daemonRunning"))
-            uinput_after = (cmap_after.get("uinput_permissions") or {}).get("status") == "ok"
-            if ok_inst and svc_after and uinput_after:
-                for _ in range(15):
+            health_after = _evaluate_input_self_check_health(rep_after, expected_version=VERSION)
+            if ok_inst and health_after["svc_ok"] and health_after["uinput_ok"] and health_after["controllers_ok"]:
+                for _ in range(20):
                     if _INPUT_SERVICE_BRIDGE.connected:
                         break
                     time.sleep(0.1)
@@ -14409,6 +14494,9 @@ class _InputServiceBridge:
                     except queue.Full:
                         pass
         log(f"[input-service] SSE client connected role={r} cid={cid} (guide={g_cnt}, launcher={l_cnt})")
+        if r == "guide":
+            # Notify launcher immediately that native guide SSE is now live
+            self._emit_sse("state", self.state_snapshot(), target_roles={"launcher"})
         return cid, q
 
     def unregister_sse(self, cid):
@@ -14418,6 +14506,30 @@ class _InputServiceBridge:
             l_cnt = sum(1 for c in self._sse_clients.values() if c["role"] == "launcher")
         if removed is not None:
             log(f"[input-service] SSE client disconnected role={removed.get('role')} cid={cid} (guide={g_cnt}, launcher={l_cnt})")
+            if removed.get("role") == "guide" and g_cnt == 0:
+                self._emit_sse("state", self.state_snapshot(), target_roles={"launcher"})
+                with self._lock:
+                    guide_still_open = bool(self._guide_open)
+                if guide_still_open:
+                    with _active_lock:
+                        seq_now = int(_GUIDE_TOGGLE_SEQ)
+                    self._emit_sse("guide_sync", {
+                        "open": True,
+                        "guideOpen": True,
+                        "seq": seq_now,
+                        "guideToggleSeq": seq_now,
+                        "nativeGuideLayer": False,
+                        "focusedGame": False,
+                        "ts": time.time(),
+                    }, target_roles={"launcher"})
+
+    def has_guide_sse_client(self):
+        with self._sse_lock:
+            return any(c["role"] == "guide" for c in self._sse_clients.values())
+
+    def sse_client_count(self):
+        with self._sse_lock:
+            return len(self._sse_clients)
 
     def set_tester_active(self, active):
         with self._lock:
@@ -14455,10 +14567,8 @@ class _InputServiceBridge:
             owner = str(self._owner or "launcher")
             guide_open = bool(self._guide_open)
             tester_open = self._tester_clients > 0
-        with self._sse_lock:
-            has_guide_client = any(c["role"] == "guide" for c in self._sse_clients.values())
         if owner == "guide_bar" or guide_open:
-            if _use_native_guide_layer() and has_guide_client:
+            if _effective_native_guide_layer():
                 return {"guide"}
             return {"launcher"}
         if owner == "game":
@@ -14466,6 +14576,7 @@ class _InputServiceBridge:
         return {"launcher"}
 
     def state_snapshot(self):
+        native_layer = _effective_native_guide_layer()
         with self._lock:
             devs = list(self._devices.values())
             mode = "service" if self._connected else "fallback"
@@ -14478,7 +14589,7 @@ class _InputServiceBridge:
                 "gameRunning": bool(self._game_running),
                 "guideOpen": bool(self._guide_open),
                 "grabbed": bool(self._grabbed),
-                "nativeGuideLayer": _use_native_guide_layer(),
+                "nativeGuideLayer": native_layer,
                 "mouseActive": bool(self._mouse_active),
                 "mouseMode": self._mouse_mode,
                 "mouseAvailable": bool(self._mouse_available),
@@ -14652,7 +14763,7 @@ class _InputServiceBridge:
                 "guideOpen": False,
                 "seq": seq_now,
                 "guideToggleSeq": seq_now,
-                "nativeGuideLayer": _use_native_guide_layer(),
+                "nativeGuideLayer": _effective_native_guide_layer(),
                 "focusedGame": False,
                 "ts": time.time(),
             })
@@ -14662,16 +14773,19 @@ class _InputServiceBridge:
         is_open = bool(is_open)
         if is_open:
             return self.set_owner("guide_bar", lease_seconds=15.0, reason="guide-open")
-        if not resume_game:
+        with self._lock:
+            game_running = bool(self._game_running)
+        # Never flap owner_client_id -> None via release_owner when returning to the launcher;
+        # keep launcher ownership steady so EVIOCGRAB does not toggle off/on mid-button-event!
+        if (not resume_game) or (not game_running):
             return self.set_owner("launcher", reason="guide-close-to-launcher")
         with self._lock:
             prev_owner = self._owner
             self._last_guide_open = False
             self._guide_open = False
-            next_owner = "game" if self._game_running else "launcher"
-            self._owner = next_owner
-        if prev_owner != next_owner:
-            self._log_owner_change(prev_owner, next_owner, "guide-close")
+            self._owner = "game"
+        if prev_owner != "game":
+            self._log_owner_change(prev_owner, "game", "guide-close-to-game")
         sent = self.send_command({"cmd": "release_owner"}) if self.connected else False
         self._emit_sse("state", self.state_snapshot())
         return sent
@@ -14837,9 +14951,13 @@ class _InputServiceBridge:
                     log("[input-service] Native overlay exited while Guide was open — resetting owner to avoid stuck grab.")
                     _trigger_global_guide_toggle(force_open=False, resume_game=True, debounce_s=0.0)
 
-            if self._last_guide_open and (now - self._last_renew_ts >= 5.0):
-                self._last_renew_ts = now
-                self.send_command({"cmd": "renew_owner", "lease_seconds": 15.0})
+            if self._last_guide_open:
+                if self.sse_client_count() == 0:
+                    log("[input-service] No active UI SSE clients while Guide was open — auto-closing Guide to release grab.")
+                    _trigger_global_guide_toggle(force_open=False, resume_game=True, debounce_s=0.0)
+                elif (now - self._last_renew_ts >= 5.0):
+                    self._last_renew_ts = now
+                    self.send_command({"cmd": "renew_owner", "lease_seconds": 15.0})
         except Exception:
             pass
 
@@ -15012,7 +15130,7 @@ class _InputServiceBridge:
                     "guideOpen": False,
                     "seq": seq_now,
                     "guideToggleSeq": seq_now,
-                    "nativeGuideLayer": _use_native_guide_layer(),
+                    "nativeGuideLayer": _effective_native_guide_layer(),
                     "focusedGame": False,
                     "ts": time.time(),
                 })
@@ -15041,17 +15159,18 @@ class _InputServiceBridge:
                     "guideOpen": False,
                     "seq": seq_now,
                     "guideToggleSeq": seq_now,
-                    "nativeGuideLayer": _use_native_guide_layer(),
+                    "nativeGuideLayer": _effective_native_guide_layer(),
                     "focusedGame": False,
                     "ts": time.time(),
                 })
             self._emit_sse("state", self.state_snapshot())
             return
 
-        if etype == "tap" and ev.get("action") == "guide":
-            self._record_last_event("tap", "tap:guide")
+        if etype in ("tap", "long_press") and ev.get("action") == "guide":
+            self._record_last_event(etype, f"{etype}:guide")
             # Authoritative backend Guide handling with 450ms debounce so consumer-control/virtual-pad/focus
-            # glitches can never immediately close Quick Guide right after it opens.
+            # glitches can never immediately close Quick Guide right after it opens, and slightly longer
+            # presses (>=900ms) still toggle Guide cleanly instead of being silently dropped.
             _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.45)
             return
 
@@ -15278,6 +15397,11 @@ def _use_native_guide_layer():
     )
 
 
+def _effective_native_guide_layer():
+    """Only route Quick Guide to the native layer-shell WebView when its SSE stream is actually connected."""
+    return bool(_use_native_guide_layer() and _INPUT_SERVICE_BRIDGE.has_guide_sse_client())
+
+
 def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55, open_settings=False, block_wm=False):
     """Toggle or set Quick Guide overlay state without blocking the input-service socket loop."""
     global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _GUIDE_WM_GEN, _LAST_FOREGROUND_WIN
@@ -15297,7 +15421,7 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
         wm_gen = _GUIDE_WM_GEN
         _BRIDGE_STATE["guideOpen"] = next_open
 
-    use_native_layer = _use_native_guide_layer()
+    use_native_layer = _effective_native_guide_layer()
     _INPUT_SERVICE_BRIDGE.set_guide_open(next_open, resume_game=resume_game)
 
     # Immediately notify connected UI & wake native overlay process so there is zero KWin/D-Bus lag.
@@ -15331,7 +15455,7 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
                     return False
             if _OVERLAY_GUIDE_LAYER and (_OVERLAY_HOST_PROC is None or _OVERLAY_HOST_PROC.poll() is not None):
                 _sync_native_overlay_host(force_wake=True)
-            native_now = _use_native_guide_layer()
+            native_now = _effective_native_guide_layer()
             focused_game = False
             if steam_running():
                 _suppress_steam_bigpicture_burst()
@@ -16618,7 +16742,7 @@ class Handler(BaseHTTPRequestHandler):
                 "uiScale": ui_scale_pref or "auto",
                 "guideScale": guide_scale_pref or "auto",
                 "shellMetrics": shell_metrics,
-                "nativeGuideLayer": bool(_OVERLAY_GUIDE_LAYER and _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
+                "nativeGuideLayer": _effective_native_guide_layer(),
                 "osdBanner": osd_obj,
                 "mouseModeActive": mm_on,
                 "mouseModeSeq": mm_seq,

@@ -2,7 +2,6 @@
 Description=BuildSlateOS Controller Input Service (buildslate-input)
 Documentation=file:///opt/buildslate-input/PROTOCOL.md
 After=graphical-session-pre.target
-PartOf=graphical-session.target
 
 [Service]
 Type=notify

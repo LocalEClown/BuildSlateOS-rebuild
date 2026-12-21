@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.35 application runtime */
+/* Main BuildSlateDE v0.7.36 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7547,7 +7547,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.35";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.36";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7576,7 +7576,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.35";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.36";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8766,12 +8766,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.35"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.35"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.36"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.36"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.35";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.36";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8786,7 +8786,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.35"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.36"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9227,7 +9227,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.35");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.36");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10600,7 +10600,14 @@
   }
 
   function updateGuideFocusRing() {
-    const targets = getGuideFocusTargets();
+    let targets = getGuideFocusTargets();
+    if (!targets.length) {
+      const ov = $("#guide-overlay");
+      if (ov && guideOpen) {
+        targets = [...ov.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled)")]
+          .filter((el) => !el.closest(".hidden") && getComputedStyle(el).display !== "none");
+      }
+    }
     if (!targets.length) return;
     if (guideFocusIdx >= targets.length) guideFocusIdx = targets.length - 1;
     if (guideFocusIdx < 0) guideFocusIdx = 0;
@@ -11005,7 +11012,7 @@
     const u = getSettingsUpdateUi();
     const verEl = $("#guide-update-ver");
     if (verEl) {
-      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.35").replace(/^v/i, "");
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.36").replace(/^v/i, "");
       verEl.textContent = `v${v}`;
     }
     const titleEl = $("#guide-update-title");
@@ -13204,7 +13211,7 @@
 
     const verBadge = document.createElement("div");
     verBadge.className = "splash-version-badge tabular";
-    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.35").replace(/^v/i, "");
+    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.36").replace(/^v/i, "");
     verBadge.textContent = `v${splashVer}`;
     el.appendChild(verBadge);
 
@@ -14806,9 +14813,11 @@
   let lastOwnerSyncAt = 0;
 
   function isInputServiceActive() {
+    const liveReady = IS_GUIDE_OVERLAY_ONLY
+      ? (window.location.protocol === "http:" || window.location.protocol === "https:")
+      : Boolean(window.LIBRARY && window.LIBRARY.live);
     return Boolean(
-      window.LIBRARY
-      && window.LIBRARY.live
+      liveReady
       && inputServiceState.streamConnected
       && inputServiceState.connected
       && inputServiceState.mode === "service"
@@ -15288,7 +15297,13 @@
   }
 
   function startInputServiceStream() {
-    if (!window.LIBRARY || !window.LIBRARY.live) return;
+    const canStream = IS_GUIDE_OVERLAY_ONLY
+      ? (window.location.protocol === "http:" || window.location.protocol === "https:")
+      : Boolean(window.LIBRARY && window.LIBRARY.live);
+    if (!canStream) return;
+    if (IS_GUIDE_OVERLAY_ONLY && (!window.LIBRARY || !window.LIBRARY.live)) {
+      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.36" }, window.LIBRARY || {}, { live: true });
+    }
     if (inputStreamAbort) {
       try { inputStreamAbort.abort(); } catch (e) {}
       inputStreamAbort = null;
@@ -15401,20 +15416,19 @@
       })();
     };
 
-    // Native EventSource in WebKitGTK 6.0 (Quick Guide overlay) streams SSE frames immediately
-    // without libsoup3 fetch ReadableStream buffering delays.
-    if (IS_GUIDE_OVERLAY_ONLY && typeof EventSource === "function") {
+    // Prefer native EventSource (authenticated via HttpOnly SameSite=Strict session cookie)
+    // so WebKitGTK / libsoup3 delivers every small SSE action frame immediately with zero buffering.
+    if (typeof EventSource === "function") {
       (async () => {
         try {
           if (window.BuildSlateAuth && typeof window.BuildSlateAuth.ensureReady === "function") {
             await window.BuildSlateAuth.ensureReady();
           }
+          if (window.BuildSlateAuth && typeof window.BuildSlateAuth.syncCookie === "function") {
+            await window.BuildSlateAuth.syncCookie(false);
+          }
         } catch (e) {}
         if (streamGen !== inputStreamGen || inputStreamEventSource || inputStreamAbort) return;
-
-        let openedOnce = false;
-        const es = new EventSource(streamUrl, { withCredentials: true });
-        inputStreamEventSource = es;
 
         const sseEventNames = [
           "state",
@@ -15430,61 +15444,80 @@
           "heartbeat",
         ];
 
-        es.onopen = () => {
-          if (inputStreamEventSource !== es) return;
-          openedOnce = true;
-          inputServiceState.streamConnected = true;
-          inputServiceState.lastHeartbeatAt = Date.now();
-          inputStreamRetryCount = 0;
-          if (inputStreamWatchdogTimer) clearInterval(inputStreamWatchdogTimer);
-          inputStreamWatchdogTimer = setInterval(() => {
-            if (inputStreamEventSource !== es) return;
-            if (Date.now() - inputServiceState.lastHeartbeatAt > INPUT_STREAM_HEARTBEAT_TIMEOUT_MS) {
-              try { es.close(); } catch (e) {}
-              inputStreamEventSource = null;
-              inputServiceState.streamConnected = false;
-              inputServiceState.connected = false;
-              transitionInputServiceMode("fallback", "heartbeat timeout", true);
-              scheduleInputStreamReconnect("heartbeat timeout");
-            }
-          }, 3000);
-        };
+        const openEventSource = (allowCookieRetry) => {
+          if (streamGen !== inputStreamGen || inputStreamEventSource || inputStreamAbort) return;
+          let openedOnce = false;
+          const es = new EventSource(streamUrl, { withCredentials: true });
+          inputStreamEventSource = es;
 
-        sseEventNames.forEach((evName) => {
-          es.addEventListener(evName, (evt) => {
+          es.onopen = () => {
             if (inputStreamEventSource !== es) return;
-            if (!openedOnce) {
-              openedOnce = true;
-              inputServiceState.streamConnected = true;
-              inputStreamRetryCount = 0;
-            }
+            openedOnce = true;
+            inputServiceState.streamConnected = true;
             inputServiceState.lastHeartbeatAt = Date.now();
-            try {
-              const parsed = JSON.parse(evt.data);
-              handleServiceSseMessage(evName, parsed);
-            } catch (e) {}
-          });
-        });
+            inputStreamRetryCount = 0;
+            if (inputStreamWatchdogTimer) clearInterval(inputStreamWatchdogTimer);
+            inputStreamWatchdogTimer = setInterval(() => {
+              if (inputStreamEventSource !== es) return;
+              if (Date.now() - inputServiceState.lastHeartbeatAt > INPUT_STREAM_HEARTBEAT_TIMEOUT_MS) {
+                try { es.close(); } catch (e) {}
+                inputStreamEventSource = null;
+                inputServiceState.streamConnected = false;
+                inputServiceState.connected = false;
+                transitionInputServiceMode("fallback", "heartbeat timeout", true);
+                scheduleInputStreamReconnect("heartbeat timeout");
+              }
+            }, 3000);
+          };
 
-        es.onerror = () => {
-          if (inputStreamEventSource !== es) return;
-          try { es.close(); } catch (e) {}
-          inputStreamEventSource = null;
-          if (inputStreamWatchdogTimer) {
-            clearInterval(inputStreamWatchdogTimer);
-            inputStreamWatchdogTimer = null;
-          }
-          if (!openedOnce) {
-            // Fall back to authenticated fetch ReadableStream if EventSource cookie wasn't ready
-            startFetchStream();
-            return;
-          }
-          inputServiceState.streamConnected = false;
-          inputServiceState.connected = false;
-          inputServiceState.lastEvent = { type: "stream", summary: "stream:disconnected", ts: Date.now() };
-          transitionInputServiceMode("fallback", "input stream disconnected", true);
-          scheduleInputStreamReconnect("disconnected");
+          sseEventNames.forEach((evName) => {
+            es.addEventListener(evName, (evt) => {
+              if (inputStreamEventSource !== es) return;
+              if (!openedOnce) {
+                openedOnce = true;
+                inputServiceState.streamConnected = true;
+                inputStreamRetryCount = 0;
+              }
+              inputServiceState.lastHeartbeatAt = Date.now();
+              try {
+                const parsed = JSON.parse(evt.data);
+                handleServiceSseMessage(evName, parsed);
+              } catch (e) {}
+            });
+          });
+
+          es.onerror = () => {
+            if (inputStreamEventSource !== es) return;
+            try { es.close(); } catch (e) {}
+            inputStreamEventSource = null;
+            if (inputStreamWatchdogTimer) {
+              clearInterval(inputStreamWatchdogTimer);
+              inputStreamWatchdogTimer = null;
+            }
+            if (!openedOnce) {
+              if (allowCookieRetry && window.BuildSlateAuth && typeof window.BuildSlateAuth.syncCookie === "function") {
+                window.BuildSlateAuth.syncCookie(true).then((ok) => {
+                  if (streamGen !== inputStreamGen) return;
+                  if (ok) openEventSource(false);
+                  else startFetchStream();
+                }).catch(() => {
+                  if (streamGen === inputStreamGen) startFetchStream();
+                });
+                return;
+              }
+              // Fall back to authenticated fetch ReadableStream if EventSource cookie wasn't accepted
+              startFetchStream();
+              return;
+            }
+            inputServiceState.streamConnected = false;
+            inputServiceState.connected = false;
+            inputServiceState.lastEvent = { type: "stream", summary: "stream:disconnected", ts: Date.now() };
+            transitionInputServiceMode("fallback", "input stream disconnected", true);
+            scheduleInputStreamReconnect("disconnected");
+          };
         };
+
+        openEventSource(true);
       })();
       return;
     }
@@ -16365,6 +16398,7 @@
         ? (inputServiceState.owner === "guide_bar" || inputServiceState.guideOpen || guideOpen)
         : (
           inputServiceState.owner === "launcher"
+          || guideOpen
           || (!inputServiceState.nativeGuideLayer && (inputServiceState.owner === "guide_bar" || inputServiceState.guideOpen))
         )
     );
@@ -18067,6 +18101,18 @@
           startInputServiceStream();
         }
         wakeInputLoop("guide-layer-shown");
+      };
+      window.__refreshGuideFocusRing = () => {
+        splashActive = false;
+        if (!guideOpen) {
+          openGuide("main", { fromBackendSync: true });
+        } else {
+          updateGuideFocusRing();
+        }
+        if (!inputServiceState.streamConnected) {
+          startInputServiceStream();
+        }
+        wakeInputLoop("guide-layer-post-reveal");
       };
       window.__onGuideLayerHidden = () => {
         serviceDown.clear();

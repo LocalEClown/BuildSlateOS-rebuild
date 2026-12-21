@@ -299,23 +299,25 @@ def _build_token_bootstrap_js(token: str) -> str:
 def _guide_launch_url(base_url: str, api_token: str) -> str:
     clean_base = base_url.rstrip("/")
     if api_token:
-        try:
-            req = urllib.request.Request(
-                clean_base + "/api/auth/mint-nonce",
-                data=b"{}",
-                method="POST",
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "X-BuildSlate-Token": api_token,
-                },
-            )
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
-                data = json.loads(resp.read().decode("utf-8", "replace"))
-            if isinstance(data, dict) and data.get("nonce"):
-                return f"{clean_base}/auth/launch?nonce={data['nonce']}&next=guide"
-        except Exception:
-            pass
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(
+                    clean_base + "/api/auth/mint-nonce",
+                    data=b"{}",
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                        "X-BuildSlate-Token": api_token,
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=1.5) as resp:
+                    data = json.loads(resp.read().decode("utf-8", "replace"))
+                if isinstance(data, dict) and data.get("nonce"):
+                    return f"{clean_base}/auth/launch?nonce={data['nonce']}&next=guide"
+            except Exception:
+                if attempt < 2:
+                    time.sleep(0.2)
     return clean_base + "/?overlay=guide"
 
 
@@ -390,7 +392,8 @@ class _BackendPoller:
                 if isinstance(ls, dict):
                     ok_any = True
                     with self.lock:
-                        self.guide_open = bool(ls.get("guideOpen"))
+                        native_active = bool(ls.get("nativeGuideLayer", True))
+                        self.guide_open = bool(ls.get("guideOpen")) and native_active
                         self.guide_seq = int(ls.get("guideToggleSeq") or 0)
                         gs = str(ls.get("guideSide") or "right").strip().lower()
                         self.guide_side = "left" if gs == "left" else "right"
@@ -759,8 +762,9 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         wv.set_zoom_level(float(state["guide_zoom"] or 0.85))
                     if load_event == WebKit.LoadEvent.FINISHED:
                         dw_cur, mh_cur, dz_cur = state["guide_size"][0], state["guide_size"][1], state["guide_zoom"]
+                        extra_js = "window.__onGuideLayerShown && window.__onGuideLayerShown();" if state["guide_vis"] else ""
                         wv.evaluate_javascript(
-                            "window.__NATIVE_GUIDE_ZOOM__=true;" + _guide_metrics_js(dw_cur, mh_cur, dz_cur, poller.get_shell_metrics()),
+                            "window.__NATIVE_GUIDE_ZOOM__=true;" + _guide_metrics_js(dw_cur, mh_cur, dz_cur, poller.get_shell_metrics()) + extra_js,
                             -1, None, None, None, None, None,
                         )
                 except Exception:
@@ -930,7 +934,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                                 try:
                                     guide_wv.grab_focus()
                                     guide_wv.evaluate_javascript(
-                                        "window.__NATIVE_GUIDE_ZOOM__=true;window.__onGuideLayerShown && window.__onGuideLayerShown();",
+                                        "window.__NATIVE_GUIDE_ZOOM__=true;(window.__refreshGuideFocusRing ? window.__refreshGuideFocusRing() : (window.__onGuideLayerShown && window.__onGuideLayerShown()));",
                                         -1, None, None, None, None, None,
                                     )
                                 except Exception:
@@ -1232,7 +1236,12 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 lambda wv, ev: (
                     wv.set_zoom_level(float(state["guide_zoom"] or 0.85))
                     if ev in (WebKit2.LoadEvent.COMMITTED, WebKit2.LoadEvent.FINISHED) else None,
-                    wv.run_javascript("window.__NATIVE_GUIDE_ZOOM__=true;" + _guide_metrics_js(state["guide_size"][0], state["guide_size"][1], state["guide_zoom"], poller.get_shell_metrics()), None, None, None)
+                    wv.run_javascript(
+                        "window.__NATIVE_GUIDE_ZOOM__=true;"
+                        + _guide_metrics_js(state["guide_size"][0], state["guide_size"][1], state["guide_zoom"], poller.get_shell_metrics())
+                        + ("window.__onGuideLayerShown && window.__onGuideLayerShown();" if state["guide_vis"] else ""),
+                        None, None, None,
+                    )
                     if ev == WebKit2.LoadEvent.FINISHED else None,
                 ),
             )
@@ -1372,7 +1381,10 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         if state["guide_anim_gen"] == _gen and state["guide_vis"] and gwv is not None:
                             try:
                                 gwv.grab_focus()
-                                gwv.run_javascript("window.__NATIVE_GUIDE_ZOOM__=true;window.__onGuideLayerShown && window.__onGuideLayerShown();", None, None, None)
+                                gwv.run_javascript(
+                                    "window.__NATIVE_GUIDE_ZOOM__=true;(window.__refreshGuideFocusRing ? window.__refreshGuideFocusRing() : (window.__onGuideLayerShown && window.__onGuideLayerShown()));",
+                                    None, None, None,
+                                )
                             except Exception:
                                 pass
                         return False
@@ -1583,6 +1595,8 @@ def main() -> int:
             else:
                 env.pop("LD_PRELOAD", None)
         env["BUILDSLATE_OV_PRELOADED"] = "1"
+        if api_token:
+            env["BUILDSLATE_DE_API_TOKEN"] = api_token
         cmd = [sys.executable, os.path.abspath(__file__), "--url", args.url, "--backend", "gtk3-layer-shell"]
         if args.no_guide_layer:
             cmd.append("--no-guide-layer")

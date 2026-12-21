@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.35 — Inner Desktop Session Runner
+# BuildSlateDE v0.7.36 — Inner Desktop Session Runner
 # Executed INSIDE the running Wayland or X11 compositor once WAYLAND_DISPLAY / DISPLAY is live.
 # Includes a 15-second post-update startup watchdog that offers to start the previous version
 # automatically if an update crashes or hangs on startup.
@@ -84,12 +84,19 @@ fi
 
 log_msg "Inner runner starting (APP_DIR=$APP_DIR, MODE=${XDG_SESSION_TYPE:-?}, COMP=${BUILDSLATE_DE_COMPOSITOR:-${COUCH_DE_COMPOSITOR:-?}}, WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-none}, DISPLAY=${DISPLAY:-none})"
 
-# Export live compositor display variables to systemd user manager & D-Bus (NON-BLOCKING)
+# Export live compositor display variables to systemd user manager & D-Bus before launching Polkit / services
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-  dbus-update-activation-environment --systemd \
-    DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
-    XDG_SESSION_TYPE DESKTOP_SESSION BUILDSLATE_DE_SESSION COUCH_DE_SESSION QT_QPA_PLATFORM \
-    GDK_BACKEND MOZ_ENABLE_WAYLAND >/dev/null 2>&1 &
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 2 dbus-update-activation-environment --systemd \
+      DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
+      XDG_SESSION_TYPE DESKTOP_SESSION BUILDSLATE_DE_SESSION COUCH_DE_SESSION QT_QPA_PLATFORM \
+      GDK_BACKEND MOZ_ENABLE_WAYLAND >/dev/null 2>&1 || true
+  else
+    dbus-update-activation-environment --systemd \
+      DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
+      XDG_SESSION_TYPE DESKTOP_SESSION BUILDSLATE_DE_SESSION COUCH_DE_SESSION QT_QPA_PLATFORM \
+      GDK_BACKEND MOZ_ENABLE_WAYLAND >/dev/null 2>&1 &
+  fi
 fi
 if command -v systemctl >/dev/null 2>&1; then
   systemctl --user import-environment \
@@ -98,6 +105,7 @@ if command -v systemctl >/dev/null 2>&1; then
   systemctl --user start --no-block pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 &
   systemctl --user restart --no-block xdg-desktop-portal.service >/dev/null 2>&1 &
   if [[ -f "$HOME/.config/systemd/user/buildslate-input.service" ]]; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
     systemctl --user start --no-block buildslate-input.service >/dev/null 2>&1 &
   fi
 fi

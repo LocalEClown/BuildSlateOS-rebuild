@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.35 — In-Place Native Linux Desktop Environment Updater
+# BuildSlateDE v0.7.36 — In-Place Native Linux Desktop Environment Updater
 # Updates an existing BuildSlateDE System (/opt/buildslate-de) and/or App-Mode
 # (~/.local/share/buildslate-de) installation in place WITHOUT uninstalling,
 # WITHOUT touching ~/.config/buildslate-de/ settings, and WITH automatic
@@ -441,7 +441,7 @@ if [[ ! -f "$HERE/launcher.py" || ! -f "$HERE/install-de.sh" ]]; then
   exit 1
 fi
 
-NEW_VER="$(read_launcher_version "$HERE/launcher.py" || echo 0.7.35)"
+NEW_VER="$(read_launcher_version "$HERE/launcher.py" || echo 0.7.36)"
 HAS_SYS=0
 if [[ -f "$INSTALL_ROOT/launcher.py" || -f /usr/share/wayland-sessions/buildslate-de.desktop || -f /usr/local/bin/buildslate-de-session ]]; then
   HAS_SYS=1
@@ -546,20 +546,24 @@ fi
 # Restart buildslate-input user service ONLY if it is already running (never alters enable/disable state)
 if command -v systemctl >/dev/null 2>&1; then
   if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    systemctl --user daemon-reload 2>/dev/null || true
     if systemctl --user is-active --quiet buildslate-input.service 2>/dev/null; then
       echo ""
       echo "Restarting buildslate-input controller service to load updated version..."
-      systemctl --user daemon-reload 2>/dev/null || true
       systemctl --user restart buildslate-input.service 2>/dev/null || true
     fi
   elif [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]]; then
     T_UID="$(id -u "$TARGET_USER" 2>/dev/null || true)"
     if [[ -n "$T_UID" && -d "/run/user/$T_UID" ]]; then
-      if sudo -u "$TARGET_USER" XDG_RUNTIME_DIR="/run/user/$T_UID" systemctl --user is-active --quiet buildslate-input.service 2>/dev/null; then
+      T_BUS="unix:path=/run/user/$T_UID/bus"
+      sudo -u "$TARGET_USER" XDG_RUNTIME_DIR="/run/user/$T_UID" DBUS_SESSION_BUS_ADDRESS="$T_BUS" \
+        systemctl --user daemon-reload 2>/dev/null || true
+      if sudo -u "$TARGET_USER" XDG_RUNTIME_DIR="/run/user/$T_UID" DBUS_SESSION_BUS_ADDRESS="$T_BUS" \
+        systemctl --user is-active --quiet buildslate-input.service 2>/dev/null; then
         echo ""
         echo "Restarting buildslate-input controller service for $TARGET_USER..."
-        sudo -u "$TARGET_USER" XDG_RUNTIME_DIR="/run/user/$T_UID" systemctl --user daemon-reload 2>/dev/null || true
-        sudo -u "$TARGET_USER" XDG_RUNTIME_DIR="/run/user/$T_UID" systemctl --user restart buildslate-input.service 2>/dev/null || true
+        sudo -u "$TARGET_USER" XDG_RUNTIME_DIR="/run/user/$T_UID" DBUS_SESSION_BUS_ADDRESS="$T_BUS" \
+          systemctl --user restart buildslate-input.service 2>/dev/null || true
       fi
     fi
   fi

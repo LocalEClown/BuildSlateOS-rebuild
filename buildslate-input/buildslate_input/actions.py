@@ -365,7 +365,7 @@ class ActionEngine:
         out: List[Dict[str, Any]] = []
         emergency_triggered = False
         emerg_ms = max(500, int(self._cfg.get("emergency_ungrab_hold_ms", 1500)))
-        guide_stale_ms = max(1800, int(self._cfg.get("guide_stale_release_ms", 4000)))
+        guide_stale_ms = max(1200, int(self._cfg.get("guide_stale_release_ms", 2000)))
 
         for st in self.states.values():
             for hb in st.held.values():

@@ -1,7 +1,7 @@
-COUCH DE v0.7.35  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.36  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.35-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.36-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,10 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.36 — RELIABLE STARTUP INPUT REPAIR & QUICK GUIDE CONTROLLER FREEZE FIX
+- Fixed Startup Controller Input Repair Racing Polkit & Service Boot: `buildslate-de-inner` now exports the compositor display environment to D-Bus before starting the Polkit authentication agent and `buildslate-input.service`; startup repair waits for `buildslate-input.service` boot and Polkit agent readiness (with automatic retry if the agent is still starting instead of falsely reporting "cancelled"), checks unreadable controller permissions and daemon version mismatches, applies immediate `/dev/uinput` ACLs in `install-input-system.sh`, removes `PartOf=graphical-session.target` from `buildslate-input.service`, and passes `DBUS_SESSION_BUS_ADDRESS` in `install-de.sh`/`update-de.sh` so updates reliably restart `buildslate-input.service`.
+- Fixed Quick Guide Controller Freeze on Guide Button Press: routed Quick Guide to the native layer-shell overlay only when its `role="guide"` SSE stream is actively connected (otherwise cleanly falling back to the built-in Quick Guide without stealing focus via `KeyboardMode.EXCLUSIVE`); stopped `set_guide_open(False)` from flapping `EVIOCGRAB` via `release_owner` when returning to the launcher; switched SSE clients to cookie-synced `EventSource` with retry so WebKitGTK/libsoup3 delivers every button press immediately; fixed post-reveal focus refresh so it no longer clears held input or resets focus mid-navigation; auto-released `guide_bar` if zero UI SSE clients remain; and added `long_press:guide` toggle support with faster stale-hold recovery (`2s`).
 
 NEW IN v0.7.35 — GUIDE-BUTTON CONTROLLER FREEZE FIX, STARTUP INPUT SELF-CHECK & SPLASH VERSION BADGE
 - Fixed Controller Input Freeze & Missing Quick Guide Navigation on Guide Press: made `_trigger_global_guide_toggle()` completely non-blocking so KWin/focus scripts never stall the `_InputServiceBridge` event loop or owner leases; added stale `"guide"` hold timeout (`4s`) and repress recovery (`1.2s`) plus cross-device sibling release forwarding in `buildslate-input`; superseded stale `role="guide"` SSE connections immediately; awaited session-cookie commit in `session-auth.js` so `EventSource` authenticates cleanly on first connect; added post-reveal `grab_focus()` + post-slide focus-ring refresh in `buildslate-de-overlay.py` and `app.js`; and added an overlay-process watchdog that releases `guide_bar` ownership if the overlay ever exits unexpectedly.

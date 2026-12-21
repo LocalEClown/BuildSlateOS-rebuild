@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.35 — Native Linux Desktop Environment Installer
+# BuildSlateDE v0.7.36 — Native Linux Desktop Environment Installer
 # Installs BuildSlateDE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
 # Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, Wayland-only systems,
@@ -341,16 +341,23 @@ if [[ -n "$INPUT_SRC" ]]; then
     fi
     t_uid="$(id -u "$t_user" 2>/dev/null || true)"
     if [[ -n "$t_uid" && -d "/run/user/$t_uid" ]]; then
-      if sudo -u "$t_user" XDG_RUNTIME_DIR="/run/user/$t_uid" systemctl --user is-active --quiet buildslate-input.service 2>/dev/null; then
+      t_bus="unix:path=/run/user/$t_uid/bus"
+      sudo -u "$t_user" XDG_RUNTIME_DIR="/run/user/$t_uid" DBUS_SESSION_BUS_ADDRESS="$t_bus" \
+        systemctl --user daemon-reload 2>/dev/null || true
+      if sudo -u "$t_user" XDG_RUNTIME_DIR="/run/user/$t_uid" DBUS_SESSION_BUS_ADDRESS="$t_bus" \
+        systemctl --user is-active --quiet buildslate-input.service 2>/dev/null; then
         echo "Restarting running buildslate-input service for $t_user..."
-        sudo -u "$t_user" XDG_RUNTIME_DIR="/run/user/$t_uid" systemctl --user daemon-reload 2>/dev/null || true
-        sudo -u "$t_user" XDG_RUNTIME_DIR="/run/user/$t_uid" systemctl --user restart buildslate-input.service 2>/dev/null || true
+        sudo -u "$t_user" XDG_RUNTIME_DIR="/run/user/$t_uid" DBUS_SESSION_BUS_ADDRESS="$t_bus" \
+          systemctl --user restart buildslate-input.service 2>/dev/null || true
+      else
+        sudo -u "$t_user" XDG_RUNTIME_DIR="/run/user/$t_uid" DBUS_SESSION_BUS_ADDRESS="$t_bus" \
+          systemctl --user enable --now buildslate-input.service 2>/dev/null || true
       fi
     fi
   fi
 fi
 
-NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.35)"
+NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.36)"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   write_pending_update_marker "$NEW_VER" "$PREV_VER"
 fi
@@ -372,7 +379,7 @@ fi
 echo ""
 "$SESSION_BIN" --check || true
 echo ""
-echo "BuildSlateDE v0.7.35 is now installed as a Native Linux Desktop Environment!"
+echo "BuildSlateDE v0.7.36 is now installed as a Native Linux Desktop Environment!"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   echo "Previous version (v${PREV_VER}) was saved in $PREV_ROOT (settings in ~/.config were not touched)."
 fi

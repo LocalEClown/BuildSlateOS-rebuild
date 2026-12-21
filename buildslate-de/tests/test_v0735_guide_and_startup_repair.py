@@ -46,8 +46,8 @@ class TestV0735GuideAndStartupRepair(unittest.TestCase):
                 "message": "",
             })
 
-    def test_version_is_v0_7_35(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.7.35")
+    def test_version_is_v0_7_36(self) -> None:
+        self.assertEqual(launcher.VERSION, "0.7.36")
 
     def test_register_sse_guide_supersedes_stale_guide_stream(self) -> None:
         cid_launcher, q_launcher = launcher._INPUT_SERVICE_BRIDGE.register_sse(role="launcher")
@@ -56,8 +56,9 @@ class TestV0735GuideAndStartupRepair(unittest.TestCase):
         try:
             closed_msg = q_old_guide.get(timeout=0.5)
             self.assertEqual(closed_msg.get("event"), "__close__")
-            with self.assertRaises(queue.Empty):
-                q_launcher.get_nowait()
+            # Launcher receives state notifications when guide SSE attaches (never __close__)
+            launcher_ev = q_launcher.get(timeout=0.5)
+            self.assertEqual(launcher_ev.get("event"), "state")
             with self.assertRaises(queue.Empty):
                 q_new_guide.get_nowait()
         finally:
@@ -211,10 +212,12 @@ class TestV0735GuideAndStartupRepair(unittest.TestCase):
                 }
             }
 
+        orig_wait_polkit = launcher._wait_for_polkit_agent_ready
         try:
             launcher.sys.platform = "linux"
             launcher._run_input_self_check = fake_self_check
             launcher._install_or_uninstall_input_service = fake_install
+            launcher._wait_for_polkit_agent_ready = lambda timeout_s=10.0: True
             launcher.DRY_LAUNCH = False
 
             launcher._start_input_service_repair_async()
@@ -233,6 +236,7 @@ class TestV0735GuideAndStartupRepair(unittest.TestCase):
             launcher.sys.platform = orig_platform
             launcher._run_input_self_check = orig_self_check
             launcher._install_or_uninstall_input_service = orig_install
+            launcher._wait_for_polkit_agent_ready = orig_wait_polkit
 
 
 if __name__ == "__main__":

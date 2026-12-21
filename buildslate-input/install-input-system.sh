@@ -84,8 +84,21 @@ install -m 644 "$INSTALL_DIR/udev/70-buildslate-input.rules" "$UDEV_RULE"
 if command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules 2>/dev/null || true
   udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+  udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+  udevadm trigger --action=add --subsystem-match=input 2>/dev/null || true
   udevadm trigger --action=change --subsystem-match=input 2>/dev/null || true
   udevadm settle --timeout=3 2>/dev/null || true
+fi
+
+# Guarantee immediate /dev/uinput rw ACL for the invoking seat user even if logind uaccess lags
+TARGET_USER=""
+if [[ -n "${PKEXEC_UID:-}" && "${PKEXEC_UID:-0}" -ne 0 ]]; then
+  TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+elif [[ -n "${SUDO_USER:-}" && "${SUDO_USER:-}" != "root" ]]; then
+  TARGET_USER="$SUDO_USER"
+fi
+if [[ -n "$TARGET_USER" && -e /dev/uinput ]] && command -v setfacl >/dev/null 2>&1; then
+  setfacl -m "u:${TARGET_USER}:rw" /dev/uinput 2>/dev/null || true
 fi
 
 # Apply Fedora SELinux file contexts if available
