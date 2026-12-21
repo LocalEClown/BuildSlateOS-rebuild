@@ -925,6 +925,18 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                             )
                         except Exception:
                             pass
+                        def _post_reveal_focus(_gen=anim_gen):
+                            if state["guide_anim_gen"] == _gen and state["guide_vis"] and guide_wv is not None:
+                                try:
+                                    guide_wv.grab_focus()
+                                    guide_wv.evaluate_javascript(
+                                        "window.__NATIVE_GUIDE_ZOOM__=true;window.__onGuideLayerShown && window.__onGuideLayerShown();",
+                                        -1, None, None, None, None, None,
+                                    )
+                                except Exception:
+                                    pass
+                            return False
+                        GLib.timeout_add(275, _post_reveal_focus)
                 elif g_open and state["guide_vis"]:
                     sm = poller.get_shell_metrics()
                     dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk, poller.get_ui_scale(), shell_metrics=sm, guide_scale_pref=poller.get_guide_scale())
@@ -1356,6 +1368,15 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         gwv.run_javascript("window.__NATIVE_GUIDE_ZOOM__=true;" + _guide_metrics_js(dw3, mh3, dz3, sm3) + "window.__onGuideLayerShown && window.__onGuideLayerShown();", None, None, None)
                     except Exception:
                         pass
+                    def _post_reveal_focus3(_gen=anim_gen):
+                        if state["guide_anim_gen"] == _gen and state["guide_vis"] and gwv is not None:
+                            try:
+                                gwv.grab_focus()
+                                gwv.run_javascript("window.__NATIVE_GUIDE_ZOOM__=true;window.__onGuideLayerShown && window.__onGuideLayerShown();", None, None, None)
+                            except Exception:
+                                pass
+                        return False
+                    GLib.timeout_add(275, _post_reveal_focus3)
             elif g_open and state["guide_vis"]:
                 sm3 = poller.get_shell_metrics()
                 dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(poller.get_ui_scale(), shell_metrics=sm3, guide_scale_pref=poller.get_guide_scale())

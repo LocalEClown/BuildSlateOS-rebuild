@@ -1,7 +1,7 @@
-COUCH DE v0.7.34  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.35  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.34-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.35-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,11 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.35 — GUIDE-BUTTON CONTROLLER FREEZE FIX, STARTUP INPUT SELF-CHECK & SPLASH VERSION BADGE
+- Fixed Controller Input Freeze & Missing Quick Guide Navigation on Guide Press: made `_trigger_global_guide_toggle()` completely non-blocking so KWin/focus scripts never stall the `_InputServiceBridge` event loop or owner leases; added stale `"guide"` hold timeout (`4s`) and repress recovery (`1.2s`) plus cross-device sibling release forwarding in `buildslate-input`; superseded stale `role="guide"` SSE connections immediately; awaited session-cookie commit in `session-auth.js` so `EventSource` authenticates cleanly on first connect; added post-reveal `grab_focus()` + post-slide focus-ring refresh in `buildslate-de-overlay.py` and `app.js`; and added an overlay-process watchdog that releases `guide_bar` ownership if the overlay ever exits unexpectedly.
+- Automatic Startup Controller Input Self-Check & Bottom-Left Notification: runs `_start_input_service_repair_async()` at startup (verifying `/dev/uinput` permissions and `buildslate-input.service` silently via `systemctl --user` when already permitted, without `pkexec` prompts unless permissions or units actually need repair), displaying live status in the bottom-left splash loader and seamlessly continuing in a bottom-left notification pill if checks finish after the splash exits.
+- Splash Screen Top-Right Version Badge: displays the active BuildSlateDE version badge (`v0.7.35`) in the top-right corner of the startup splash screen.
 
 NEW IN v0.7.34 — LIVE QUICK GUIDE BAR SCALE SLIDER & NATIVE WEBKIT ZOOM SYNC
 - Added a temporary "Guide Bar Scale" slider (40%–115%, plus an Auto reset button) at the top of Quick Guide -> System so you can dial in the exact visual scale live using either your controller (D-pad Left/Right) or mouse without changing the drawer width.

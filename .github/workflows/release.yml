@@ -29,7 +29,7 @@ jobs:
         id: ver
         run: |
           APP_VER="$(sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' buildslate-de/launcher.py | head -n 1)"
-          APP_VER="${APP_VER:-0.7.34}"
+          APP_VER="${APP_VER:-0.7.35}"
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
           echo "Resolved BuildSlateDE version: v$APP_VER"
 

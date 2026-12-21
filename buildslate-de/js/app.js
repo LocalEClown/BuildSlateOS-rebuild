@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.34 application runtime */
+/* Main BuildSlateDE v0.7.35 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7547,7 +7547,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.34";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.35";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7576,7 +7576,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.34";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.35";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8766,12 +8766,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.34"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.34"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.35"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.35"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.34";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.35";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8786,7 +8786,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.34"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.35"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9227,7 +9227,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.34");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.35");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -11005,7 +11005,7 @@
     const u = getSettingsUpdateUi();
     const verEl = $("#guide-update-ver");
     if (verEl) {
-      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.34").replace(/^v/i, "");
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.35").replace(/^v/i, "");
       verEl.textContent = `v${v}`;
     }
     const titleEl = $("#guide-update-title");
@@ -11573,6 +11573,7 @@
     syncPerformancePolling();
     guideFocusIdx = 0;
     updateGuideFocusRing();
+    setTimeout(() => { if (guideOpen) updateGuideFocusRing(); }, 60);
   }
 
   async function openGuide(initialTab, opts = {}) {
@@ -11616,6 +11617,7 @@
 
     syncMouseModeUi();
     setGuideSubView(startTab);
+    setTimeout(() => { if (guideOpen) updateGuideFocusRing(); }, 290);
     await Promise.allSettled([refreshGuideQuickStatus(), refreshGuideTasks(), refreshGuideAppAudio()]);
     if (guideOpen) updateGuideFocusRing();
   }
@@ -11668,7 +11670,14 @@
       setGuideSubView(order[nextIdx]);
       return;
     }
-    const targets = getGuideFocusTargets();
+    let targets = getGuideFocusTargets();
+    if (!targets.length) {
+      const ov = $("#guide-overlay");
+      if (ov && guideOpen) {
+        targets = [...ov.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled)")]
+          .filter((el) => !el.closest(".hidden") && getComputedStyle(el).display !== "none");
+      }
+    }
     if (a === "back") {
       window.LauncherAudio.playSfx("back", ui.audio);
       if (guideSubView !== "main") {
@@ -11679,6 +11688,8 @@
       return;
     }
     if (!targets.length) return;
+    if (guideFocusIdx >= targets.length) guideFocusIdx = targets.length - 1;
+    if (guideFocusIdx < 0) guideFocusIdx = 0;
     const cur = targets[guideFocusIdx] || targets[0];
 
     if ((a === "left" || a === "right") && cur && cur.tagName === "INPUT" && cur.type === "range") {
@@ -13191,6 +13202,12 @@
     t.textContent = ui.splashGreetingMode === "classic" ? "Launcher" : pickSplashGreeting();
     el.appendChild(t);
 
+    const verBadge = document.createElement("div");
+    verBadge.className = "splash-version-badge tabular";
+    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.35").replace(/^v/i, "");
+    verBadge.textContent = `v${splashVer}`;
+    el.appendChild(verBadge);
+
     const loaderEl = document.createElement("div");
     loaderEl.id = "splash-flathub-loader";
     loaderEl.className = "splash-flathub-loader tabular hidden";
@@ -13200,6 +13217,63 @@
     let finishTimer = null;
     let warmupPollTimer = null;
     let flathubSynced = false;
+    let lastInputSvcStatus = null;
+    let renderedInputSvcFinal = false;
+
+    const showStartupInputToast = (initialStatus) => {
+      $("#startup-input-repair-toast")?.remove();
+      const toastEl = document.createElement("div");
+      toastEl.id = "startup-input-repair-toast";
+      toastEl.className = "splash-flathub-loader startup-input-toast tabular";
+      document.body.appendChild(toastEl);
+
+      let pollId = null;
+      let hideId = null;
+      const renderLine = (st) => {
+        const msg = (st && st.message) ? String(st.message) : "Checking Controller Input…";
+        let cls = "";
+        if (st && st.done) cls = st.ok ? " is-ok" : " is-error";
+        toastEl.innerHTML = `<div class="splash-loader-line${cls}">${escapeHtml(msg)}</div>`;
+      };
+      const scheduleFade = (st) => {
+        if (hideId) return;
+        const holdMs = (st && !st.ok) ? 5500 : 2800;
+        hideId = setTimeout(() => {
+          toastEl.classList.add("out");
+          setTimeout(() => toastEl.remove(), 380);
+        }, holdMs);
+      };
+
+      renderLine(initialStatus);
+      if (initialStatus && initialStatus.done && !initialStatus.loading) {
+        scheduleFade(initialStatus);
+        return;
+      }
+
+      const pollToast = async () => {
+        try {
+          const r = await fetch("/api/registry/warmup-status");
+          if (!r.ok) return;
+          const j = await r.json().catch(() => null);
+          const inp = j && j.inputService && typeof j.inputService === "object" ? j.inputService : null;
+          if (!inp) {
+            clearInterval(pollId);
+            pollId = null;
+            toastEl.remove();
+            return;
+          }
+          renderLine(inp);
+          if (inp.done || !inp.loading) {
+            clearInterval(pollId);
+            pollId = null;
+            scheduleFade(inp);
+          }
+        } catch (e) {}
+      };
+      pollToast();
+      pollId = setInterval(pollToast, 350);
+    };
+
     const pollSplashWarmup = async () => {
       if (done) return;
       try {
@@ -13210,13 +13284,15 @@
         const loaded = Number(j.loaded || 0);
         const total = Number(j.total || 0);
         const sf = j.storefront && typeof j.storefront === "object" ? j.storefront : null;
-        const lines = [];
+        const inp = j.inputService && typeof j.inputService === "object" ? j.inputService : null;
+        if (inp) lastInputSvcStatus = inp;
+        const lineItems = [];
         if (total > 0 && !j.done) {
-          lines.push(`Loading Flathub ${loaded}/${total}`);
+          lineItems.push({ text: `Loading Flathub ${loaded}/${total}`, cls: "" });
         } else if (j.loading && !j.done) {
-          lines.push("Loading Flathub…");
+          lineItems.push({ text: "Loading Flathub…", cls: "" });
         } else if (j.done && loaded > 0) {
-          lines.push(`Flathub Ready · ${loaded}/${total || loaded}`);
+          lineItems.push({ text: `Flathub Ready · ${loaded}/${total || loaded}`, cls: "" });
           if (!flathubSynced && (!registryFullHydrated || registryCatalog.length < loaded)) {
             flathubSynced = true;
             fetchRegistryCatalog("", { quiet: true, force: true }).catch(() => {});
@@ -13227,19 +13303,28 @@
           const sfTotal = Number(sf.total || 0);
           const sfLabel = sf.label || "Steam games";
           if (sfTotal > 0 && !sf.done) {
-            lines.push(`Loading ${sfLabel} ${sfLoaded}/${sfTotal}`);
+            lineItems.push({ text: `Loading ${sfLabel} ${sfLoaded}/${sfTotal}`, cls: "" });
           } else if (sf.loading && !sf.done) {
-            lines.push(`Loading ${sfLabel}…`);
+            lineItems.push({ text: `Loading ${sfLabel}…`, cls: "" });
           } else if (sf.done && sfTotal > 0) {
-            lines.push(`${sfLabel} Ready · ${sfLoaded}/${sfTotal}`);
+            lineItems.push({ text: `${sfLabel} Ready · ${sfLoaded}/${sfTotal}`, cls: "" });
           }
         }
-        if (lines.length) {
-          loaderEl.innerHTML = lines.map((ln) => `<div class="splash-loader-line">${escapeHtml(ln)}</div>`).join("");
+        if (inp && inp.message) {
+          let cls = "";
+          if (inp.done) {
+            cls = inp.ok ? " is-ok" : " is-error";
+            renderedInputSvcFinal = true;
+          }
+          lineItems.push({ text: inp.message, cls });
+        }
+        if (lineItems.length) {
+          loaderEl.innerHTML = lineItems.map((it) => `<div class="splash-loader-line${it.cls}">${escapeHtml(it.text)}</div>`).join("");
           loaderEl.classList.remove("hidden");
         }
         const sfFinished = !sf || sf.done || (!sf.loading && !sf.total);
-        if (j.done && sfFinished) {
+        const inpFinished = !inp || inp.done || !inp.loading;
+        if (j.done && sfFinished && inpFinished) {
           clearInterval(warmupPollTimer);
           warmupPollTimer = null;
         }
@@ -13264,6 +13349,15 @@
       splashActive = false;
       el.classList.add("out");
       setTimeout(() => el.remove(), 600);
+      const stillCheckingInput = !lastInputSvcStatus || !lastInputSvcStatus.done || lastInputSvcStatus.loading;
+      const needsPostNotice = Boolean(
+        lastInputSvcStatus
+        && lastInputSvcStatus.done
+        && (!lastInputSvcStatus.ok || lastInputSvcStatus.repaired || !renderedInputSvcFinal)
+      );
+      if (window.LIBRARY && window.LIBRARY.live && (stillCheckingInput || needsPostNotice)) {
+        showStartupInputToast(lastInputSvcStatus);
+      }
       if (!launchedSession) {
         window.LauncherAudio.notifySplashFinished();
       }
@@ -15069,6 +15163,8 @@
       if (IS_GUIDE_OVERLAY_ONLY) {
         if (wantOpen && !guideOpen) {
           openGuide(undefined, { fromBackendSync: true });
+        } else if (wantOpen && guideOpen) {
+          updateGuideFocusRing();
         } else if (!wantOpen && guideOpen) {
           closeGuide({ resumeGame: true, fromBackendSync: true });
         }
@@ -16266,7 +16362,7 @@
     const windowFocused = typeof document.hasFocus !== "function" || document.hasFocus();
     const serviceOwnsThisPage = serviceActive && (
       IS_GUIDE_OVERLAY_ONLY
-        ? (inputServiceState.owner === "guide_bar" || inputServiceState.guideOpen)
+        ? (inputServiceState.owner === "guide_bar" || inputServiceState.guideOpen || guideOpen)
         : (
           inputServiceState.owner === "launcher"
           || (!inputServiceState.nativeGuideLayer && (inputServiceState.owner === "guide_bar" || inputServiceState.guideOpen))
@@ -17964,6 +18060,9 @@
         setTimeout(() => {
           if (guideOpen) updateGuideFocusRing();
         }, 60);
+        setTimeout(() => {
+          if (guideOpen) updateGuideFocusRing();
+        }, 290);
         if (!inputServiceState.streamConnected) {
           startInputServiceStream();
         }

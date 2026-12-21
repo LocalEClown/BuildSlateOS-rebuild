@@ -4831,6 +4831,38 @@ body.settings-over-modal #settings2 {
 .splash-loader-line {
   line-height: 1.35;
 }
+.splash-loader-line.is-ok {
+  color: rgba(167, 243, 208, 0.94);
+}
+.splash-loader-line.is-error {
+  color: rgba(254, 202, 202, 0.96);
+}
+.splash-version-badge {
+  position: absolute;
+  top: 28px;
+  right: 34px;
+  z-index: 4;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(226, 232, 240, 0.88);
+  padding: 7px 13px;
+  border-radius: 8px;
+  background: rgba(9, 13, 22, 0.86);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.14));
+  pointer-events: none;
+}
+.startup-input-toast {
+  position: fixed;
+  left: 34px;
+  bottom: 28px;
+  z-index: 950;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+.startup-input-toast.out {
+  opacity: 0;
+  transform: translateY(8px);
+}
 
 .tile.is-add-tile .tile-frame {
   background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 34%, #0c1220), color-mix(in srgb, var(--accent2) 38%, #090d16));

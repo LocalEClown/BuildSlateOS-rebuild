@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.34"
+VERSION = "0.7.35"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -5635,6 +5635,166 @@ def _start_storefront_warmup_async(lib_ref=None):
     threading.Thread(target=_worker, daemon=True).start()
 
 
+_INPUT_REPAIR_LOCK = threading.Lock()
+_INPUT_REPAIR_STATUS = {
+    "checking": False,
+    "loading": False,
+    "done": False,
+    "ok": True,
+    "repaired": False,
+    "needsAttention": False,
+    "stage": "idle",
+    "message": "",
+}
+
+
+def _get_input_repair_status():
+    with _INPUT_REPAIR_LOCK:
+        return dict(_INPUT_REPAIR_STATUS)
+
+
+def _set_input_repair_status(**kwargs):
+    with _INPUT_REPAIR_LOCK:
+        _INPUT_REPAIR_STATUS.update(kwargs)
+
+
+def _start_input_service_repair_async():
+    """Verify controller input service & /dev/uinput health at startup without prompting pkexec if healthy."""
+    with _INPUT_REPAIR_LOCK:
+        if _INPUT_REPAIR_STATUS.get("loading"):
+            return
+        _INPUT_REPAIR_STATUS.update({
+            "checking": True,
+            "loading": True,
+            "done": False,
+            "ok": True,
+            "repaired": False,
+            "needsAttention": False,
+            "stage": "checking",
+            "message": "Checking Controller Input…",
+        })
+
+    def _checks_map(rep):
+        return {str(c.get("id") or ""): c for c in (rep.get("checks") or []) if isinstance(c, dict)}
+
+    def _worker():
+        try:
+            if not sys.platform.startswith("linux"):
+                _set_input_repair_status(
+                    checking=False, loading=False, done=True, ok=True,
+                    repaired=False, needsAttention=False, stage="ready",
+                    message="Controller Input Ready",
+                )
+                return
+
+            rep = _run_input_self_check()
+            cmap = _checks_map(rep)
+            svc_chk = cmap.get("service") or {}
+            uinput_chk = cmap.get("uinput_permissions") or {}
+            svc_ok = (svc_chk.get("status") == "ok") and bool(rep.get("daemonRunning"))
+            uinput_ok = uinput_chk.get("status") == "ok"
+
+            if svc_ok and uinput_ok:
+                for _ in range(15):
+                    if _INPUT_SERVICE_BRIDGE.connected:
+                        break
+                    time.sleep(0.1)
+                _set_input_repair_status(
+                    checking=False, loading=False, done=True, ok=True,
+                    repaired=False, needsAttention=False, stage="ready",
+                    message="Controller Input Ready",
+                )
+                log("[input-service] Startup self-check: healthy (service running, /dev/uinput ready).")
+                return
+
+            uinput_writable = bool(uinput_chk.get("uinputWritable")) or (
+                os.path.exists("/dev/uinput") and os.access("/dev/uinput", os.W_OK)
+            )
+            unit_file = os.path.join(HOME, ".config", "systemd", "user", "buildslate-input.service")
+
+            # Try non-privileged systemd --user start/restart when udev permissions are already present.
+            if (not svc_ok) and uinput_writable and os.path.isfile(unit_file) and shutil.which("systemctl"):
+                _set_input_repair_status(stage="starting", message="Starting Controller Input…")
+                if not DRY_LAUNCH:
+                    try:
+                        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, text=True, timeout=10)
+                        subprocess.run(["systemctl", "--user", "enable", "--now", "buildslate-input.service"], capture_output=True, text=True, timeout=12)
+                    except Exception:
+                        pass
+                    _input_service_action("restart")
+                    for _ in range(15):
+                        if _INPUT_SERVICE_BRIDGE.connected:
+                            break
+                        time.sleep(0.1)
+                    rep2 = _run_input_self_check()
+                    cmap2 = _checks_map(rep2)
+                    svc_ok2 = ((cmap2.get("service") or {}).get("status") == "ok") and bool(rep2.get("daemonRunning"))
+                    uinput_ok2 = (cmap2.get("uinput_permissions") or {}).get("status") == "ok"
+                    if svc_ok2 and uinput_ok2:
+                        _set_input_repair_status(
+                            checking=False, loading=False, done=True, ok=True,
+                            repaired=True, needsAttention=False, stage="ready",
+                            message="Controller Input Ready",
+                        )
+                        log("[input-service] Startup self-check: restarted buildslate-input service silently.")
+                        return
+
+            if DRY_LAUNCH:
+                _set_input_repair_status(
+                    checking=False, loading=False, done=True, ok=bool(svc_ok and uinput_ok),
+                    repaired=False, needsAttention=not (svc_ok and uinput_ok),
+                    stage="ready" if (svc_ok and uinput_ok) else "error",
+                    message="Controller Input Ready" if (svc_ok and uinput_ok) else "Controller Input Needs Attention",
+                )
+                return
+
+            # Full repair via graphical installer helper only when permissions or service installation actually failed.
+            _set_input_repair_status(stage="repairing", message="Repairing Controller Input…")
+            log("[input-service] Startup self-check detected missing service/permissions — running repair.")
+            ok_inst, payload_inst = _install_or_uninstall_input_service(uninstall=False)
+            rep_after = (
+                payload_inst.get("selfCheck")
+                if isinstance(payload_inst, dict) and isinstance(payload_inst.get("selfCheck"), dict)
+                else _run_input_self_check()
+            )
+            cmap_after = _checks_map(rep_after)
+            svc_after = ((cmap_after.get("service") or {}).get("status") == "ok") and bool(rep_after.get("daemonRunning"))
+            uinput_after = (cmap_after.get("uinput_permissions") or {}).get("status") == "ok"
+            if ok_inst and svc_after and uinput_after:
+                for _ in range(15):
+                    if _INPUT_SERVICE_BRIDGE.connected:
+                        break
+                    time.sleep(0.1)
+                _set_input_repair_status(
+                    checking=False, loading=False, done=True, ok=True,
+                    repaired=True, needsAttention=False, stage="ready",
+                    message="Controller Input Repaired",
+                )
+                log("[input-service] Startup controller input repair succeeded.")
+            else:
+                err_txt = ""
+                if isinstance(payload_inst, dict):
+                    err_txt = str(payload_inst.get("error") or "")
+                if not err_txt:
+                    err_txt = str(rep_after.get("headline") or "Open Settings -> Controls -> Self-Check to complete repair.")
+                _set_input_repair_status(
+                    checking=False, loading=False, done=True, ok=False,
+                    repaired=False, needsAttention=True, stage="error",
+                    message="Controller Input Needs Attention",
+                )
+                log("[input-service] Startup controller input repair incomplete:", err_txt)
+                _de_push_notification("Input Service", "Controller Input Needs Attention", err_txt)
+        except Exception as exc:
+            _set_input_repair_status(
+                checking=False, loading=False, done=True, ok=False,
+                repaired=False, needsAttention=True, stage="error",
+                message="Controller Input Needs Attention",
+            )
+            log("[input-service] Startup self-check exception:", exc)
+
+    threading.Thread(target=_worker, daemon=True, name="startup-input-repair").start()
+
+
 # ---------------------------------------------------------------- storefront install queue & progress watcher
 _SF_INSTALL_LOCK = threading.Lock()
 _SF_INSTALL_STATE = {
@@ -10236,6 +10396,8 @@ _PENDING_LAUNCH_UNTIL = 0.0
 _PENDING_STEAM_APPIDS = {}  # str(appid) -> started_monotonic
 _LAUNCH_GUARD_TOKEN = 0
 _GUIDE_TOGGLE_SEQ = 0
+_GUIDE_WM_GEN = 0
+_GUIDE_WM_LOCK = threading.Lock()
 _BRIDGE_STATE = {"mode": "off", "item_id": "", "title": "", "phase": "", "appid": "", "guideOpen": False}
 
 
@@ -14219,12 +14381,33 @@ class _InputServiceBridge:
     def register_sse(self, role="launcher"):
         r = "guide" if str(role or "").strip().lower() == "guide" else "launcher"
         q = queue.Queue(maxsize=128)
+        superseded_queues = []
         with self._sse_lock:
+            if r == "guide":
+                # Only one native Quick Guide overlay exists: immediately retire stale guide SSE streams
+                # so dead/reconnecting sockets never linger and intercept Guide navigation events.
+                for old_id, old_entry in list(self._sse_clients.items()):
+                    if old_entry.get("role") == "guide":
+                        superseded_queues.append(old_entry.get("q"))
+                        self._sse_clients.pop(old_id, None)
             cid = self._next_sse_id
             self._next_sse_id += 1
             self._sse_clients[cid] = {"role": r, "q": q}
             g_cnt = sum(1 for c in self._sse_clients.values() if c["role"] == "guide")
             l_cnt = sum(1 for c in self._sse_clients.values() if c["role"] == "launcher")
+        for sq in superseded_queues:
+            if sq is not None:
+                try:
+                    sq.put_nowait({"event": "__close__", "data": None})
+                except queue.Full:
+                    try:
+                        sq.get_nowait()
+                    except queue.Empty:
+                        pass
+                    try:
+                        sq.put_nowait({"event": "__close__", "data": None})
+                    except queue.Full:
+                        pass
         log(f"[input-service] SSE client connected role={r} cid={cid} (guide={g_cnt}, launcher={l_cnt})")
         return cid, q
 
@@ -14648,6 +14831,11 @@ class _InputServiceBridge:
 
             self.sync_game_state(None)
             self.sync_config_now(force=False)
+
+            if self._last_guide_open and _OVERLAY_GUIDE_LAYER and not DRY_LAUNCH:
+                if _OVERLAY_HOST_PROC is None or _OVERLAY_HOST_PROC.poll() is not None:
+                    log("[input-service] Native overlay exited while Guide was open — resetting owner to avoid stuck grab.")
+                    _trigger_global_guide_toggle(force_open=False, resume_game=True, debounce_s=0.0)
 
             if self._last_guide_open and (now - self._last_renew_ts >= 5.0):
                 self._last_renew_ts = now
@@ -15090,9 +15278,9 @@ def _use_native_guide_layer():
     )
 
 
-def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55, open_settings=False):
-    """Toggle or set Quick Guide overlay state across Wayland Layer-Shell, KWin 6, labwc, and X11."""
-    global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
+def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55, open_settings=False, block_wm=False):
+    """Toggle or set Quick Guide overlay state without blocking the input-service socket loop."""
+    global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _GUIDE_WM_GEN, _LAST_FOREGROUND_WIN
     now = time.monotonic()
     if force_open is None and debounce_s > 0 and (now - _GUIDE_LAST_TOGGLE_TS < debounce_s):
         with _active_lock:
@@ -15104,80 +15292,94 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
         else:
             next_open = bool(force_open)
         _GUIDE_TOGGLE_SEQ += 1
+        _GUIDE_WM_GEN += 1
         seq_now = _GUIDE_TOGGLE_SEQ
+        wm_gen = _GUIDE_WM_GEN
         _BRIDGE_STATE["guideOpen"] = next_open
 
-    if not DRY_LAUNCH and _OVERLAY_GUIDE_LAYER and (_OVERLAY_HOST_PROC is None or _OVERLAY_HOST_PROC.poll() is not None):
-        _sync_native_overlay_host(force_wake=True)
     use_native_layer = _use_native_guide_layer()
     _INPUT_SERVICE_BRIDGE.set_guide_open(next_open, resume_game=resume_game)
 
-    if DRY_LAUNCH:
-        _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {
-            "open": next_open,
-            "guideOpen": next_open,
-            "seq": seq_now,
-            "guideToggleSeq": seq_now,
-            "nativeGuideLayer": use_native_layer,
-            "focusedGame": False,
-            "openSettings": bool(open_settings and not next_open),
-            "ts": time.time(),
-        })
-        return next_open, False
+    # Immediately notify connected UI & wake native overlay process so there is zero KWin/D-Bus lag.
+    if not DRY_LAUNCH and use_native_layer and _OVERLAY_HOST_PROC is not None:
+        try:
+            sig_wake = getattr(signal, "SIGUSR1", None) if next_open else getattr(signal, "SIGUSR2", None)
+            if sig_wake:
+                os.kill(_OVERLAY_HOST_PROC.pid, sig_wake)
+        except OSError:
+            pass
 
-    focused_game = False
-    if steam_running():
-        _suppress_steam_bigpicture_burst()
-    if next_open:
-        if use_native_layer:
-            # Capture the currently active app/game window WITHOUT touching or raising the Home launcher!
-            _capture_foreground_before_guide()
-            _sync_native_overlay_host(force_wake=True)
-        else:
-            _capture_foreground_before_guide()
-            _minimize_steam_windows()
-            _set_launcher_layer(keep_above=True, focus=True)
-    else:
-        if use_native_layer:
-            try:
-                if hasattr(signal, "SIGUSR2") and _OVERLAY_HOST_PROC is not None:
-                    os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR2)
-            except OSError:
-                pass
-            if resume_game:
-                # Native Guide floated directly over the running app/Home without ever raising Home:
-                # hide the overlay and return focus to the app if one is active — NEVER raise Home here!
-                if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
-                    _close_steam_bigpicture_only()
-                    focused_game = _focus_active_run_target()
-                    _LAST_FOREGROUND_WIN = None
-            else:
-                # User explicitly requested Home or Settings from inside the native Guide layer
-                _LAST_FOREGROUND_WIN = None
-                _set_launcher_layer(keep_above=False, focus=True)
-                _focus_launcher_window()
-        else:
-            if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
-                _set_launcher_layer(keep_above=False, focus=False)
-                _minimize_steam_windows()
-                _minimize_launcher_window()
-                focused_game = _focus_active_run_target()
-                _LAST_FOREGROUND_WIN = None
-            else:
-                _LAST_FOREGROUND_WIN = None
-                _set_launcher_layer(keep_above=False, focus=True)
-                _focus_launcher_window()
     _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {
         "open": next_open,
         "guideOpen": next_open,
         "seq": seq_now,
         "guideToggleSeq": seq_now,
         "nativeGuideLayer": use_native_layer,
-        "focusedGame": focused_game,
+        "focusedGame": False,
         "openSettings": bool(open_settings and not next_open),
         "ts": time.time(),
     })
-    return next_open, focused_game
+
+    if DRY_LAUNCH:
+        return next_open, False
+
+    def _apply_wm_changes():
+        global _LAST_FOREGROUND_WIN
+        with _GUIDE_WM_LOCK:
+            with _active_lock:
+                if _GUIDE_WM_GEN != wm_gen:
+                    return False
+            if _OVERLAY_GUIDE_LAYER and (_OVERLAY_HOST_PROC is None or _OVERLAY_HOST_PROC.poll() is not None):
+                _sync_native_overlay_host(force_wake=True)
+            native_now = _use_native_guide_layer()
+            focused_game = False
+            if steam_running():
+                _suppress_steam_bigpicture_burst()
+            with _active_lock:
+                if _GUIDE_WM_GEN != wm_gen:
+                    return False
+            if next_open:
+                if native_now:
+                    _capture_foreground_before_guide()
+                    _sync_native_overlay_host(force_wake=True)
+                else:
+                    _capture_foreground_before_guide()
+                    _minimize_steam_windows()
+                    _set_launcher_layer(keep_above=True, focus=True)
+            else:
+                if native_now:
+                    try:
+                        if hasattr(signal, "SIGUSR2") and _OVERLAY_HOST_PROC is not None:
+                            os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR2)
+                    except OSError:
+                        pass
+                    if resume_game:
+                        if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
+                            _close_steam_bigpicture_only()
+                            focused_game = _focus_active_run_target()
+                            _LAST_FOREGROUND_WIN = None
+                    else:
+                        _LAST_FOREGROUND_WIN = None
+                        _set_launcher_layer(keep_above=False, focus=True)
+                        _focus_launcher_window()
+                else:
+                    if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
+                        _set_launcher_layer(keep_above=False, focus=False)
+                        _minimize_steam_windows()
+                        _minimize_launcher_window()
+                        focused_game = _focus_active_run_target()
+                        _LAST_FOREGROUND_WIN = None
+                    else:
+                        _LAST_FOREGROUND_WIN = None
+                        _set_launcher_layer(keep_above=False, focus=True)
+                        _focus_launcher_window()
+            return focused_game
+
+    if block_wm:
+        focused_res = bool(_apply_wm_changes())
+        return next_open, focused_res
+    threading.Thread(target=_apply_wm_changes, daemon=True, name="guide-wm-sync").start()
+    return next_open, False
 
 
 def _js_select_exit_watcher():
@@ -16509,6 +16711,8 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         item = q.get(timeout=_INPUT_SERVICE_BRIDGE.HEARTBEAT_INTERVAL_S)
                         ev_name = str(item.get("event") or "message")
+                        if ev_name == "__close__":
+                            break
                         ev_json = json.dumps(item.get("data"), separators=(",", ":"))
                         chunk = f"event: {ev_name}\ndata: {ev_json}\n\n".encode("utf-8")
                     except queue.Empty:
@@ -16735,6 +16939,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 **_get_flathub_warmup_status(),
                 "storefront": _get_storefront_warmup_status(),
+                "inputService": _get_input_repair_status(),
             })
 
         if path == "/api/storefronts/install-status":
@@ -19383,6 +19588,7 @@ def main():
         threading.Thread(target=_sync_native_overlay_host, daemon=True, name="overlay-host-boot").start()
     _start_flathub_warmup_async()
     _start_storefront_warmup_async(library)
+    _start_input_service_repair_async()
 
     if args.no_browser:
         log("Serving on", url, "(Ctrl+C to stop)")

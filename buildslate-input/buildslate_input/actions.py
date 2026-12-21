@@ -224,18 +224,46 @@ class ActionEngine:
         raw_code: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         # Deduplicate Guide button if both gamepad BTN_MODE and BT Consumer-Control KEY_HOMEPAGE fire.
+        stale_release_events: List[Dict[str, Any]] = []
         if action == "guide":
             debounce_s = max(0.05, float(self._cfg.get("guide_debounce_ms", 350)) / 1000.0)
+            stale_press_s = max(1.0, float(self._cfg.get("guide_stale_repress_ms", 1200)) / 1000.0)
             if pressed:
-                if (ts - self._last_guide_down_ts) < debounce_s and action not in st.held:
+                existing = st.held.get("guide")
+                if existing is not None and (ts - existing.pressed_at) >= stale_press_s:
+                    # Missed release (e.g., BT sleep or dropped EV_KEY value=0): un-latch stale hold cleanly.
+                    st.held.pop("guide", None)
+                    stale_release_events.append({
+                        "type": "button",
+                        "device_id": st.device_id,
+                        "action": "guide",
+                        "pressed": False,
+                        "source": "stale_repress",
+                        "held_ms": int(round((ts - existing.pressed_at) * 1000.0)),
+                        "ts": ts,
+                    })
+                    self._update_emergency_chord_state(st, ts)
+                elif (ts - self._last_guide_down_ts) < debounce_s and action not in st.held:
                     return []
                 self._last_guide_down_ts = ts
             else:
-                if action not in st.held and (ts - self._last_guide_up_ts) < debounce_s:
-                    return []
+                if action not in st.held:
+                    # Release any sibling device still holding 'guide' (e.g. consumer-control split device IDs).
+                    released_any = False
+                    for sib in self.states.values():
+                        if "guide" in sib.held:
+                            released_any = True
+                            stale_release_events.extend(
+                                self._handle_button(sib, "guide", False, ts, source=source, raw_code=raw_code)
+                            )
+                    if released_any:
+                        self._last_guide_up_ts = ts
+                        return stale_release_events
+                    if (ts - self._last_guide_up_ts) < debounce_s:
+                        return []
                 self._last_guide_up_ts = ts
 
-        out: List[Dict[str, Any]] = []
+        out: List[Dict[str, Any]] = list(stale_release_events)
         if pressed:
             if action in st.held:
                 return out
@@ -332,11 +360,12 @@ class ActionEngine:
             st.emergency_fired = False
 
     def tick(self, now: Optional[float] = None) -> Tuple[List[Dict[str, Any]], bool]:
-        """Evaluate long-press timers and emergency ungrab hold. Returns (events, emergency_triggered)."""
+        """Evaluate long-press timers, emergency ungrab hold, and stale Guide holds."""
         ts = time.monotonic() if now is None else now
         out: List[Dict[str, Any]] = []
         emergency_triggered = False
         emerg_ms = max(500, int(self._cfg.get("emergency_ungrab_hold_ms", 1500)))
+        guide_stale_ms = max(1800, int(self._cfg.get("guide_stale_release_ms", 4000)))
 
         for st in self.states.values():
             for hb in st.held.values():
@@ -352,6 +381,23 @@ class ActionEngine:
                         "held_ms": int(round(elapsed_ms)),
                         "ts": ts,
                     })
+            stale_guide = st.held.get("guide")
+            if stale_guide is not None and (ts - stale_guide.pressed_at) * 1000.0 >= guide_stale_ms:
+                st.held.pop("guide", None)
+                out.append({
+                    "type": "button",
+                    "device_id": st.device_id,
+                    "action": "guide",
+                    "pressed": False,
+                    "source": "stale_timeout",
+                    "held_ms": int(round((ts - stale_guide.pressed_at) * 1000.0)),
+                    "ts": ts,
+                })
+                for chord in self._cfg.get("chords") or []:
+                    cname = str(chord.get("name") or "")
+                    if "guide" in (chord.get("buttons") or []):
+                        st.fired_chords.discard(cname)
+                self._update_emergency_chord_state(st, ts)
             if st.emergency_started_at is not None and not st.emergency_fired:
                 if (ts - st.emergency_started_at) * 1000.0 >= emerg_ms:
                     st.emergency_fired = True

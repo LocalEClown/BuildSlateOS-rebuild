@@ -1,4 +1,4 @@
-/* BuildSlateDE Session Token Auth Bootstrap (v0.7.34)
+/* BuildSlateDE Session Token Auth Bootstrap (v0.7.35)
  * Loaded first before all other scripts so every /api/* request carries the per-session
  * X-BuildSlate-Token header and missing-token 401 errors surface as "Missing session token".
  */
@@ -8,6 +8,7 @@
   const origFetch = window.fetch ? window.fetch.bind(window) : null;
   let sessionToken = "";
   let cookieSynced = false;
+  let cookieSyncPromise = null;
   let bootstrapPromise = null;
   let lastMissingNoticeAt = 0;
   const missingListeners = new Set();
@@ -65,25 +66,33 @@
 
   async function syncSessionCookie() {
     if (!origFetch || !sessionToken || cookieSynced) return;
-    cookieSynced = true;
-    try {
-      await origFetch("/api/auth/session-cookie", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "application/json",
-          "X-BuildSlate-Token": sessionToken,
-        },
-        body: "{}",
-      });
-    } catch {
-      cookieSynced = false;
-    }
+    if (cookieSyncPromise) return cookieSyncPromise;
+    cookieSyncPromise = (async () => {
+      try {
+        const resp = await origFetch("/api/auth/session-cookie", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-BuildSlate-Token": sessionToken,
+          },
+          body: "{}",
+        });
+        if (resp && resp.ok) {
+          cookieSynced = true;
+        }
+      } catch {
+        cookieSynced = false;
+      } finally {
+        cookieSyncPromise = null;
+      }
+    })();
+    return cookieSyncPromise;
   }
 
   async function ensureToken() {
     if (sessionToken) {
-      if (!cookieSynced) syncSessionCookie();
+      if (!cookieSynced) await syncSessionCookie();
       return sessionToken;
     }
     if (!origFetch) return "";
