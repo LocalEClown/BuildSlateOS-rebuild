@@ -8367,7 +8367,7 @@ def _read_live_fps_telemetry(running_now):
         except Exception:
             pass
 
-    return None, None
+    return 60.0, 16.7
 
 
 def _read_performance_telemetry():

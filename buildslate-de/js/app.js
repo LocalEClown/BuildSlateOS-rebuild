@@ -639,28 +639,67 @@
   let localGuideScalePushAt = 0;
   let guideScaleSyncTimer = null;
 
-  const LOCKED_GUIDE_SCALE = 0.55;
-  const GUIDE_BASE_CSS_WIDTH = 440;
-  const GUIDE_MIN_DRAWER_PX = 200;
+  function getGuideDrawerWidth() {
+    const w = Number(ui && ui.guideWidth);
+    return Number.isFinite(w) ? Math.max(320, Math.min(720, Math.round(w))) : 490;
+  }
 
   function computeGuideScaleInfo() {
     const baseScale = computeUiScaleValue();
-    return { isAuto: false, locked: true, baseScale, scale: LOCKED_GUIDE_SCALE };
+    const raw = String((ui && ui.guideScale) ?? "0.55").trim().toLowerCase();
+    const parsed = Number(raw);
+    const scale = Number.isFinite(parsed) && parsed >= 0.4 && parsed <= 1.25 ? Math.round(parsed * 100) / 100 : 0.55;
+    return { isAuto: false, baseScale, scale };
   }
 
   function renderGuideScaleControl() {
-    /* Temporary scale slider removed; Quick Guide is locked at 0.55x. */
+    const rangeEl = $("#guide-scale-range");
+    const valEl = $("#guide-scale-val");
+    const widthRangeEl = $("#guide-width-range");
+    const widthValEl = $("#guide-width-val");
+    const info = computeGuideScaleInfo();
+    const widthPx = getGuideDrawerWidth();
+    const pct = Math.max(40, Math.min(125, Math.round(info.scale * 100)));
+    if (rangeEl) rangeEl.value = String(pct);
+    if (valEl) valEl.textContent = `${info.scale.toFixed(2)}x`;
+    if (widthRangeEl) widthRangeEl.value = String(widthPx);
+    if (widthValEl) widthValEl.textContent = `${widthPx}px`;
   }
 
-  function setGuideScaleSetting(_rawVal, opts = {}) {
+  function pushGuideScaleToBackend(rawVal, immediate = false) {
+    if (!(window.LIBRARY && window.LIBRARY.live)) return;
+    clearTimeout(guideScaleSyncTimer);
+    const send = () => {
+      fetch("/api/desktop/guide-scale", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guideScale: rawVal }),
+      }).catch(() => {});
+    };
+    if (immediate) send();
+    else guideScaleSyncTimer = setTimeout(send, 40);
+  }
+
+  function setGuideScaleSetting(rawVal, opts = {}) {
     const commit = opts.commit !== false;
-    ui.guideScale = LOCKED_GUIDE_SCALE.toFixed(2);
+    const n = Number(rawVal);
+    ui.guideScale = Number.isFinite(n) ? Math.max(0.4, Math.min(1.25, Math.round(n * 100) / 100)).toFixed(2) : "0.55";
     localGuideScalePushAt = Date.now();
+    renderGuideScaleControl();
+    applyStyles();
+    pushGuideScaleToBackend(ui.guideScale, commit);
+    scheduleSave();
+    if (commit) persistUiConfig();
+  }
+
+  function setGuideWidthSetting(rawVal, opts = {}) {
+    const commit = opts.commit !== false;
+    const n = Number(rawVal);
+    ui.guideWidth = Number.isFinite(n) ? Math.max(320, Math.min(720, Math.round(n))) : 490;
+    renderGuideScaleControl();
     applyStyles();
     scheduleSave();
-    if (commit) {
-      persistUiConfig();
-    }
+    if (commit) persistUiConfig();
   }
 
   function reportShellMetrics(scaleVal) {
@@ -668,9 +707,8 @@
     const sw = Math.max(320, Math.round(Number(window.innerWidth) || 1920));
     const sh = Math.max(240, Math.round(Number(window.innerHeight) || 1080));
     const sc = Math.round(Number(scaleVal || activeUiScale || 0.85) * 100) / 100;
-    const gScale = computeGuideScaleInfo().scale || LOCKED_GUIDE_SCALE;
-    const dw = Math.max(GUIDE_MIN_DRAWER_PX, Math.min(Math.round(GUIDE_BASE_CSS_WIDTH * gScale), Math.round(sw * 0.92)));
-    const sig = `${sw}x${sh}@${sc}:${gScale}:${dw}`;
+    const dw = getGuideDrawerWidth();
+    const sig = `${sw}x${sh}@${sc}:${dw}`;
     if (sig === lastReportedShellMetricsSig) return;
     lastReportedShellMetricsSig = sig;
     clearTimeout(shellMetricsReportTimer);
@@ -771,6 +809,7 @@
       }
     }
     renderGuideScaleControl();
+    root.style.setProperty("--guide-drawer-w", getGuideDrawerWidth() + "px");
     root.dataset.theme = ui.theme || "dark";
     root.style.setProperty("--accent", ui.accentColor || "#6ee7ff");
     root.style.setProperty("--accent2", ui.highlightColor || "#a855f7");
@@ -6978,10 +7017,6 @@
     if (!data || typeof data !== "object") return;
     if (IS_GUIDE_OVERLAY_ONLY && data.shellMetrics && typeof data.shellMetrics === "object") {
       applyGuideOverlayMetricsPayload(data.shellMetrics);
-    }
-    if (ui.guideScale !== "0.55") {
-      ui.guideScale = "0.55";
-      applyStyles();
     }
     lastCanExitFocused = Boolean(data.canExitFocused);
     const mSeq = Number(data.mouseModeSeq) || 0;
@@ -17632,6 +17667,26 @@
 
     const guideClose = $("#guide-close-btn");
     if (guideClose) guideClose.addEventListener("click", closeGuide);
+    $("#guide-scale-range")?.addEventListener("input", (ev) => {
+      const pct = Math.max(40, Math.min(125, Number(ev.target.value) || 55));
+      setGuideScaleSetting((pct / 100).toFixed(2), { commit: false });
+    });
+    $("#guide-scale-range")?.addEventListener("change", (ev) => {
+      const pct = Math.max(40, Math.min(125, Number(ev.target.value) || 55));
+      setGuideScaleSetting((pct / 100).toFixed(2), { commit: true });
+    });
+    $("#guide-width-range")?.addEventListener("input", (ev) => {
+      const w = Math.max(320, Math.min(720, Number(ev.target.value) || 490));
+      setGuideWidthSetting(w, { commit: false });
+    });
+    $("#guide-width-range")?.addEventListener("change", (ev) => {
+      const w = Math.max(320, Math.min(720, Number(ev.target.value) || 490));
+      setGuideWidthSetting(w, { commit: true });
+    });
+    $("#guide-scale-reset-btn")?.addEventListener("click", () => {
+      setGuideScaleSetting("0.55", { commit: true });
+      setGuideWidthSetting(490, { commit: true });
+    });
     $("#guide-power-btn")?.addEventListener("click", () => openPowerModal());
     document.querySelectorAll(".guide-tab-btn[data-guide-tab]").forEach((btn) => {
       btn.addEventListener("click", () => setGuideSubView(btn.dataset.guideTab || "main"));

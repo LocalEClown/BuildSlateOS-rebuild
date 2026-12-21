@@ -383,6 +383,22 @@
         <div id="guide-perf-view" class="guide-view hidden">
           <div class="guide-section">
             <div class="guide-sec-head">
+              <h3>Guide Bar Scale &amp; Width</h3>
+              <button type="button" id="guide-scale-reset-btn" class="ed-mini">Reset Default</button>
+            </div>
+            <div class="guide-row">
+              <label for="guide-scale-range">Content Zoom</label>
+              <input type="range" id="guide-scale-range" min="40" max="125" step="5" value="55">
+              <span id="guide-scale-val" class="tabular guide-scale-val">0.55x</span>
+            </div>
+            <div class="guide-row">
+              <label for="guide-width-range">Drawer Width</label>
+              <input type="range" id="guide-width-range" min="320" max="720" step="20" value="490">
+              <span id="guide-width-val" class="tabular guide-scale-val">490px</span>
+            </div>
+            <p class="guide-sub">Adjust live to customize Quick Guide size and width.</p>
+          </div>
+            <div class="guide-sec-head">
               <h3>Live Performance Telemetry</h3>
               <span id="perf-active-title" class="guide-sub">System Idle</span>
             </div>

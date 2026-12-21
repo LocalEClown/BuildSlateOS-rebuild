@@ -1,4 +1,4 @@
-"""Unit tests for v0.7.38 locked 0.55x narrower Quick Guide Bar and smooth edge slide-in animations."""
+"""Unit tests for v0.7.38 Quick Guide manual scale and width sliders and smooth edge slide-in animations."""
 
 from __future__ import annotations
 
@@ -41,23 +41,17 @@ class TestV0738GuideScaleAndSlide(unittest.TestCase):
     def test_versions_are_v0_7_38(self) -> None:
         self.assertEqual(launcher.VERSION, "0.7.38")
 
-    def test_locked_055_scale_and_narrower_drawer_width(self) -> None:
+    def test_default_scale_and_drawer_width(self) -> None:
         dw_1080, h_1080, zoom_1080 = overlay_mod._compute_drawer_metrics(1920, 1080)
         self.assertEqual(zoom_1080, 0.55)
         self.assertEqual(dw_1080, 242)
         self.assertEqual(h_1080, 1080)
 
-        # Even if stale shellMetrics report old wider 417px @ 0.85x, drawer stays locked at narrower 242px @ 0.55x.
-        stale_sm = {"screenW": 1920, "screenH": 1080, "scale": 0.85, "drawerWidthPx": 417}
-        dw_stale, _, zoom_stale = overlay_mod._compute_drawer_metrics(1920, 1080, shell_metrics=stale_sm, guide_scale_pref="auto")
-        self.assertEqual(zoom_stale, 0.55)
-        self.assertEqual(dw_stale, 242)
-
-        # Works cleanly on 720p displays without clamping back up to 280px.
-        dw_720, h_720, zoom_720 = overlay_mod._compute_drawer_metrics(1280, 720)
-        self.assertEqual(zoom_720, 0.55)
-        self.assertEqual(dw_720, 242)
-        self.assertEqual(h_720, 720)
+        # Custom user prefs
+        custom_sm = {"screenW": 1920, "screenH": 1080, "scale": 0.75, "drawerWidthPx": 520}
+        dw_custom, _, zoom_custom = overlay_mod._compute_drawer_metrics(1920, 1080, shell_metrics=custom_sm, guide_scale_pref="0.75")
+        self.assertEqual(zoom_custom, 0.75)
+        self.assertEqual(dw_custom, 520)
 
     def test_wayland_reveal_timing_settles_before_slide_in_on_cold_map(self) -> None:
         cold = overlay_mod.plan_guide_reveal_timing(was_mapped=False)
@@ -74,14 +68,14 @@ class TestV0738GuideScaleAndSlide(unittest.TestCase):
         self.assertNotIn("GLib.timeout_add(16, _begin_slide_in)", overlay_src)
         self.assertNotIn("GLib.timeout_add(16, _begin_slide3)", overlay_src)
 
-    def test_ui_slider_removed_and_css_js_narrow_slide_in_configured(self) -> None:
+    def test_ui_sliders_and_css_js_slide_in_configured(self) -> None:
         index_html = _INDEX_PATH.read_text(encoding="utf-8")
-        self.assertNotIn("guide-scale-range", index_html)
-        self.assertNotIn("guide-scale-reset-btn", index_html)
+        self.assertIn("guide-scale-range", index_html)
+        self.assertIn("guide-width-range", index_html)
 
         state_js = _STATE_PATH.read_text(encoding="utf-8")
         self.assertIn('guideScale: "0.55"', state_js)
-        self.assertIn('merged.guideScale = "0.55"', state_js)
+        self.assertIn('guideWidth: 490', state_js)
 
         css = _CSS_PATH.read_text(encoding="utf-8")
         self.assertIn("width: min(440px, 92vw);", css)
@@ -92,11 +86,12 @@ class TestV0738GuideScaleAndSlide(unittest.TestCase):
         self.assertIn("transform: translate3d(-100%, 0, 0);", css)
 
         app_js = _APP_PATH.read_text(encoding="utf-8")
-        self.assertIn("LOCKED_GUIDE_SCALE = 0.55", app_js)
-        self.assertIn("GUIDE_BASE_CSS_WIDTH = 440", app_js)
+        self.assertIn("guide-scale-range", app_js)
+        self.assertIn("guide-width-range", app_js)
         self.assertIn('ov.classList.add("guide-anim-prep")', app_js)
         self.assertIn('ov.classList.add("guide-anim-out")', app_js)
 
 
 if __name__ == "__main__":
     unittest.main()
+

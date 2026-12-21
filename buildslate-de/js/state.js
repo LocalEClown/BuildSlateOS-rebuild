@@ -65,6 +65,7 @@
       settingsStyle: "modern",
       uiScale: "auto",
       guideScale: "0.55",
+      guideWidth: 490,
       guideSide: "right",
       showDockEdit: false,
       showStorefrontDock: false,
@@ -370,7 +371,13 @@
         ? (Math.round(parsedScale * 100) / 100).toFixed(2)
         : "auto";
     }
-    merged.guideScale = "0.55";
+    const rawGScale = String(merged.guideScale ?? "0.55").trim().toLowerCase();
+    const parsedGScale = Number(rawGScale);
+    merged.guideScale = (Number.isFinite(parsedGScale) && parsedGScale >= 0.4 && parsedGScale <= 1.25)
+      ? parsedGScale.toFixed(2)
+      : "0.55";
+    const gw = Number(merged.guideWidth);
+    merged.guideWidth = Number.isFinite(gw) ? Math.max(320, Math.min(720, Math.round(gw))) : 490;
     merged.selectHoldExitMode = merged.selectHoldExitMode === "all" ? "all" : "apps";
     const mvc = Number(merged.layout && merged.layout.maxVisibleCards);
     merged.layout.maxVisibleCards = [0, 5, 10, 15, 20, 25, 30].includes(mvc) ? mvc : 0;

@@ -2380,7 +2380,7 @@ body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   box-shadow: inset -2px 0 24px color-mix(in srgb, var(--accent2) 14%, transparent) !important;
 }
 .guide-drawer {
-  width: min(440px, 92vw);
+  width: min(var(--guide-drawer-w, 490px), 92vw);
   height: 100%;
   background: var(--panel);
   border-left: 2px solid color-mix(in srgb, var(--accent2) 60%, var(--accent));
