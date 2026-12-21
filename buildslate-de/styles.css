@@ -2353,24 +2353,17 @@ body.guide-overlay-only .guide-drawer {
   min-width: 0 !important;
   height: 100% !important;
   background: var(--panel) !important;
-  box-shadow: none !important;
+  box-shadow: inset 2px 0 24px color-mix(in srgb, var(--accent2) 14%, transparent) !important;
   transform: none !important;
   transition: none !important;
 }
-body.guide-overlay-only .guide-head {
-  padding: 18px 20px 14px;
-  gap: 10px;
-}
-body.guide-overlay-only .guide-tabs {
-  padding: 10px 20px;
-}
 body.guide-overlay-only .guide-body {
-  padding: 16px 20px 26px;
   overflow-x: hidden;
 }
 body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   border-left: none;
   border-right: 2px solid color-mix(in srgb, var(--accent2) 60%, var(--accent));
+  box-shadow: inset -2px 0 24px color-mix(in srgb, var(--accent2) 14%, transparent) !important;
 }
 .guide-drawer {
   width: min(490px, 92vw);

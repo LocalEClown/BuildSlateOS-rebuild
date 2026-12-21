@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.31 application runtime */
+/* Main BuildSlateDE v0.7.32 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7387,7 +7387,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.31";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.32";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7416,7 +7416,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.31";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.32";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8606,12 +8606,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.31"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.31"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.32"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.32"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.31";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.32";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8626,7 +8626,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.31"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.32"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9067,7 +9067,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.31");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.32");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10844,7 +10844,7 @@
     const u = getSettingsUpdateUi();
     const verEl = $("#guide-update-ver");
     if (verEl) {
-      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.31").replace(/^v/i, "");
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.32").replace(/^v/i, "");
       verEl.textContent = `v${v}`;
     }
     const titleEl = $("#guide-update-title");

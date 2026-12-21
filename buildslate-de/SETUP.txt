@@ -1,7 +1,7 @@
-COUCH DE v0.7.31  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.32  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.31-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.32-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,9 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.32 — RESTORE EXACT ORIGINAL QUICK GUIDE DRAWER SIZE & SCALE
+- Restored the Quick Guide Bar's exact original visual dimensions and scaling: the Wayland overlay now mirrors the original in-launcher `.guide-drawer` (`490px` CSS width scaled by `computeUiScaleValue` / your Settings UI Scale — e.g. `417px @ 0.85x` on 1080p, `377px @ 0.77x` on 1536×864, `353px @ 0.72x` on 720p), along with the original header/tab/body padding and subtle inner edge glow, while keeping the smooth right-edge slide animation and System tab updates.
 
 NEW IN v0.7.31 — QUICK GUIDE "SYSTEM" TAB & IN-BAR SYSTEM UPDATES
 - Renamed the Quick Guide Bar "Performance" tab to "System" (tab label, panel heading, and subtitle) while preserving live FPS/CPU/GPU/RAM telemetry, MangoHud toggles, and floating HUD overlay controls.

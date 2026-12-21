@@ -342,6 +342,7 @@ class _BackendPoller:
         self.guide_open = False
         self.guide_seq = 0
         self.guide_side = "right"
+        self.ui_scale = "auto"
         self.osd_text = ""
         self.osd_until = 0.0
         self._last_perf_fetch = 0.0
@@ -389,6 +390,8 @@ class _BackendPoller:
                         self.guide_seq = int(ls.get("guideToggleSeq") or 0)
                         gs = str(ls.get("guideSide") or "right").strip().lower()
                         self.guide_side = "left" if gs == "left" else "right"
+                        us = str(ls.get("uiScale") or "auto").strip().lower()
+                        self.ui_scale = us or "auto"
                         osd = ls.get("osdBanner")
                         if isinstance(osd, dict) and osd.get("text"):
                             exp = float(osd.get("expiresInMs") or 0) / 1000.0
@@ -425,6 +428,10 @@ class _BackendPoller:
             osd = self.osd_text if now < self.osd_until else ""
             return dict(self.perf), bool(self.guide_open), int(self.guide_seq), osd, str(self.guide_side or "right")
 
+    def get_ui_scale(self) -> str:
+        with self.lock:
+            return str(self.ui_scale or "auto")
+
 
 def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
     edge = Gtk4LayerShell.Edge
@@ -442,19 +449,30 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
     Gtk4LayerShell.set_margin(win, edge.RIGHT, 14 if right else 0)
 
 
-def _compute_drawer_metrics(mon_w: int, mon_h: int):
-    """Compute (drawer_width_px, mon_height_px, webkit_zoom) so the Quick Guide has a spacious 10-foot width."""
+def _compute_drawer_metrics(mon_w: int, mon_h: int, ui_scale_pref: str = "auto"):
+    """Match the original in-launcher .guide-drawer (490px CSS @ computeUiScaleValue) pixel-for-pixel."""
     w = int(mon_w) if mon_w and mon_w > 300 else 1920
     h = int(mon_h) if mon_h and mon_h > 200 else 1080
-    # ~36% of logical monitor width clamped to [460, 720] gives a wide, comfortable living-room drawer
-    # (691px @ 1.0x on 1080p, 553px @ 1.0x on 1080p@125%, 461px @ 0.89x on 720p).
-    drawer_w = max(460, min(720, int(round(w * 0.36))))
-    zoom = round(max(0.88, min(1.0, drawer_w / 520.0)), 2)
-    return drawer_w, h, zoom
+    mode_str = str(ui_scale_pref or "auto").strip().lower()
+    scale = None
+    if mode_str and mode_str != "auto":
+        try:
+            parsed = float(mode_str)
+            if 0.5 <= parsed <= 1.5:
+                scale = round(parsed, 2)
+        except Exception:
+            scale = None
+    if scale is None:
+        ratio = min(w / 1920.0, h / 1080.0)
+        scale = round(max(0.55, min(0.95, 0.45 + 0.4 * ratio)), 2)
+    # Original CSS is .guide-drawer { width: min(490px, 92vw); } zoomed by activeUiScale:
+    # 1920x1080 -> 417px @ 0.85x, 1536x864 -> 377px @ 0.77x, 1280x720 -> 353px @ 0.72x, 2560x1440 -> 466px @ 0.95x.
+    drawer_w = max(280, min(int(round(490.0 * scale)), int(round(w * 0.92))))
+    return drawer_w, h, scale
 
 
-def _compute_gtk4_drawer_geometry(Gdk):
-    """Compute a clean, crisp side-drawer width, monitor height, and WebKit zoom for the docked Wayland Guide panel."""
+def _compute_gtk4_drawer_geometry(Gdk, ui_scale_pref: str = "auto"):
+    """Compute the exact original .guide-drawer width, monitor height, and WebKit zoom."""
     mon_w, mon_h = 1920, 1080
     try:
         disp = Gdk.Display.get_default()
@@ -469,7 +487,7 @@ def _compute_gtk4_drawer_geometry(Gdk):
                         mon_h = int(geo.height)
     except Exception:
         pass
-    return _compute_drawer_metrics(mon_w, mon_h)
+    return _compute_drawer_metrics(mon_w, mon_h, ui_scale_pref)
 
 
 def _apply_gtk4_guide_anchors(Gtk4LayerShell, win, side: str):
@@ -798,7 +816,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         except Exception:
                             pass
                         state["guide_hide_timer"] = 0
-                    dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk)
+                    dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk, poller.get_ui_scale())
                     if (dw, mh) != state["guide_size"]:
                         state["guide_size"] = (dw, mh)
                         guide_win.set_default_size(dw, mh)
@@ -1031,7 +1049,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     hud_win.connect("realize", _make_ct)
     hud_win.connect("size-allocate", lambda *_: (_make_ct(), _apply_gtk3_pos(state["pos"])))
 
-    def _compute_gtk3_drawer_geometry():
+    def _compute_gtk3_drawer_geometry(ui_scale_pref: str = "auto"):
         mon_w, mon_h = 1920, 1080
         try:
             disp = Gdk.Display.get_default()
@@ -1041,7 +1059,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 mon_w, mon_h = int(geo.width), int(geo.height)
         except Exception:
             pass
-        return _compute_drawer_metrics(mon_w, mon_h)
+        return _compute_drawer_metrics(mon_w, mon_h, ui_scale_pref)
 
     def _apply_gtk3_guide_anchors(win, side: str):
         if GtkLayerShell is None:
@@ -1206,7 +1224,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     except Exception:
                         pass
                     state["guide_hide_timer"] = 0
-                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry()
+                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(poller.get_ui_scale())
                 if (dw3, mh3) != state["guide_size"]:
                     state["guide_size"] = (dw3, mh3)
                     guide_win.set_default_size(dw3, mh3)
