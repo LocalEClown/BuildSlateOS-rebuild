@@ -443,13 +443,13 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
 
 
 def _compute_drawer_metrics(mon_w: int, mon_h: int):
-    """Compute (drawer_width_px, mon_height_px, webkit_zoom) so the Quick Guide fits crisply on 720p/1080p/1440p/4K displays."""
+    """Compute (drawer_width_px, mon_height_px, webkit_zoom) so the Quick Guide has a spacious 10-foot width."""
     w = int(mon_w) if mon_w and mon_w > 300 else 1920
     h = int(mon_h) if mon_h and mon_h > 200 else 1080
-    # ~28% of logical monitor width clamped to [380, 560] gives a balanced 10-foot docked side-drawer
-    # (538px @ 1.0x on 1080p, 430px @ 0.86x on 1080p@125%, 380px @ 0.78x on 720p).
-    drawer_w = max(380, min(560, int(round(w * 0.28))))
-    zoom = round(max(0.78, min(1.0, drawer_w / 500.0)), 2)
+    # ~36% of logical monitor width clamped to [460, 720] gives a wide, comfortable living-room drawer
+    # (691px @ 1.0x on 1080p, 553px @ 1.0x on 1080p@125%, 461px @ 0.89x on 720p).
+    drawer_w = max(460, min(720, int(round(w * 0.36))))
+    zoom = round(max(0.88, min(1.0, drawer_w / 520.0)), 2)
     return drawer_w, h, zoom
 
 
@@ -530,7 +530,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
       box-shadow: none;
     }
     window.bs-guide-win {
-      background-color: #0f131c;
+      background-color: transparent;
       background-image: none;
       box-shadow: none;
     }
@@ -617,8 +617,9 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
 
         guide_win = None
         guide_wv = None
+        guide_rev = None
         init_drawer_size = (0, 0)
-        init_drawer_zoom = 0.82
+        init_drawer_zoom = 1.0
         if WebKit is not None and Gtk4LayerShell is not None:
             drawer_w, mon_h, drawer_zoom = _compute_gtk4_drawer_geometry(Gdk)
             init_drawer_size = (drawer_w, mon_h)
@@ -691,10 +692,23 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             except Exception:
                 pass
 
-            guide_wv.set_hexpand(True)
+            # Lock WebView to drawer_w so Gtk.Revealer translates it smoothly off-screen <-> on-screen
+            # without ever triggering HTML reflow or Wayland surface resize roundtrips.
+            guide_wv.set_size_request(drawer_w, -1)
+            guide_wv.set_hexpand(False)
             guide_wv.set_vexpand(True)
             guide_wv.load_uri(_guide_launch_url(base_url, api_token))
-            guide_win.set_child(guide_wv)
+
+            guide_rev = Gtk.Revealer()
+            guide_rev.set_transition_duration(240)
+            guide_rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_LEFT)
+            guide_rev.set_halign(Gtk.Align.END)
+            guide_rev.set_valign(Gtk.Align.FILL)
+            guide_rev.set_hexpand(True)
+            guide_rev.set_vexpand(True)
+            guide_rev.set_reveal_child(False)
+            guide_rev.set_child(guide_wv)
+            guide_win.set_child(guide_rev)
             guide_win.set_visible(False)
 
         print(
@@ -710,6 +724,8 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             "guide_zoom": init_drawer_zoom,
             "hud_vis": False,
             "guide_vis": False,
+            "guide_anim_gen": 0,
+            "guide_hide_timer": 0,
             "last_sig": "",
         }
 
@@ -766,17 +782,54 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 if g_side != state["guide_side"]:
                     state["guide_side"] = g_side
                     _apply_gtk4_guide_anchors(Gtk4LayerShell, guide_win, g_side)
+                    if guide_rev is not None:
+                        is_left = (g_side == "left")
+                        guide_rev.set_transition_type(
+                            Gtk.RevealerTransitionType.SLIDE_RIGHT if is_left else Gtk.RevealerTransitionType.SLIDE_LEFT
+                        )
+                        guide_rev.set_halign(Gtk.Align.START if is_left else Gtk.Align.END)
                 if g_open and not state["guide_vis"]:
                     state["guide_vis"] = True
+                    state["guide_anim_gen"] += 1
+                    anim_gen = state["guide_anim_gen"]
+                    if state["guide_hide_timer"]:
+                        try:
+                            GLib.source_remove(state["guide_hide_timer"])
+                        except Exception:
+                            pass
+                        state["guide_hide_timer"] = 0
                     dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk)
                     if (dw, mh) != state["guide_size"]:
                         state["guide_size"] = (dw, mh)
                         guide_win.set_default_size(dw, mh)
                         guide_win.set_size_request(dw, -1)
+                        if guide_wv is not None:
+                            guide_wv.set_size_request(dw, -1)
                     if dz != state["guide_zoom"]:
                         state["guide_zoom"] = dz
                     Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
-                    guide_win.set_visible(True)
+                    if guide_rev is not None:
+                        was_mapped = bool(guide_win.get_visible())
+                        if not was_mapped:
+                            guide_rev.set_transition_duration(0)
+                            guide_rev.set_reveal_child(False)
+                            guide_rev.set_transition_duration(240)
+                            guide_win.set_visible(True)
+                            def _begin_slide_in(_gen=anim_gen):
+                                if state["guide_anim_gen"] == _gen and state["guide_vis"] and guide_rev is not None:
+                                    guide_rev.set_reveal_child(True)
+                                    if guide_wv is not None:
+                                        try:
+                                            guide_wv.grab_focus()
+                                        except Exception:
+                                            pass
+                                return False
+                            GLib.timeout_add(16, _begin_slide_in)
+                        else:
+                            guide_rev.set_transition_duration(240)
+                            guide_rev.set_reveal_child(True)
+                    else:
+                        guide_win.set_visible(True)
                     if guide_wv is not None:
                         try:
                             guide_wv.set_zoom_level(state["guide_zoom"])
@@ -789,6 +842,8 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                             pass
                 elif not g_open and state["guide_vis"]:
                     state["guide_vis"] = False
+                    state["guide_anim_gen"] += 1
+                    anim_gen = state["guide_anim_gen"]
                     if guide_wv is not None:
                         try:
                             guide_wv.evaluate_javascript(
@@ -798,7 +853,17 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         except Exception:
                             pass
                     Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.NONE)
-                    guide_win.set_visible(False)
+                    if guide_rev is not None:
+                        guide_rev.set_transition_duration(240)
+                        guide_rev.set_reveal_child(False)
+                        def _finish_slide_out(_gen=anim_gen):
+                            if state["guide_anim_gen"] == _gen and not state["guide_vis"]:
+                                state["guide_hide_timer"] = 0
+                                guide_win.set_visible(False)
+                            return False
+                        state["guide_hide_timer"] = GLib.timeout_add(265, _finish_slide_out)
+                    else:
+                        guide_win.set_visible(False)
 
             return True
 
@@ -871,7 +936,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
 
     css = b"""
     window.bs-hud-win { background-color: rgba(0, 0, 0, 0); background-image: none; }
-    window.bs-guide-win { background-color: #0f131c; background-image: none; }
+    window.bs-guide-win { background-color: rgba(0, 0, 0, 0); background-image: none; }
     box.bs-hud-bar {
       background-color: rgba(11, 15, 24, 0.88);
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -992,8 +1057,9 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
 
     guide_win = None
     gwv = None
+    grev = None
     init_g3_size = (0, 0)
-    init_g3_zoom = 0.82
+    init_g3_zoom = 1.0
     if WebKit2 is not None and GtkLayerShell is not None:
         dw3, mh3, dz3 = _compute_gtk3_drawer_geometry()
         init_g3_size = (dw3, mh3)
@@ -1002,6 +1068,11 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         guide_win.get_style_context().add_class("bs-guide-win")
         guide_win.set_decorated(False)
         guide_win.set_resizable(False)
+        guide_win.set_app_paintable(True)
+        if screen is not None:
+            vis = screen.get_rgba_visual()
+            if vis is not None:
+                guide_win.set_visual(vis)
         guide_win.set_default_size(dw3, mh3)
         guide_win.set_size_request(dw3, -1)
         GtkLayerShell.init_for_window(guide_win)
@@ -1046,8 +1117,18 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             gwv.connect("web-process-terminated", lambda wv, reason: GLib.timeout_add(300, lambda: (wv.load_uri(_guide_launch_url(base_url, api_token)), False)[1]))
         except Exception:
             pass
+        gwv.set_size_request(dw3, -1)
         gwv.load_uri(_guide_launch_url(base_url, api_token))
-        guide_win.add(gwv)
+        grev = Gtk.Revealer()
+        grev.set_transition_duration(240)
+        grev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_LEFT)
+        grev.set_halign(Gtk.Align.END)
+        grev.set_valign(Gtk.Align.FILL)
+        grev.set_hexpand(True)
+        grev.set_vexpand(True)
+        grev.set_reveal_child(False)
+        grev.add(gwv)
+        guide_win.add(grev)
 
     state = {
         "pos": "top-right",
@@ -1056,6 +1137,8 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         "guide_zoom": init_g3_zoom,
         "hud_vis": False,
         "guide_vis": False,
+        "guide_anim_gen": 0,
+        "guide_hide_timer": 0,
         "last_sig": "",
     }
 
@@ -1107,17 +1190,54 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             if g_side != state["guide_side"]:
                 state["guide_side"] = g_side
                 _apply_gtk3_guide_anchors(guide_win, g_side)
+                if grev is not None:
+                    is_left = (g_side == "left")
+                    grev.set_transition_type(
+                        Gtk.RevealerTransitionType.SLIDE_RIGHT if is_left else Gtk.RevealerTransitionType.SLIDE_LEFT
+                    )
+                    grev.set_halign(Gtk.Align.START if is_left else Gtk.Align.END)
             if g_open and not state["guide_vis"]:
                 state["guide_vis"] = True
+                state["guide_anim_gen"] += 1
+                anim_gen = state["guide_anim_gen"]
+                if state["guide_hide_timer"]:
+                    try:
+                        GLib.source_remove(state["guide_hide_timer"])
+                    except Exception:
+                        pass
+                    state["guide_hide_timer"] = 0
                 dw3, mh3, dz3 = _compute_gtk3_drawer_geometry()
                 if (dw3, mh3) != state["guide_size"]:
                     state["guide_size"] = (dw3, mh3)
                     guide_win.set_default_size(dw3, mh3)
                     guide_win.set_size_request(dw3, -1)
+                    if gwv is not None:
+                        gwv.set_size_request(dw3, -1)
                 if dz3 != state["guide_zoom"]:
                     state["guide_zoom"] = dz3
                 GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
-                guide_win.show_all()
+                if grev is not None:
+                    was_mapped = bool(guide_win.get_visible())
+                    if not was_mapped:
+                        grev.set_transition_duration(0)
+                        grev.set_reveal_child(False)
+                        grev.set_transition_duration(240)
+                        guide_win.show_all()
+                        def _begin_slide3(_gen=anim_gen):
+                            if state["guide_anim_gen"] == _gen and state["guide_vis"] and grev is not None:
+                                grev.set_reveal_child(True)
+                                if gwv is not None:
+                                    try:
+                                        gwv.grab_focus()
+                                    except Exception:
+                                        pass
+                            return False
+                        GLib.timeout_add(16, _begin_slide3)
+                    else:
+                        grev.set_transition_duration(240)
+                        grev.set_reveal_child(True)
+                else:
+                    guide_win.show_all()
                 if gwv is not None:
                     try:
                         gwv.set_zoom_level(state["guide_zoom"])
@@ -1127,13 +1247,25 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         pass
             elif not g_open and state["guide_vis"]:
                 state["guide_vis"] = False
+                state["guide_anim_gen"] += 1
+                anim_gen = state["guide_anim_gen"]
                 if gwv is not None:
                     try:
                         gwv.run_javascript("window.__onGuideLayerHidden && window.__onGuideLayerHidden();", None, None, None)
                     except Exception:
                         pass
                 GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.NONE)
-                guide_win.hide()
+                if grev is not None:
+                    grev.set_transition_duration(240)
+                    grev.set_reveal_child(False)
+                    def _finish_slide3(_gen=anim_gen):
+                        if state["guide_anim_gen"] == _gen and not state["guide_vis"]:
+                            state["guide_hide_timer"] = 0
+                            guide_win.hide()
+                        return False
+                    state["guide_hide_timer"] = GLib.timeout_add(265, _finish_slide3)
+                else:
+                    guide_win.hide()
         return True
 
     print(

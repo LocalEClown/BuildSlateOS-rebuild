@@ -2335,7 +2335,7 @@ body.guide-overlay-only {
   background-color: var(--panel) !important;
   overflow: hidden !important;
 }
-body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#osk-modal):not(#power-modal):not(#toast) {
+body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#osk-modal):not(#power-modal):not(#confirm-action-modal):not(#toast) {
   display: none !important;
 }
 body.guide-overlay-only .guide-overlay,
@@ -2659,6 +2659,41 @@ body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.guide-update-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--glass);
+  border: 1px solid var(--glass-b);
+}
+.guide-update-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.guide-update-prog {
+  margin-top: 2px;
+  max-width: 100%;
+}
+.guide-update-prog.hidden {
+  display: none;
+}
+.guide-update-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.guide-update-acts .ed-btn {
+  flex: 1 1 auto;
+  text-align: center;
+}
+.guide-update-acts .ed-mini.hidden {
+  display: none;
 }
 .guide-custom-tiles-list {
   display: flex;

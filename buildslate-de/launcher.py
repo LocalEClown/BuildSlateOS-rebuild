@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.29"
+VERSION = "0.7.31"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -12485,11 +12485,62 @@ def _minimize_steam_windows():
         return False
 
 
+def _close_steam_bigpicture_only():
+    """Close ONLY Steam Big Picture windows without ever waking or minimizing the normal Steam Store window."""
+    if DRY_LAUNCH:
+        return False
+    did = False
+    try:
+        if shutil.which("kdotool"):
+            r = subprocess.run(["kdotool", "search", "--name", "Big Picture"], capture_output=True, text=True, timeout=1.5)
+            for wid in (r.stdout or "").splitlines():
+                w = wid.strip()
+                if not w:
+                    continue
+                _, wname = _kdotool_window_info(w)
+                if _is_launcher_window_meta(title=wname):
+                    continue
+                if "big picture" in wname.lower():
+                    subprocess.run(["kdotool", "windowclose", w], capture_output=True, timeout=1.5)
+                    did = True
+            if did:
+                return True
+        if shutil.which("wmctrl"):
+            r = subprocess.run(["wmctrl", "-lpx"], capture_output=True, text=True, timeout=1.5)
+            for ln in (r.stdout or "").splitlines():
+                parts = ln.split(None, 5)
+                if len(parts) < 6:
+                    continue
+                wid, _wclass, wtitle = parts[0], parts[3], parts[5].strip()
+                if "big picture" in wtitle.lower():
+                    subprocess.run(["wmctrl", "-ic", wid], capture_output=True, timeout=1.5)
+                    did = True
+            if did:
+                return True
+        js_close_bp = (
+            "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n"
+            "for (var i = 0; i < wins.length; i++) {\n"
+            "  var w = wins[i];\n"
+            "  var cap = String(w.caption || '').toLowerCase();\n"
+            "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
+            "  var rnam = String(w.resourceName || '').toLowerCase();\n"
+            "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
+            "  if (blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) continue;\n"
+            "  if (/steam_app_\\d+/.test(rcls + ' ' + rnam)) continue;\n"
+            "  var isBp = (cap.indexOf('big picture') !== -1 || ((rcls === 'steamwebhelper' || rnam === 'steamwebhelper') && w.fullScreen));\n"
+            "  if (isBp) { try { w.closeWindow(); } catch (e) { w.minimized = true; } }\n"
+            "}\n"
+        )
+        return _kwin_run_script(js_close_bp)
+    except Exception:
+        return False
+
+
 _LAST_STEAM_BP_SUPPRESS_TS = 0.0
 
 
 def _suppress_steam_bigpicture_burst():
-    """If background Steam tries to wake Big Picture on a Guide press (e.g. via raw hidraw), immediately close it."""
+    """Silently close Steam Big Picture if it pops up on a raw hidraw Guide press — never wakes Steam Store."""
     global _LAST_STEAM_BP_SUPPRESS_TS
     if DRY_LAUNCH or not steam_running():
         return
@@ -12497,23 +12548,13 @@ def _suppress_steam_bigpicture_burst():
     if (now - _LAST_STEAM_BP_SUPPRESS_TS) < 1.2:
         return
     _LAST_STEAM_BP_SUPPRESS_TS = now
-    base = steam_argv()
 
     def _worker():
-        for idx, delay in enumerate((0.12, 0.55, 1.25)):
+        for delay in (0.15, 0.55, 1.15):
             time.sleep(delay)
             try:
-                if idx in (0, 1) and base and steam_running():
-                    subprocess.Popen(
-                        base + ["-silent", "steam://close/bigpicture"],
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        close_fds=True,
-                        start_new_session=True,
-                        env=_clean_steam_env(),
-                    )
-                _minimize_steam_windows()
+                if steam_running():
+                    _close_steam_bigpicture_only()
             except Exception:
                 pass
 
@@ -14928,7 +14969,7 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
                 # Native Guide floated directly over the running app/Home without ever raising Home:
                 # hide the overlay and return focus to the app if one is active — NEVER raise Home here!
                 if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
-                    _minimize_steam_windows()
+                    _close_steam_bigpicture_only()
                     focused_game = _focus_active_run_target()
                     _LAST_FOREGROUND_WIN = None
             else:

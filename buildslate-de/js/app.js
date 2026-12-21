@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.29 application runtime */
+/* Main BuildSlateDE v0.7.31 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7387,7 +7387,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.29";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.31";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7416,7 +7416,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.29";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.31";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8606,12 +8606,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.29"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.29"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.31"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.31"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.29";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.31";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8626,7 +8626,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.29"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.31"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9067,7 +9067,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.29");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.31");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10837,6 +10837,54 @@
     if (posSel) posSel.value = cfg.position;
     const lvlSel = $("#perf-level-select");
     if (lvlSel) lvlSel.value = cfg.level;
+    renderGuideUpdateSection();
+  }
+
+  function renderGuideUpdateSection() {
+    const u = getSettingsUpdateUi();
+    const verEl = $("#guide-update-ver");
+    if (verEl) {
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.31").replace(/^v/i, "");
+      verEl.textContent = `v${v}`;
+    }
+    const titleEl = $("#guide-update-title");
+    if (titleEl) titleEl.textContent = u.label || "System Update";
+    const descEl = $("#guide-update-desc");
+    if (descEl) descEl.textContent = u.desc || "Check GitHub for new BuildSlateDE releases and install updates in place.";
+
+    const progWrap = $("#guide-update-prog-wrap");
+    const progLbl = $("#guide-update-prog-label");
+    const progPct = $("#guide-update-prog-pct");
+    const progFill = $("#guide-update-prog-fill");
+    const hasProg = u.progressPct !== null && u.progressPct !== undefined && Number.isFinite(Number(u.progressPct));
+    if (progWrap) progWrap.classList.toggle("hidden", !hasProg);
+    if (hasProg) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(u.progressPct))));
+      if (progLbl) progLbl.textContent = u.progressLabel || u.desc || "Updating…";
+      if (progPct) progPct.textContent = `${pct}%`;
+      if (progFill) progFill.style.width = `${pct}%`;
+    }
+
+    const actBtn = $("#guide-update-action-btn");
+    if (actBtn) {
+      actBtn.textContent = u.actionLabel || "Check for Updates";
+      actBtn.disabled = Boolean(u.disabled);
+      actBtn.classList.toggle("primary", u.actionVariant === "ready");
+    }
+
+    const recheckBtn = $("#guide-update-recheck-btn");
+    if (recheckBtn) {
+      const showRecheck = !u.disabled && (u.mode === "install" || u.mode === "confirm_unverified");
+      recheckBtn.classList.toggle("hidden", !showRecheck);
+      recheckBtn.disabled = Boolean(u.disabled);
+    }
+
+    if (guideOpen && guideSubView === "perf") {
+      const activeFocused = document.querySelector("#guide-overlay .keyfocus");
+      if (!activeFocused || activeFocused.disabled || activeFocused.classList.contains("hidden")) {
+        updateGuideFocusRing();
+      }
+    }
   }
 
   async function refreshPerformanceTelemetry() {
@@ -11317,8 +11365,8 @@
     const sub = $("#guide-sub");
     if (head && sub) {
       if (guideSubView === "perf") {
-        head.textContent = "FPS & Performance";
-        sub.textContent = "Live framerate, hardware load, MangoHud, and floating HUD bar";
+        head.textContent = "System";
+        sub.textContent = "Live performance telemetry, overlay HUD, and system updates";
       } else if (guideSubView === "tasks") {
         head.textContent = "Running Tasks & Apps";
         sub.textContent = "Focus open windows or force terminate unresponsive apps";
@@ -11330,7 +11378,7 @@
         sub.textContent = "Choose 4×3 or 5×3 grid layout, built-in toggles, or custom commands";
       } else {
         head.textContent = "Quick Guide Bar";
-        sub.textContent = "Quick toggles, per-app volume mixer, performance, alerts, and tasks";
+        sub.textContent = "Quick toggles, per-app volume mixer, system, alerts, and tasks";
       }
     }
 
@@ -11341,6 +11389,14 @@
     else if (guideSubView === "perf") {
       renderGuidePerfView();
       refreshPerformanceTelemetry();
+      if (window.DesktopShell) {
+        if (typeof window.DesktopShell.refreshSession === "function") {
+          window.DesktopShell.refreshSession().catch(() => {});
+        }
+        if (typeof window.DesktopShell.syncUpdateStatus === "function") {
+          window.DesktopShell.syncUpdateStatus().catch(() => {});
+        }
+      }
     } else if (guideSubView === "notifs") {
       if (window.DesktopShell) {
         window.DesktopShell.refreshNotifications().then(() => {
@@ -17312,6 +17368,20 @@
       cfg.level = String(ev.target.value || "compact");
       await syncPerformanceOverlayConfig();
     });
+    $("#guide-update-action-btn")?.addEventListener("click", () => {
+      if (!window.DesktopShell) return;
+      const u = getSettingsUpdateUi();
+      if (u.disabled) return;
+      if (u.mode === "confirm_unverified") promptUnverifiedUpdateConfirm(u.updateStatus);
+      else if (u.mode === "install") window.DesktopShell.launchUpdate();
+      else window.DesktopShell.checkUpdates();
+    });
+    $("#guide-update-recheck-btn")?.addEventListener("click", () => {
+      if (!window.DesktopShell || typeof window.DesktopShell.checkUpdates !== "function") return;
+      const u = getSettingsUpdateUi();
+      if (u.disabled) return;
+      window.DesktopShell.checkUpdates();
+    });
     $("#guide-back-btn")?.addEventListener("click", () => setGuideSubView("main"));
     $("#guide-tasks-refresh-btn")?.addEventListener("click", () => refreshGuideTasks().then(() => updateGuideFocusRing()));
     $("#guide-grid-edit-btn")?.addEventListener("click", () => setGuideSubView("custom"));
@@ -17684,6 +17754,7 @@
         },
         onUpdateChange: () => {
           if (zone === "settings") renderActiveSettings();
+          renderGuideUpdateSection();
         },
       });
     }

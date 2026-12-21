@@ -1,7 +1,7 @@
-COUCH DE v0.7.29  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.31  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.29-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.31-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,15 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.31 — QUICK GUIDE "SYSTEM" TAB & IN-BAR SYSTEM UPDATES
+- Renamed the Quick Guide Bar "Performance" tab to "System" (tab label, panel heading, and subtitle) while preserving live FPS/CPU/GPU/RAM telemetry, MangoHud toggles, and floating HUD overlay controls.
+- Added a "System Updates" card directly inside the Quick Guide System tab so you can check GitHub for new BuildSlateDE releases, view live download/SHA-256 verification/install progress, and apply in-place updates right from the Guide bar with full controller navigation.
+
+NEW IN v0.7.30 — STOP STEAM STORE FLASHING ON GUIDE OPEN, WIDER GUIDE DRAWER & SLIDE ANIMATION
+- Fixed Steam Store Window Glitching On & Off When Quick Guide Opens: removed repeated `steam://close/bigpicture` invocations (which woke and flashed the desktop Steam Store window on every Guide toggle) and replaced them with a compositor-only Big Picture check (`_close_steam_bigpicture_only`) that closes genuine Big Picture windows without ever waking or minimizing the normal Steam Store window.
+- Wider 10-Foot Quick Guide Drawer: widened the docked Wayland Quick Guide panel to ~36% of logical screen width (460–720px, crisp 1.0x native rendering on 1080p) so tiles, tabs, and sliders have generous breathing room on a projector/TV.
+- Smooth Slide-In / Slide-Out Drawer Animation: wrapped the opaque fixed-width Guide WebView inside a GTK4/GTK3 `Gtk.Revealer` (`SLIDE_LEFT` on right edge, `SLIDE_RIGHT` on left edge, 240ms transition) so the Quick Guide glides smoothly in from off-screen on open and slides cleanly back off-screen on close without HTML reflow or flicker.
 
 NEW IN v0.7.29 — FIX QUICK GUIDE CONTROLLER BLOCK (SPLASH LOCK) & RESTORE PERFORMANCE HUD FPS
 - Fixed Controller Doing Nothing in the Wayland Quick Guide Overlay: `splashActive` stayed stuck at `true` (with a no-op `skipSplash`) because the Quick Guide overlay skipped `runSplash()`, causing every single controller and keyboard action in `dispatch()` to return immediately while mouse clicks still worked. `splashActive` is now initialized `false` in `overlay=guide` (and cleared on layer show) with an automatic `/api/library` bootstrap fallback and post-map focus ring refresh.

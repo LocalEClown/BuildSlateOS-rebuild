@@ -93,7 +93,7 @@
       <div class="panel-head">
         <div>
           <h2 id="settings-heading">Settings</h2>
-          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.29</p>
+          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.31</p>
         </div>
         <div class="panel-head-acts">
           <button type="button" id="settings-to-modern-btn" class="ed-mini">SteamOS View</button>
@@ -115,7 +115,7 @@
       <aside class="s2-sidebar" aria-label="Settings categories">
         <div class="s2-brand">
           <h2 id="s2-heading">Settings</h2>
-          <span class="s2-ver tabular" id="s2-version-badge">v0.7.29</span>
+          <span class="s2-ver tabular" id="s2-version-badge">v0.7.31</span>
         </div>
         <nav id="s2-nav" class="s2-nav" role="tablist"></nav>
         <div id="s2-anim-preview" class="s2-anim-preview hidden" aria-label="Animation preview">
@@ -292,7 +292,7 @@
           <button type="button" id="guide-back-btn" class="ed-mini hidden">← Back</button>
           <div>
             <h2 id="guide-heading">Quick Guide Bar</h2>
-            <p class="guide-sub" id="guide-sub">Quick toggles, audio mixer, performance, and running tasks</p>
+            <p class="guide-sub" id="guide-sub">Quick toggles, audio mixer, system, and running tasks</p>
           </div>
         </div>
         <div class="guide-head-acts">
@@ -308,7 +308,7 @@
       </div>
       <div class="guide-tabs" role="tablist" aria-label="Quick Guide Bar sections">
         <button type="button" class="guide-tab-btn active" data-guide-tab="main" role="tab" aria-selected="true">Controls</button>
-        <button type="button" class="guide-tab-btn" data-guide-tab="perf" role="tab" aria-selected="false">Performance</button>
+        <button type="button" class="guide-tab-btn" data-guide-tab="perf" role="tab" aria-selected="false">System</button>
         <button type="button" class="guide-tab-btn" data-guide-tab="tasks" role="tab" aria-selected="false">Tasks</button>
         <button type="button" class="guide-tab-btn" data-guide-tab="notifs" role="tab" aria-selected="false">Alerts</button>
       </div>
@@ -439,6 +439,30 @@
                 <option value="compact" selected>Compact (FPS · CPU · GPU · RAM)</option>
                 <option value="detailed">Detailed (+ Temps &amp; Frame Time)</option>
               </select>
+            </div>
+          </div>
+
+          <div class="guide-section">
+            <div class="guide-sec-head">
+              <h3>System Updates</h3>
+              <span id="guide-update-ver" class="guide-sub tabular">v0.7.31</span>
+            </div>
+            <div class="guide-update-card">
+              <div id="guide-update-title" class="guide-update-title">System Update</div>
+              <p id="guide-update-desc" class="guide-sub">Check GitHub for new BuildSlateDE releases and install updates in place.</p>
+              <div id="guide-update-prog-wrap" class="s2-update-prog-wrap guide-update-prog hidden">
+                <div class="s2-update-prog-meta">
+                  <span id="guide-update-prog-label">Checking for updates…</span>
+                  <span id="guide-update-prog-pct" class="tabular">0%</span>
+                </div>
+                <div class="de-drive-bar s2-card-progress">
+                  <div id="guide-update-prog-fill" class="de-drive-fill" style="width:0%"></div>
+                </div>
+              </div>
+              <div class="guide-update-acts">
+                <button type="button" id="guide-update-action-btn" class="ed-btn">Check for Updates</button>
+                <button type="button" id="guide-update-recheck-btn" class="ed-mini hidden">Re-check</button>
+              </div>
             </div>
           </div>
         </div>
@@ -1182,7 +1206,7 @@
       <aside class="s2-sidebar" aria-label="Desktop system categories">
         <div class="s2-brand">
           <h2 id="de-hub-heading">Control Center</h2>
-          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.29</span>
+          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.31</span>
         </div>
         <nav id="de-hub-nav" class="s2-nav" role="tablist"></nav>
         <div class="s2-sidebar-foot">
