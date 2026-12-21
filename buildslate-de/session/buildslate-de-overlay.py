@@ -449,13 +449,13 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
 
 
 def _compute_drawer_metrics(mon_w: int, mon_h: int):
-    """Compute (drawer_width_px, mon_height_px, webkit_zoom) so the ~490px Quick Guide fits crisply on any screen."""
+    """Compute (drawer_width_px, mon_height_px, webkit_zoom) so the Quick Guide fits crisply on 720p/1080p/1440p/4K displays."""
     w = int(mon_w) if mon_w and mon_w > 300 else 1920
     h = int(mon_h) if mon_h and mon_h > 200 else 1080
-    drawer_w = max(340, min(430, int(round(w * 0.25))))
-    # Native WebKit zoom keeps effective layout width right at ~500px (matching .guide-drawer's 490px design)
-    # without relying on CSS root.style.zoom (which glitches position:fixed inside WebKitGTK).
-    zoom = round(max(0.68, min(0.86, drawer_w / 500.0)), 2)
+    # ~28% of logical monitor width clamped to [380, 560] gives a balanced 10-foot docked side-drawer
+    # (538px @ 1.0x on 1080p, 430px @ 0.86x on 1080p@125%, 380px @ 0.78x on 720p).
+    drawer_w = max(380, min(560, int(round(w * 0.28))))
+    zoom = round(max(0.78, min(1.0, drawer_w / 500.0)), 2)
     return drawer_w, h, zoom
 
 
@@ -787,10 +787,22 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         try:
                             guide_wv.set_zoom_level(state["guide_zoom"])
                             guide_wv.grab_focus()
+                            guide_wv.evaluate_javascript(
+                                "window.__onGuideLayerShown && window.__onGuideLayerShown();",
+                                -1, None, None, None, None, None,
+                            )
                         except Exception:
                             pass
                 elif not g_open and state["guide_vis"]:
                     state["guide_vis"] = False
+                    if guide_wv is not None:
+                        try:
+                            guide_wv.evaluate_javascript(
+                                "window.__onGuideLayerHidden && window.__onGuideLayerHidden();",
+                                -1, None, None, None, None, None,
+                            )
+                        except Exception:
+                            pass
                     Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.NONE)
                     guide_win.set_visible(False)
 
@@ -1116,10 +1128,16 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     try:
                         gwv.set_zoom_level(state["guide_zoom"])
                         gwv.grab_focus()
+                        gwv.run_javascript("window.__onGuideLayerShown && window.__onGuideLayerShown();", None, None, None)
                     except Exception:
                         pass
             elif not g_open and state["guide_vis"]:
                 state["guide_vis"] = False
+                if gwv is not None:
+                    try:
+                        gwv.run_javascript("window.__onGuideLayerHidden && window.__onGuideLayerHidden();", None, None, None)
+                    except Exception:
+                        pass
                 GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.NONE)
                 guide_win.hide()
         return True

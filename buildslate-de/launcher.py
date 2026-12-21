@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.27"
+VERSION = "0.7.28"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -13899,11 +13899,18 @@ class _InputServiceBridge:
             cid = self._next_sse_id
             self._next_sse_id += 1
             self._sse_clients[cid] = {"role": r, "q": q}
+            g_cnt = sum(1 for c in self._sse_clients.values() if c["role"] == "guide")
+            l_cnt = sum(1 for c in self._sse_clients.values() if c["role"] == "launcher")
+        log(f"[input-service] SSE client connected role={r} cid={cid} (guide={g_cnt}, launcher={l_cnt})")
         return cid, q
 
     def unregister_sse(self, cid):
         with self._sse_lock:
-            self._sse_clients.pop(cid, None)
+            removed = self._sse_clients.pop(cid, None)
+            g_cnt = sum(1 for c in self._sse_clients.values() if c["role"] == "guide")
+            l_cnt = sum(1 for c in self._sse_clients.values() if c["role"] == "launcher")
+        if removed is not None:
+            log(f"[input-service] SSE client disconnected role={removed.get('role')} cid={cid} (guide={g_cnt}, launcher={l_cnt})")
 
     def set_tester_active(self, active):
         with self._lock:
@@ -16034,8 +16041,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._reject_missing_token()
             return self._json(200, {"ok": True, "token": SESSION_TOKEN})
 
-        # Browser-tag media/script/download endpoints allow either header token OR HttpOnly session cookie
-        if path == "/library.js" or path.startswith("/art/") or path in ("/api/local-file", "/api/theme/proxy", "/api/config/export"):
+        # Browser-tag media/script/SSE/download endpoints allow either header token OR HttpOnly SameSite=Strict session cookie
+        if path == "/library.js" or path.startswith("/art/") or path in ("/api/local-file", "/api/theme/proxy", "/api/config/export", "/api/input/stream"):
+            sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if path == "/api/input/stream" and sfs and sfs not in ("same-origin", "none"):
+                return self._reject_missing_token()
             if not (self._has_valid_header_token() or self._has_valid_session_cookie()):
                 return self._reject_missing_token()
         elif path.startswith("/api/"):
@@ -16157,6 +16167,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Connection", "keep-alive")
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
+                # Initial 2KB SSE comment padding flushes libsoup3/WebKitGTK stream buffers immediately
+                self.wfile.write((":" + (" " * 2048) + "\n\n").encode("utf-8"))
                 init_frame = "event: state\ndata: %s\n\n" % json.dumps(_INPUT_SERVICE_BRIDGE.state_snapshot(), separators=(",", ":"))
                 self.wfile.write(init_frame.encode("utf-8"))
                 self.wfile.flush()

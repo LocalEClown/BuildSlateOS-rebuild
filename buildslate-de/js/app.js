@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.27 application runtime */
+/* Main BuildSlateDE v0.7.28 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7387,7 +7387,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.27";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.28";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7416,7 +7416,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.27";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.28";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8606,12 +8606,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.27"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.27"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.28"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.28"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.27";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.28";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8626,7 +8626,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.27"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.28"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9067,7 +9067,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.27");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.28");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -13270,8 +13270,12 @@
 
     if (guideOpen) {
       if (a === "settings") {
-        closeGuide({ resumeGame: false });
-        openSettings();
+        if (IS_GUIDE_OVERLAY_ONLY) {
+          closeGuide({ resumeGame: false, openSettings: true });
+        } else {
+          closeGuide({ resumeGame: false });
+          openSettings();
+        }
         return;
       }
       guideAction(a);
@@ -14473,6 +14477,8 @@
   let serviceCursorAxes = { lx: 0, ly: 0, rx: 0, ry: 0 };
 
   let inputStreamAbort = null;
+  let inputStreamEventSource = null;
+  let inputStreamGen = 0;
   let inputStreamReconnectTimer = null;
   let inputStreamWatchdogTimer = null;
   let inputStreamRetryCount = 0;
@@ -14689,7 +14695,7 @@
 
     if (svcAct === "select" || rawAct === "select") {
       serviceSelectDown = pressed;
-      wakeInputLoop("service-select");
+      pollPad(performance.now());
       return;
     }
     if (svcAct === "back" || svcAct === "b" || rawAct === "back") {
@@ -14721,7 +14727,10 @@
         serviceDiscreteDirDown.delete(appAct);
       }
     }
-    wakeInputLoop("service-action");
+    // Process SSE press/release transitions immediately instead of waiting for requestAnimationFrame,
+    // which can be throttled in WebKitGTK layer-shell overlays or cancelled by rapid press+release pairs.
+    lastPadActivityAt = performance.now();
+    pollPad(lastPadActivityAt);
   }
 
   function handleServiceSseMessage(eventName, data) {
@@ -14771,6 +14780,16 @@
         }
         if (Array.isArray(data.migrations) && data.migrations.length > 0) {
           handleServiceMigrationEvent(data.migrations[data.migrations.length - 1]);
+        }
+      }
+      if (IS_GUIDE_OVERLAY_ONLY) {
+        const shouldBeOpen = Boolean(inputServiceState.guideOpen || inputServiceState.owner === "guide_bar");
+        if (shouldBeOpen && !guideOpen) {
+          openGuide(undefined, { fromBackendSync: true });
+        } else if (shouldBeOpen && guideOpen) {
+          updateGuideFocusRing();
+        } else if (!shouldBeOpen && guideOpen) {
+          closeGuide({ resumeGame: true, fromBackendSync: true });
         }
       }
       if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
@@ -14957,103 +14976,203 @@
       try { inputStreamAbort.abort(); } catch (e) {}
       inputStreamAbort = null;
     }
+    if (inputStreamEventSource) {
+      try { inputStreamEventSource.close(); } catch (e) {}
+      inputStreamEventSource = null;
+    }
     if (inputStreamWatchdogTimer) {
       clearInterval(inputStreamWatchdogTimer);
       inputStreamWatchdogTimer = null;
     }
 
+    const streamGen = ++inputStreamGen;
     const role = IS_GUIDE_OVERLAY_ONLY ? "guide" : "launcher";
-    const ctrl = new AbortController();
-    inputStreamAbort = ctrl;
+    const streamUrl = `/api/input/stream?role=${encodeURIComponent(role)}`;
 
-    (async () => {
-      try {
-        const res = await fetch(`/api/input/stream?role=${encodeURIComponent(role)}`, {
-          method: "GET",
-          headers: { Accept: "text/event-stream" },
-          cache: "no-store",
-          signal: ctrl.signal,
-        });
-        if (!res.ok || !res.body) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        inputServiceState.streamConnected = true;
-        inputServiceState.lastHeartbeatAt = Date.now();
-        inputStreamRetryCount = 0;
+    const startFetchStream = () => {
+      if (streamGen !== inputStreamGen) return;
+      const ctrl = new AbortController();
+      inputStreamAbort = ctrl;
 
-        // Backup watchdog in case connection stalls silently without TCP close
-        inputStreamWatchdogTimer = setInterval(() => {
-          if (!inputServiceState.streamConnected) return;
-          if (Date.now() - inputServiceState.lastHeartbeatAt > INPUT_STREAM_HEARTBEAT_TIMEOUT_MS) {
-            try { ctrl.abort(); } catch (e) {}
+      (async () => {
+        try {
+          const res = await fetch(streamUrl, {
+            method: "GET",
+            headers: { Accept: "text/event-stream" },
+            cache: "no-store",
+            signal: ctrl.signal,
+          });
+          if (!res.ok || !res.body) {
+            throw new Error(`HTTP ${res.status}`);
           }
-        }, 3000);
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder("utf-8");
-        let buffer = "";
-        let curEvent = "message";
-        let curDataLines = [];
-
-        const flushFrame = () => {
-          if (!curDataLines.length) {
-            curEvent = "message";
-            return;
-          }
-          const raw = curDataLines.join("\n");
-          curDataLines = [];
-          const evName = curEvent || "message";
-          curEvent = "message";
-          try {
-            const parsed = JSON.parse(raw);
-            handleServiceSseMessage(evName, parsed);
-          } catch (e) {}
-        };
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
+          inputServiceState.streamConnected = true;
           inputServiceState.lastHeartbeatAt = Date.now();
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/);
-          buffer = lines.pop() || "";
-          for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            if (line === "") {
-              flushFrame();
-            } else if (line.startsWith(":")) {
-              // comment keepalive
-            } else if (line.startsWith("event:")) {
-              curEvent = line.slice(6).trim();
-            } else if (line.startsWith("data:")) {
-              curDataLines.push(line.slice(5).trim());
+          inputStreamRetryCount = 0;
+
+          // Backup watchdog in case connection stalls silently without TCP close
+          inputStreamWatchdogTimer = setInterval(() => {
+            if (!inputServiceState.streamConnected) return;
+            if (Date.now() - inputServiceState.lastHeartbeatAt > INPUT_STREAM_HEARTBEAT_TIMEOUT_MS) {
+              try { ctrl.abort(); } catch (e) {}
+            }
+          }, 3000);
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder("utf-8");
+          let buffer = "";
+          let curEvent = "message";
+          let curDataLines = [];
+
+          const flushFrame = () => {
+            if (!curDataLines.length) {
+              curEvent = "message";
+              return;
+            }
+            const raw = curDataLines.join("\n");
+            curDataLines = [];
+            const evName = curEvent || "message";
+            curEvent = "message";
+            try {
+              const parsed = JSON.parse(raw);
+              handleServiceSseMessage(evName, parsed);
+            } catch (e) {}
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            inputServiceState.lastHeartbeatAt = Date.now();
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || "";
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              if (line === "") {
+                flushFrame();
+              } else if (line.startsWith(":")) {
+                // comment keepalive
+              } else if (line.startsWith("event:")) {
+                curEvent = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                curDataLines.push(line.slice(5).trim());
+              }
             }
           }
+          // Stream closed cleanly — switch to fallback immediately (0ms delay)
+          if (inputStreamAbort === ctrl) {
+            inputServiceState.streamConnected = false;
+            inputServiceState.connected = false;
+            inputServiceState.lastEvent = { type: "stream", summary: "stream:closed", ts: Date.now() };
+            transitionInputServiceMode("fallback", "input stream closed", true);
+            scheduleInputStreamReconnect("closed");
+          }
+        } catch (err) {
+          if (inputStreamAbort === ctrl) {
+            inputServiceState.streamConnected = false;
+            inputServiceState.connected = false;
+            const why = (err && err.name === "AbortError") ? "heartbeat timeout" : ((err && err.message) || "stream error");
+            inputServiceState.lastEvent = { type: "stream", summary: `stream:${why}`, ts: Date.now() };
+            transitionInputServiceMode("fallback", why, true);
+            scheduleInputStreamReconnect(why);
+          }
+        } finally {
+          if (inputStreamWatchdogTimer) {
+            clearInterval(inputStreamWatchdogTimer);
+            inputStreamWatchdogTimer = null;
+          }
         }
-        // Stream closed cleanly — switch to fallback immediately (0ms delay)
-        if (inputStreamAbort === ctrl) {
+      })();
+    };
+
+    // Native EventSource in WebKitGTK 6.0 (Quick Guide overlay) streams SSE frames immediately
+    // without libsoup3 fetch ReadableStream buffering delays.
+    if (IS_GUIDE_OVERLAY_ONLY && typeof EventSource === "function") {
+      (async () => {
+        try {
+          if (window.BuildSlateAuth && typeof window.BuildSlateAuth.ensureReady === "function") {
+            await window.BuildSlateAuth.ensureReady();
+          }
+        } catch (e) {}
+        if (streamGen !== inputStreamGen || inputStreamEventSource || inputStreamAbort) return;
+
+        let openedOnce = false;
+        const es = new EventSource(streamUrl, { withCredentials: true });
+        inputStreamEventSource = es;
+
+        const sseEventNames = [
+          "state",
+          "devices",
+          "action",
+          "guide_sync",
+          "mouse_mode",
+          "select_long_press",
+          "cursor_axes",
+          "tester_frame",
+          "uinput_warning",
+          "migration",
+          "heartbeat",
+        ];
+
+        es.onopen = () => {
+          if (inputStreamEventSource !== es) return;
+          openedOnce = true;
+          inputServiceState.streamConnected = true;
+          inputServiceState.lastHeartbeatAt = Date.now();
+          inputStreamRetryCount = 0;
+          if (inputStreamWatchdogTimer) clearInterval(inputStreamWatchdogTimer);
+          inputStreamWatchdogTimer = setInterval(() => {
+            if (inputStreamEventSource !== es) return;
+            if (Date.now() - inputServiceState.lastHeartbeatAt > INPUT_STREAM_HEARTBEAT_TIMEOUT_MS) {
+              try { es.close(); } catch (e) {}
+              inputStreamEventSource = null;
+              inputServiceState.streamConnected = false;
+              inputServiceState.connected = false;
+              transitionInputServiceMode("fallback", "heartbeat timeout", true);
+              scheduleInputStreamReconnect("heartbeat timeout");
+            }
+          }, 3000);
+        };
+
+        sseEventNames.forEach((evName) => {
+          es.addEventListener(evName, (evt) => {
+            if (inputStreamEventSource !== es) return;
+            if (!openedOnce) {
+              openedOnce = true;
+              inputServiceState.streamConnected = true;
+              inputStreamRetryCount = 0;
+            }
+            inputServiceState.lastHeartbeatAt = Date.now();
+            try {
+              const parsed = JSON.parse(evt.data);
+              handleServiceSseMessage(evName, parsed);
+            } catch (e) {}
+          });
+        });
+
+        es.onerror = () => {
+          if (inputStreamEventSource !== es) return;
+          try { es.close(); } catch (e) {}
+          inputStreamEventSource = null;
+          if (inputStreamWatchdogTimer) {
+            clearInterval(inputStreamWatchdogTimer);
+            inputStreamWatchdogTimer = null;
+          }
+          if (!openedOnce) {
+            // Fall back to authenticated fetch ReadableStream if EventSource cookie wasn't ready
+            startFetchStream();
+            return;
+          }
           inputServiceState.streamConnected = false;
           inputServiceState.connected = false;
-          inputServiceState.lastEvent = { type: "stream", summary: "stream:closed", ts: Date.now() };
-          transitionInputServiceMode("fallback", "input stream closed", true);
-          scheduleInputStreamReconnect("closed");
-        }
-      } catch (err) {
-        if (inputStreamAbort === ctrl) {
-          inputServiceState.streamConnected = false;
-          inputServiceState.connected = false;
-          const why = (err && err.name === "AbortError") ? "heartbeat timeout" : ((err && err.message) || "stream error");
-          inputServiceState.lastEvent = { type: "stream", summary: `stream:${why}`, ts: Date.now() };
-          transitionInputServiceMode("fallback", why, true);
-          scheduleInputStreamReconnect(why);
-        }
-      } finally {
-        if (inputStreamWatchdogTimer) {
-          clearInterval(inputStreamWatchdogTimer);
-          inputStreamWatchdogTimer = null;
-        }
-      }
-    })();
+          inputServiceState.lastEvent = { type: "stream", summary: "stream:disconnected", ts: Date.now() };
+          transitionInputServiceMode("fallback", "input stream disconnected", true);
+          scheduleInputStreamReconnect("disconnected");
+        };
+      })();
+      return;
+    }
+
+    startFetchStream();
   }
 
   window.BuildSlateInputService = {
@@ -15792,7 +15911,13 @@
     currentInputPollMode = mode;
     window.__BUILDSLATE_INPUT_MODE = mode;
     if (mode === "raf") {
-      padPollRafId = requestAnimationFrame(pollPad);
+      if (IS_GUIDE_OVERLAY_ONLY || document.hidden) {
+        // WebKitGTK 6.0 layer-shell surfaces with HardwareAccelerationPolicy.NEVER can pause or throttle rAF;
+        // use a 16ms timer so directional hold-repeat and fallback Gamepad polling stay responsive.
+        padPollTimerId = setTimeout(() => pollPad(performance.now()), 16);
+      } else {
+        padPollRafId = requestAnimationFrame(pollPad);
+      }
     } else if (mode === "idle-pad-timer") {
       padPollTimerId = setTimeout(() => pollPad(performance.now()), IDLE_PAD_POLL_MS);
     }
@@ -15802,10 +15927,17 @@
     if (reason && reason !== "idle-check" && reason !== "boot" && reason !== "blur") {
       lastPadActivityAt = performance.now();
     }
-    clearScheduledPadPoll();
+    if (padPollRafId || padPollTimerId) {
+      if (currentInputPollMode === "raf") return;
+      clearScheduledPadPoll();
+    }
     currentInputPollMode = "raf";
     window.__BUILDSLATE_INPUT_MODE = "raf";
-    padPollRafId = requestAnimationFrame(pollPad);
+    if (IS_GUIDE_OVERLAY_ONLY || document.hidden) {
+      padPollTimerId = setTimeout(() => pollPad(performance.now()), 16);
+    } else {
+      padPollRafId = requestAnimationFrame(pollPad);
+    }
   }
 
   function detectRawPadActivity(pads) {
@@ -17561,6 +17693,34 @@
     startLiveGuidePoller();
     if (IS_GUIDE_OVERLAY_ONLY) {
       document.body.classList.add("guide-overlay-only");
+      window.__onGuideLayerShown = () => {
+        serviceDown.clear();
+        serviceButtonHeld.clear();
+        serviceDiscreteDirDown.clear();
+        for (const k of Object.keys(held)) delete held[k];
+        if (!guideOpen) {
+          openGuide("main", { fromBackendSync: true });
+        } else {
+          guideFocusIdx = 0;
+          updateGuideFocusRing();
+          Promise.allSettled([refreshGuideQuickStatus(), refreshGuideTasks(), refreshGuideAppAudio()]).then(() => {
+            if (guideOpen) updateGuideFocusRing();
+          });
+        }
+        if (!inputServiceState.streamConnected) {
+          startInputServiceStream();
+        }
+        wakeInputLoop("guide-layer-shown");
+      };
+      window.__onGuideLayerHidden = () => {
+        serviceDown.clear();
+        serviceButtonHeld.clear();
+        serviceDiscreteDirDown.clear();
+        for (const k of Object.keys(held)) delete held[k];
+        if (guideOpen) {
+          closeGuide({ resumeGame: true, fromBackendSync: true });
+        }
+      };
       openGuide("main", { fromBackendSync: true });
     } else {
       renderAll();

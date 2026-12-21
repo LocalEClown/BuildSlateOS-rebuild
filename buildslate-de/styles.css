@@ -2329,6 +2329,8 @@ body.launching-mode #dock {
 }
 html:has(body.guide-overlay-only),
 body.guide-overlay-only {
+  width: 100% !important;
+  height: 100% !important;
   background: var(--panel) !important;
   background-color: var(--panel) !important;
   overflow: hidden !important;
@@ -2339,17 +2341,32 @@ body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#osk-modal
 body.guide-overlay-only .guide-overlay,
 body.guide-overlay-only .guide-overlay.hidden {
   display: flex !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
   background: var(--panel) !important;
   transition: none !important;
 }
 body.guide-overlay-only .guide-drawer {
   width: 100% !important;
   max-width: 100% !important;
+  min-width: 0 !important;
   height: 100% !important;
   background: var(--panel) !important;
   box-shadow: none !important;
   transform: none !important;
   transition: none !important;
+}
+body.guide-overlay-only .guide-head {
+  padding: 18px 20px 14px;
+  gap: 10px;
+}
+body.guide-overlay-only .guide-tabs {
+  padding: 10px 20px;
+}
+body.guide-overlay-only .guide-body {
+  padding: 16px 20px 26px;
+  overflow-x: hidden;
 }
 body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   border-left: none;

@@ -1,7 +1,7 @@
-COUCH DE v0.7.27  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.28  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.27-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.28-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,10 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.28 — QUICK GUIDE CONTROLLER NAVIGATION & REFINED DRAWER DIMENSIONS
+- Fixed Controller Navigation Inside the Wayland Quick Guide Overlay: enabled SameSite=Strict session-cookie auth and 2KB immediate stream flush on `/api/input/stream` so WebKitGTK 6.0 uses native `EventSource` cleanly, switched SSE button/stick press & release transitions to flush `pollPad()` immediately (eliminating WebKitGTK `requestAnimationFrame` stalls and rapid press+release cancellation), added a 16ms timer fallback for hold-repeat inside `overlay=guide`, and wired native layer show/hide JS hooks (`__onGuideLayerShown`/`__onGuideLayerHidden`) so focus ring & stream state are always live the instant Quick Guide opens.
+- Refined Quick Guide Side-Drawer Dimensions: calibrated docked drawer width to ~28% of logical display width (clamped 380–560px with 0.78–1.0x native WebKit zoom) and tightened inner header/tab/body padding with `overflow-x: hidden` for crisp 10-foot proportions on 720p projectors, 1080p TVs, and scaled displays.
 
 NEW IN v0.7.27 — FIX QUICK GUIDE IMMEDIATE-CLOSE & BACKGROUND STEAM BIG PICTURE HIJACK
 - Fixed Quick Guide Immediately Closing After Opening (Even on Home): stopped browser `XF86HomePage` / `BrowserHome` keydown from double-toggling against `buildslate-input`'s `tap:guide` release event, added 450ms cross-device Guide tap debounce in both `buildslate-input` and `launcher.py`, routed native-layer Guide toggles cleanly through backend debounce, and blocked passive Home window `focus`/`visibilitychange` events from stealing ownership away from an active Quick Guide.
