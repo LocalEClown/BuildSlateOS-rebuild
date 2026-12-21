@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.36"
+VERSION = "0.7.37"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -5720,20 +5720,31 @@ def _evaluate_input_self_check_health(rep, expected_version=VERSION):
     svc_ok = (svc_chk.get("status") == "ok") and bool(rep.get("daemonRunning"))
     uinput_ok = (uinput_chk.get("status") == "ok")
     controllers_ok = (ctrl_chk.get("status") != "error")
+    expected_str = str(expected_version or "").strip()
     daemon_ver = str(rep.get("daemonVersion") or "").strip()
-    version_ok = (not daemon_ver) or (not expected_version) or (daemon_ver == str(expected_version).strip())
+    installed_ver = str(rep.get("installedVersion") or "").strip()
+    version_ok = (not daemon_ver) or (not expected_str) or (daemon_ver == expected_str)
+    installed_version_ok = (not installed_ver) or (not expected_str) or (installed_ver == expected_str)
     uinput_writable = bool(uinput_chk.get("uinputWritable")) or (
         uinput_ok or (os.path.exists("/dev/uinput") and os.access("/dev/uinput", os.W_OK))
     )
-    healthy = bool(svc_ok and uinput_ok and controllers_ok and version_ok)
-    can_silent_restart = bool(uinput_ok and controllers_ok and uinput_writable and (not svc_ok or not version_ok))
+    healthy = bool(svc_ok and uinput_ok and controllers_ok and version_ok and installed_version_ok)
+    can_silent_restart = bool(
+        uinput_ok
+        and controllers_ok
+        and uinput_writable
+        and installed_version_ok
+        and (not svc_ok or not version_ok)
+    )
     return {
         "healthy": healthy,
         "svc_ok": svc_ok,
         "uinput_ok": uinput_ok,
         "controllers_ok": controllers_ok,
         "version_ok": version_ok,
+        "installed_version_ok": installed_version_ok,
         "daemon_version": daemon_ver,
+        "installed_version": installed_ver,
         "uinput_writable": uinput_writable,
         "can_silent_restart": can_silent_restart,
     }
@@ -5809,7 +5820,9 @@ def _start_input_service_repair_async():
                         time.sleep(0.1)
                     rep2 = _run_input_self_check()
                     health2 = _evaluate_input_self_check_health(rep2, expected_version=VERSION)
-                    if health2["healthy"] or (health2["svc_ok"] and health2["uinput_ok"] and health2["controllers_ok"]):
+                    if health2["healthy"]:
+                        if _INPUT_SERVICE_BRIDGE.connected:
+                            _INPUT_SERVICE_BRIDGE.sync_game_state(None)
                         _set_input_repair_status(
                             checking=False, loading=False, done=True, ok=True,
                             repaired=True, needsAttention=False, stage="ready",
@@ -5819,7 +5832,7 @@ def _start_input_service_repair_async():
                         return
 
             if DRY_LAUNCH:
-                ok_dry = bool(health["svc_ok"] and health["uinput_ok"] and health["controllers_ok"])
+                ok_dry = bool(health["healthy"])
                 _set_input_repair_status(
                     checking=False, loading=False, done=True, ok=ok_dry,
                     repaired=False, needsAttention=not ok_dry,
@@ -5830,7 +5843,7 @@ def _start_input_service_repair_async():
 
             # Full repair via graphical installer helper: wait for the desktop Polkit agent so pkexec never races boot!
             _set_input_repair_status(stage="repairing", message="Repairing Controller Input…")
-            log("[input-service] Startup self-check detected missing service/permissions — waiting for Polkit agent before repair.")
+            log("[input-service] Startup self-check detected missing or outdated service/permissions — waiting for Polkit agent before repair.")
             _wait_for_polkit_agent_ready(timeout_s=10.0)
             ok_inst, payload_inst = _install_or_uninstall_input_service(uninstall=False)
             if (not ok_inst) and isinstance(payload_inst, dict) and payload_inst.get("noAuthAgent"):
@@ -5845,11 +5858,13 @@ def _start_input_service_repair_async():
                 else _run_input_self_check()
             )
             health_after = _evaluate_input_self_check_health(rep_after, expected_version=VERSION)
-            if ok_inst and health_after["svc_ok"] and health_after["uinput_ok"] and health_after["controllers_ok"]:
+            if ok_inst and health_after["healthy"]:
                 for _ in range(20):
                     if _INPUT_SERVICE_BRIDGE.connected:
                         break
                     time.sleep(0.1)
+                if _INPUT_SERVICE_BRIDGE.connected:
+                    _INPUT_SERVICE_BRIDGE.sync_game_state(None)
                 _set_input_repair_status(
                     checking=False, loading=False, done=True, ok=True,
                     repaired=True, needsAttention=False, stage="ready",
@@ -12117,9 +12132,19 @@ def _launcher_browser_pids():
     return sorted(pids)
 
 
+def _is_internal_overlay_window_meta(title="", res_class="", res_name=""):
+    blob = ("%s %s %s" % (title or "", res_class or "", res_name or "")).lower()
+    return (
+        "performance hud" in blob
+        or "buildslate-de-overlay" in blob
+        or "org.buildslatede.overlay" in blob
+        or "quick guide overlay" in blob
+    )
+
+
 def _is_launcher_window_meta(pid=0, title="", res_class="", res_name="", launcher_pids=None):
     blob = ("%s %s %s" % (title or "", res_class or "", res_name or "")).lower()
-    if "performance hud" in blob or "buildslate-de-overlay" in blob or "org.buildslatede.overlay" in blob or "quick guide overlay" in blob:
+    if _is_internal_overlay_window_meta(title=title, res_class=res_class, res_name=res_name):
         return False
     try:
         pid_i = int(pid or 0)
@@ -12807,11 +12832,11 @@ def _minimize_launcher_window():
             "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
             "  var rnam = String(w.resourceName || '').toLowerCase();\n"
             "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
-            "  if (blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1) continue;\n"
+            "  if (blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1 || blob.indexOf('quick guide overlay') !== -1) continue;\n"
             "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1) {\n"
-            "    try { w.keepAbove = false; } catch (e) {}\n"
-            "    try { w.fullScreen = false; } catch (e) {}\n"
-            "    try { w.minimized = true; } catch (e) {}\n"
+            "    try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
+            "    try { if (w.fullScreen) w.fullScreen = false; } catch (e) {}\n"
+            "    try { if (!w.minimized) w.minimized = true; } catch (e) {}\n"
             "  }\n"
             "}\n"
         ) % pid_json
@@ -12994,10 +13019,66 @@ def _capture_foreground_before_guide():
     if not win:
         return None
     lpid_set = set(_launcher_browser_pids())
+    if _is_internal_overlay_window_meta(title=win.get("title"), res_class=win.get("cls")):
+        return None
     if _is_launcher_window_meta(pid=win.get("pid"), title=win.get("title"), res_class=win.get("cls"), launcher_pids=lpid_set):
         return None
     _LAST_FOREGROUND_WIN = dict(win)
     return _LAST_FOREGROUND_WIN
+
+
+def _build_kwin_launcher_layer_script(launcher_pids, keep_above=False, focus=False, minimize=False):
+    """Build an idempotent KWin script that never flaps fullScreen/keepAbove unless state actually changes."""
+    return (
+        "var lpids = %s;\n"
+        "var ka = %s;\n"
+        "var foc = %s;\n"
+        "var minz = %s;\n"
+        "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n"
+        "var isOverlayHud = function(w) {\n"
+        "  var cap = String(w.caption || '').toLowerCase();\n"
+        "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
+        "  var rnam = String(w.resourceName || '').toLowerCase();\n"
+        "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
+        "  return blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1 || blob.indexOf('quick guide overlay') !== -1;\n"
+        "};\n"
+        "var isLauncher = function(w) {\n"
+        "  if (isOverlayHud(w)) return false;\n"
+        "  var cap = String(w.caption || '').toLowerCase();\n"
+        "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
+        "  var rnam = String(w.resourceName || '').toLowerCase();\n"
+        "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
+        "  if (lpids.indexOf(Number(w.pid || 0)) !== -1) return true;\n"
+        "  return blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1;\n"
+        "};\n"
+        "for (var i = 0; i < wins.length; i++) {\n"
+        "  var w = wins[i];\n"
+        "  if (isOverlayHud(w)) {\n"
+        "    try { if (!w.keepAbove) w.keepAbove = true; if (!w.onAllDesktops) w.onAllDesktops = true; if (!w.skipTaskbar) w.skipTaskbar = true; } catch (e) {}\n"
+        "    continue;\n"
+        "  }\n"
+        "  if (isLauncher(w)) {\n"
+        "    if (minz) {\n"
+        "      try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
+        "      try { if (w.fullScreen) w.fullScreen = false; } catch (e) {}\n"
+        "      try { if (!w.minimized) w.minimized = true; } catch (e) {}\n"
+        "    } else {\n"
+        "      try { if (w.minimized) w.minimized = false; } catch (e) {}\n"
+        "      if (foc) {\n"
+        "        try { if (!w.onAllDesktops) w.onAllDesktops = true; } catch (e) {}\n"
+        "        try { if (!w.fullScreen) w.fullScreen = true; } catch (e) {}\n"
+        "        try { if (w.demandsAttention) w.demandsAttention = false; } catch (e) {}\n"
+        "      }\n"
+        "      try { if (Boolean(w.keepAbove) !== Boolean(ka)) w.keepAbove = ka; } catch (e) {}\n"
+        "      if (foc) {\n"
+        "        try { if (workspace.activeWindow !== w) workspace.activeWindow = w; } catch (e) {}\n"
+        "      }\n"
+        "    }\n"
+        "  } else if (ka && foc && !minz) {\n"
+        "    try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
+        "  }\n"
+        "}\n"
+    ) % (json.dumps(list(launcher_pids)), "true" if keep_above else "false", "true" if focus else "false", "true" if minimize else "false")
 
 
 def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
@@ -13093,55 +13174,7 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
                     subprocess.run(["kdotool", "windowactivate", w], capture_output=True, timeout=1.5)
                 did = True
 
-        js_layer = (
-            "var lpids = %s;\n"
-            "var ka = %s;\n"
-            "var foc = %s;\n"
-            "var minz = %s;\n"
-            "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n"
-            "var isOverlayHud = function(w) {\n"
-            "  var cap = String(w.caption || '').toLowerCase();\n"
-            "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
-            "  var blob = cap + ' ' + rcls;\n"
-            "  return blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1;\n"
-            "};\n"
-            "var isLauncher = function(w) {\n"
-            "  if (isOverlayHud(w)) return false;\n"
-            "  var cap = String(w.caption || '').toLowerCase();\n"
-            "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
-            "  var rnam = String(w.resourceName || '').toLowerCase();\n"
-            "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
-            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1) return true;\n"
-            "  return blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1;\n"
-            "};\n"
-            "for (var i = 0; i < wins.length; i++) {\n"
-            "  var w = wins[i];\n"
-            "  if (isOverlayHud(w)) {\n"
-            "    try { w.keepAbove = true; w.onAllDesktops = true; w.skipTaskbar = true; } catch (e) {}\n"
-            "    continue;\n"
-            "  }\n"
-            "  if (isLauncher(w)) {\n"
-            "    if (minz) {\n"
-            "      try { w.keepAbove = false; } catch (e) {}\n"
-            "      try { w.fullScreen = false; } catch (e) {}\n"
-            "      try { w.minimized = true; } catch (e) {}\n"
-            "    } else {\n"
-            "      try { w.minimized = false; } catch (e) {}\n"
-            "      if (foc) {\n"
-            "        try { w.onAllDesktops = true; } catch (e) {}\n"
-            "        try { w.fullScreen = true; } catch (e) {}\n"
-            "        try { w.demandsAttention = false; } catch (e) {}\n"
-            "      }\n"
-            "      try { if (ka) { w.keepAbove = false; } w.keepAbove = ka; } catch (e) {}\n"
-            "      if (foc) {\n"
-            "        try { workspace.activeWindow = w; } catch (e) {}\n"
-            "      }\n"
-            "    }\n"
-            "  } else if (ka && foc && !minz) {\n"
-            "    try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
-            "  }\n"
-            "}\n"
-        ) % (json.dumps(list(launcher_pids)), "true" if keep_above else "false", "true" if focus else "false", "true" if minimize else "false")
+        js_layer = _build_kwin_launcher_layer_script(launcher_pids, keep_above=keep_above, focus=focus, minimize=minimize)
         if _kwin_run_script(js_layer):
             did = True
 
@@ -14386,6 +14419,7 @@ class _InputServiceBridge:
 
     def __init__(self):
         self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
         self._sock = None
         self._connected = False
         self._started = False
@@ -14688,16 +14722,36 @@ class _InputServiceBridge:
                     ly = float(am.get("ly", 0.0))
         self._emit_sse("cursor_axes", {"rx": round(rx, 4), "ry": round(ry, 4), "lx": round(lx, 4), "ly": round(ly, 4)}, target_roles={"launcher"})
 
-    def send_command(self, payload):
-        with self._lock:
-            sock = self._sock
-        if sock is None:
-            return False
-        try:
-            sock.sendall((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
+    def send_command(self, payload, timeout_s=0.25):
+        raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        with self._send_lock:
+            with self._lock:
+                sock = self._sock
+            if sock is None:
+                return False
+            view = memoryview(raw)
+            total = len(view)
+            sent = 0
+            deadline = time.monotonic() + max(0.02, float(timeout_s))
+            while sent < total:
+                try:
+                    n = sock.send(view[sent:])
+                    if n <= 0:
+                        return False
+                    sent += n
+                except (BlockingIOError, InterruptedError):
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        return False
+                    try:
+                        _, wlist, _ = select.select([], [sock], [], min(0.05, rem))
+                    except (OSError, ValueError):
+                        return False
+                    if not wlist and time.monotonic() >= deadline:
+                        return False
+                except OSError:
+                    return False
             return True
-        except OSError:
-            return False
 
     def set_owner(self, owner, lease_seconds=None, reason=""):
         if owner not in ("game", "launcher", "guide_bar"):
@@ -14706,6 +14760,8 @@ class _InputServiceBridge:
         if lease_seconds is not None:
             msg["lease_seconds"] = float(lease_seconds)
         ok = self.send_command(msg)
+        if self.connected and not ok:
+            return False
         with self._lock:
             prev_owner = self._owner
             self._owner = owner
@@ -14779,6 +14835,9 @@ class _InputServiceBridge:
         # keep launcher ownership steady so EVIOCGRAB does not toggle off/on mid-button-event!
         if (not resume_game) or (not game_running):
             return self.set_owner("launcher", reason="guide-close-to-launcher")
+        sent = self.send_command({"cmd": "release_owner"}) if self.connected else True
+        if self.connected and not sent:
+            return self.set_owner("launcher", reason="guide-close-release-fallback")
         with self._lock:
             prev_owner = self._owner
             self._last_guide_open = False
@@ -14786,7 +14845,6 @@ class _InputServiceBridge:
             self._owner = "game"
         if prev_owner != "game":
             self._log_owner_change(prev_owner, "game", "guide-close-to-game")
-        sent = self.send_command({"cmd": "release_owner"}) if self.connected else False
         self._emit_sse("state", self.state_snapshot())
         return sent
 
@@ -14804,9 +14862,12 @@ class _InputServiceBridge:
         session_active = bool(_has_active_launch_session()) if running_hint is None else bool(running_hint)
         with self._lock:
             changed = session_active != self._last_game_running
+            cur_owner = str(self._owner or "launcher")
             self._last_game_running = session_active
             self._game_running = session_active
-            guide_open = bool(self._last_guide_open)
+            guide_open = bool(self._last_guide_open or self._guide_open)
+            stale_game_owner = (not session_active and not guide_open and cur_owner == "game")
+            stale_launcher_owner = (session_active and not guide_open and cur_owner == "launcher" and not changed)
         if changed:
             self.send_command({"cmd": "set_game_running", "running": session_active})
             if not session_active:
@@ -14822,13 +14883,18 @@ class _InputServiceBridge:
                 if not session_active and not DRY_LAUNCH:
                     def _restore_launcher_focus():
                         try:
-                            _set_launcher_layer(keep_above=False, focus=True)
                             _focus_launcher_window()
                         except Exception:
                             pass
                     threading.Thread(target=_restore_launcher_focus, daemon=True, name="restore-launcher-focus").start()
             else:
                 self._emit_sse("state", self.state_snapshot())
+        elif stale_game_owner:
+            self.send_command({"cmd": "set_game_running", "running": False})
+            self.set_owner("launcher", reason="self-heal-stale-game-owner")
+        elif stale_launcher_owner:
+            self.send_command({"cmd": "set_game_running", "running": True})
+            self.set_owner("game", reason="self-heal-active-game-owner")
 
     def sync_config_now(self, force=False):
         if not self.connected:
@@ -15063,8 +15129,25 @@ class _InputServiceBridge:
             self._apply_state_payload(ev)
             return
         if etype == "reply":
-            if ev.get("ok") and isinstance(ev.get("data"), dict) and "devices" in ev["data"] and "owner" in ev["data"]:
-                self._apply_state_payload(ev["data"])
+            rdata = ev.get("data")
+            if ev.get("ok") and isinstance(rdata, dict):
+                if "devices" in rdata and "owner" in rdata:
+                    self._apply_state_payload(rdata)
+                elif "owner" in rdata:
+                    with self._lock:
+                        prev_owner = self._owner
+                        self._owner = str(rdata.get("owner") or self._owner)
+                        if "game_running" in rdata:
+                            self._game_running = bool(rdata["game_running"])
+                        if "grabbed" in rdata:
+                            self._grabbed = bool(rdata["grabbed"])
+                        new_owner = self._owner
+                        if new_owner != "guide_bar":
+                            self._guide_open = False
+                            self._last_guide_open = False
+                    if prev_owner != new_owner:
+                        self._log_owner_change(prev_owner, new_owner, "reply-owner-reconcile")
+                        self._emit_sse("state", self.state_snapshot())
             return
 
         if etype == "device_added":
@@ -15324,8 +15407,14 @@ class _InputServiceBridge:
                     self._connected = True
                     self._ever_connected = True
                     self._fallback_notified = False
+                    self._guide_open = False
+                    self._last_guide_open = False
+                    session_now = bool(_has_active_launch_session())
+                    self._owner = "game" if session_now else "launcher"
+                with _active_lock:
+                    _BRIDGE_STATE["guideOpen"] = False
                 self._last_cfg_sig = None
-                self._last_game_running = not bool(_has_active_launch_session())
+                self._last_game_running = not session_now
                 self.send_command({
                     "cmd": "hello",
                     "client": "buildslate-de-launcher",
@@ -15402,15 +15491,109 @@ def _effective_native_guide_layer():
     return bool(_use_native_guide_layer() and _INPUT_SERVICE_BRIDGE.has_guide_sse_client())
 
 
+def _plan_guide_wm_transition(next_open, native_layer, resume_game, has_active_session, has_last_fg):
+    """Pure window-manager plan for Quick Guide transitions — prevents redundant layer/fullscreen flashes on Wayland."""
+    has_fg = bool(has_active_session or has_last_fg)
+    if next_open:
+        if native_layer:
+            return {
+                "capture_fg": True,
+                "minimize_steam": False,
+                "set_layer": None,
+                "sync_overlay": True,
+                "signal_overlay_hide": False,
+                "close_bp": False,
+                "focus_game": False,
+                "minimize_launcher": False,
+                "focus_launcher": False,
+                "clear_last_fg": False,
+            }
+        return {
+            "capture_fg": True,
+            "minimize_steam": True,
+            "set_layer": (True, True),
+            "sync_overlay": False,
+            "signal_overlay_hide": False,
+            "close_bp": False,
+            "focus_game": False,
+            "minimize_launcher": False,
+            "focus_launcher": False,
+            "clear_last_fg": False,
+        }
+    if native_layer:
+        if resume_game and has_fg:
+            return {
+                "capture_fg": False,
+                "minimize_steam": False,
+                "set_layer": None,
+                "sync_overlay": False,
+                "signal_overlay_hide": True,
+                "close_bp": True,
+                "focus_game": True,
+                "minimize_launcher": False,
+                "focus_launcher": False,
+                "clear_last_fg": True,
+            }
+        if not resume_game:
+            return {
+                "capture_fg": False,
+                "minimize_steam": False,
+                "set_layer": None,
+                "sync_overlay": False,
+                "signal_overlay_hide": True,
+                "close_bp": False,
+                "focus_game": False,
+                "minimize_launcher": False,
+                "focus_launcher": True,
+                "clear_last_fg": True,
+            }
+        return {
+            "capture_fg": False,
+            "minimize_steam": False,
+            "set_layer": None,
+            "sync_overlay": False,
+            "signal_overlay_hide": True,
+            "close_bp": False,
+            "focus_game": False,
+            "minimize_launcher": False,
+            "focus_launcher": False,
+            "clear_last_fg": True,
+        }
+    if resume_game and has_fg:
+        return {
+            "capture_fg": False,
+            "minimize_steam": True,
+            "set_layer": (False, False),
+            "sync_overlay": False,
+            "signal_overlay_hide": False,
+            "close_bp": False,
+            "focus_game": True,
+            "minimize_launcher": True,
+            "focus_launcher": False,
+            "clear_last_fg": True,
+        }
+    return {
+        "capture_fg": False,
+        "minimize_steam": False,
+        "set_layer": None,
+        "sync_overlay": False,
+        "signal_overlay_hide": False,
+        "close_bp": False,
+        "focus_game": False,
+        "minimize_launcher": False,
+        "focus_launcher": True,
+        "clear_last_fg": True,
+    }
+
+
 def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55, open_settings=False, block_wm=False):
     """Toggle or set Quick Guide overlay state without blocking the input-service socket loop."""
     global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _GUIDE_WM_GEN, _LAST_FOREGROUND_WIN
     now = time.monotonic()
-    if force_open is None and debounce_s > 0 and (now - _GUIDE_LAST_TOGGLE_TS < debounce_s):
-        with _active_lock:
-            return bool(_BRIDGE_STATE.get("guideOpen")), False
-    _GUIDE_LAST_TOGGLE_TS = now
     with _active_lock:
+        if force_open is None and debounce_s > 0 and (now - _GUIDE_LAST_TOGGLE_TS < debounce_s):
+            return bool(_BRIDGE_STATE.get("guideOpen")), False
+        _GUIDE_LAST_TOGGLE_TS = now
         if force_open is None:
             next_open = not bool(_BRIDGE_STATE.get("guideOpen"))
         else:
@@ -15462,41 +15645,38 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
             with _active_lock:
                 if _GUIDE_WM_GEN != wm_gen:
                     return False
-            if next_open:
-                if native_now:
-                    _capture_foreground_before_guide()
-                    _sync_native_overlay_host(force_wake=True)
-                else:
-                    _capture_foreground_before_guide()
-                    _minimize_steam_windows()
-                    _set_launcher_layer(keep_above=True, focus=True)
-            else:
-                if native_now:
-                    try:
-                        if hasattr(signal, "SIGUSR2") and _OVERLAY_HOST_PROC is not None:
-                            os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR2)
-                    except OSError:
-                        pass
-                    if resume_game:
-                        if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
-                            _close_steam_bigpicture_only()
-                            focused_game = _focus_active_run_target()
-                            _LAST_FOREGROUND_WIN = None
-                    else:
-                        _LAST_FOREGROUND_WIN = None
-                        _set_launcher_layer(keep_above=False, focus=True)
-                        _focus_launcher_window()
-                else:
-                    if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
-                        _set_launcher_layer(keep_above=False, focus=False)
-                        _minimize_steam_windows()
-                        _minimize_launcher_window()
-                        focused_game = _focus_active_run_target()
-                        _LAST_FOREGROUND_WIN = None
-                    else:
-                        _LAST_FOREGROUND_WIN = None
-                        _set_launcher_layer(keep_above=False, focus=True)
-                        _focus_launcher_window()
+            plan = _plan_guide_wm_transition(
+                next_open=next_open,
+                native_layer=native_now,
+                resume_game=resume_game,
+                has_active_session=_has_active_launch_session(),
+                has_last_fg=bool(_LAST_FOREGROUND_WIN),
+            )
+            if plan["capture_fg"]:
+                _capture_foreground_before_guide()
+            if plan["signal_overlay_hide"]:
+                try:
+                    if hasattr(signal, "SIGUSR2") and _OVERLAY_HOST_PROC is not None:
+                        os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR2)
+                except OSError:
+                    pass
+            if plan["minimize_steam"]:
+                _minimize_steam_windows()
+            if plan["set_layer"] is not None:
+                ka, foc = plan["set_layer"]
+                _set_launcher_layer(keep_above=ka, focus=foc)
+            if plan["sync_overlay"]:
+                _sync_native_overlay_host(force_wake=True)
+            if plan["close_bp"]:
+                _close_steam_bigpicture_only()
+            if plan["minimize_launcher"]:
+                _minimize_launcher_window()
+            if plan["focus_game"]:
+                focused_game = _focus_active_run_target()
+            if plan["focus_launcher"]:
+                _focus_launcher_window()
+            if plan["clear_last_fg"]:
+                _LAST_FOREGROUND_WIN = None
             return focused_game
 
     if block_wm:

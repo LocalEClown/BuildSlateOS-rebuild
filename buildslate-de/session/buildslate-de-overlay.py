@@ -32,6 +32,11 @@ import urllib.error
 import urllib.request
 
 
+def plan_guide_layer_keyboard_mode(guide_open: bool) -> str:
+    """Use ON_DEMAND (never EXCLUSIVE) when open so KDE kwin_wayland never tears down direct scanout or locks the seat."""
+    return "ON_DEMAND" if bool(guide_open) else "NONE"
+
+
 def _find_gtk4_layer_shell_so() -> str:
     """Locate libgtk4-layer-shell.so.0 on Fedora, Arch, Debian/Ubuntu, or openSUSE."""
     candidates = (
@@ -896,7 +901,9 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                             guide_wv.set_size_request(dw, -1)
                     if dz != state["guide_zoom"]:
                         state["guide_zoom"] = dz
-                    Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+                    kb_name = plan_guide_layer_keyboard_mode(True)
+                    kb_mode = getattr(Gtk4LayerShell.KeyboardMode, kb_name, Gtk4LayerShell.KeyboardMode.ON_DEMAND)
+                    Gtk4LayerShell.set_keyboard_mode(guide_win, kb_mode)
                     if guide_rev is not None:
                         was_mapped = bool(guide_win.get_visible())
                         if not was_mapped:
@@ -907,11 +914,6 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                             def _begin_slide_in(_gen=anim_gen):
                                 if state["guide_anim_gen"] == _gen and state["guide_vis"] and guide_rev is not None:
                                     guide_rev.set_reveal_child(True)
-                                    if guide_wv is not None:
-                                        try:
-                                            guide_wv.grab_focus()
-                                        except Exception:
-                                            pass
                                 return False
                             GLib.timeout_add(16, _begin_slide_in)
                         else:
@@ -922,7 +924,6 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     if guide_wv is not None:
                         try:
                             guide_wv.set_zoom_level(float(dz or 0.85))
-                            guide_wv.grab_focus()
                             guide_wv.evaluate_javascript(
                                 "window.__NATIVE_GUIDE_ZOOM__=true;" + _guide_metrics_js(dw, mh, dz, sm) + "window.__onGuideLayerShown && window.__onGuideLayerShown();",
                                 -1, None, None, None, None, None,
@@ -973,7 +974,12 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                             )
                         except Exception:
                             pass
-                    Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.NONE)
+                    kb_close_mode = getattr(
+                        Gtk4LayerShell.KeyboardMode,
+                        plan_guide_layer_keyboard_mode(False),
+                        Gtk4LayerShell.KeyboardMode.NONE,
+                    )
+                    Gtk4LayerShell.set_keyboard_mode(guide_win, kb_close_mode)
                     if guide_rev is not None:
                         guide_rev.set_transition_duration(240)
                         guide_rev.set_reveal_child(False)
@@ -1347,7 +1353,9 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         gwv.set_size_request(dw3, -1)
                 if dz3 != state["guide_zoom"]:
                     state["guide_zoom"] = dz3
-                GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+                kb_name3 = plan_guide_layer_keyboard_mode(True)
+                kb_mode3 = getattr(GtkLayerShell.KeyboardMode, kb_name3, GtkLayerShell.KeyboardMode.ON_DEMAND)
+                GtkLayerShell.set_keyboard_mode(guide_win, kb_mode3)
                 if grev is not None:
                     was_mapped = bool(guide_win.get_visible())
                     if not was_mapped:
@@ -1358,11 +1366,6 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         def _begin_slide3(_gen=anim_gen):
                             if state["guide_anim_gen"] == _gen and state["guide_vis"] and grev is not None:
                                 grev.set_reveal_child(True)
-                                if gwv is not None:
-                                    try:
-                                        gwv.grab_focus()
-                                    except Exception:
-                                        pass
                             return False
                         GLib.timeout_add(16, _begin_slide3)
                     else:
@@ -1373,7 +1376,6 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 if gwv is not None:
                     try:
                         gwv.set_zoom_level(float(dz3 or 0.85))
-                        gwv.grab_focus()
                         gwv.run_javascript("window.__NATIVE_GUIDE_ZOOM__=true;" + _guide_metrics_js(dw3, mh3, dz3, sm3) + "window.__onGuideLayerShown && window.__onGuideLayerShown();", None, None, None)
                     except Exception:
                         pass
@@ -1415,7 +1417,12 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         gwv.run_javascript("window.__onGuideLayerHidden && window.__onGuideLayerHidden();", None, None, None)
                     except Exception:
                         pass
-                GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.NONE)
+                kb_close_mode3 = getattr(
+                    GtkLayerShell.KeyboardMode,
+                    plan_guide_layer_keyboard_mode(False),
+                    GtkLayerShell.KeyboardMode.NONE,
+                )
+                GtkLayerShell.set_keyboard_mode(guide_win, kb_close_mode3)
                 if grev is not None:
                     grev.set_transition_duration(240)
                     grev.set_reveal_child(False)

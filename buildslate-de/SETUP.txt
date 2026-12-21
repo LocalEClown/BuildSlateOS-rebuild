@@ -1,7 +1,7 @@
-COUCH DE v0.7.36  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.37  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.36-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.37-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,11 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.37 — ZERO-FLASH QUICK GUIDE OVERLAY, INPUT LOCKUP FIX & INSTALLED VERSION SELF-CHECK
+- Eliminated ~200ms Black Screen Flash on Guide Button Press: switched the Wayland layer-shell Quick Guide keyboard mode from `KeyboardMode.EXCLUSIVE` to `KeyboardMode.ON_DEMAND` (and deferred focus acquisition until reveal) so KDE `kwin_wayland` never tears down compositor direct-scanout or locks desktop seats; made GTK4/GTK3 shell raise/fullscreen state and KWin layering scripts idempotent (stopping redundant `fullScreen`/`keepAbove` toggles); excluded overlay windows from active-window capture; and avoided double WM focus bounces when toggling Quick Guide over Home or games.
+- Fixed Repeating Controller Freeze After Guide Press: added a serialized non-blocking write queue (`_send_all_nonblocking` / `_send_lock` with `BlockingIOError` retry) on both `buildslate-input` and `launcher.py` so controller/Guide event bursts never drop IPC sockets or desynchronize `EVIOCGRAB` ownership; added self-healing owner reconciliation in `_sync_runtime_state()` and `"reply"` handling so stale `"game"` ownership automatically clears back to `"launcher"`; and cleared transient held buttons cleanly on Guide transitions.
+- Fixed Incomplete Startup Input Repair Detection: `diagnostics.run_self_check()` now reports both running `daemonVersion` and on-disk `installedVersion` (`/opt/buildslate-input`), and startup repair requires both to match the running BuildSlateDE release before skipping full service/udev installation or allowing a silent `systemctl --user restart`.
 
 NEW IN v0.7.36 — RELIABLE STARTUP INPUT REPAIR & QUICK GUIDE CONTROLLER FREEZE FIX
 - Fixed Startup Controller Input Repair Racing Polkit & Service Boot: `buildslate-de-inner` now exports the compositor display environment to D-Bus before starting the Polkit authentication agent and `buildslate-input.service`; startup repair waits for `buildslate-input.service` boot and Polkit agent readiness (with automatic retry if the agent is still starting instead of falsely reporting "cancelled"), checks unreadable controller permissions and daemon version mismatches, applies immediate `/dev/uinput` ACLs in `install-input-system.sh`, removes `PartOf=graphical-session.target` from `buildslate-input.service`, and passes `DBUS_SESSION_BUS_ADDRESS` in `install-de.sh`/`update-de.sh` so updates reliably restart `buildslate-input.service`.

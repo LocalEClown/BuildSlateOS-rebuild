@@ -47,6 +47,18 @@ def _derive_reload_url(url: str, explicit_reload: str = "") -> str:
     return url
 
 
+def _plan_shell_raise_action(was_minimized: bool, currently_fullscreen: bool, want_fullscreen: bool, is_wayland: bool) -> dict:
+    """Plan minimal GTK/Qt window state transitions on raise without inducing Wayland black flashes."""
+    remap_wayland = bool(was_minimized and is_wayland)
+    apply_fullscreen = bool(want_fullscreen and (was_minimized or not currently_fullscreen))
+    return {
+        "remap_wayland": remap_wayland,
+        "apply_fullscreen": apply_fullscreen,
+        "unminimize": bool(was_minimized or remap_wayland),
+        "present": True,
+    }
+
+
 def _probe_webkit_gtk4() -> bool:
     try:
         import gi
@@ -173,30 +185,43 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
             win.maximize()
         win.present()
 
-        win_state = {"minimized": False}
+        win_state = {"minimized": False, "fullscreen": bool(fullscreen)}
         is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
 
         def _do_raise():
-            was_min = win_state["minimized"]
+            was_min = bool(win_state["minimized"])
+            cur_fs = bool(win_state["fullscreen"])
+            plan = _plan_shell_raise_action(was_min, cur_fs, bool(fullscreen), is_wayland)
             win_state["minimized"] = False
-            if was_min and is_wayland:
+            if plan["remap_wayland"]:
                 win.set_visible(False)
                 def _remap():
                     win.set_visible(True)
                     win.unminimize()
-                    win.fullscreen()
+                    if plan["apply_fullscreen"]:
+                        win.fullscreen()
+                        win_state["fullscreen"] = True
+                    elif not fullscreen:
+                        win.maximize()
                     win.present()
                     return False
                 GLib.timeout_add(16, _remap)
                 return False
-            win.set_visible(True)
-            win.unminimize()
-            win.fullscreen()
+            if not win.get_visible():
+                win.set_visible(True)
+            if plan["unminimize"]:
+                win.unminimize()
+            if plan["apply_fullscreen"]:
+                win.fullscreen()
+                win_state["fullscreen"] = True
+            elif not fullscreen and was_min:
+                win.maximize()
             win.present()
             return False
 
         def _do_minimize():
             win_state["minimized"] = True
+            win_state["fullscreen"] = False
             try:
                 win.unfullscreen()
             except Exception:
@@ -324,32 +349,45 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
     else:
         win.maximize()
 
-    win_state = {"minimized": False}
+    win_state = {"minimized": False, "fullscreen": bool(fullscreen)}
     is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
 
     def _do_raise_gtk3():
-        was_min = win_state["minimized"]
+        was_min = bool(win_state["minimized"])
+        cur_fs = bool(win_state["fullscreen"])
+        plan = _plan_shell_raise_action(was_min, cur_fs, bool(fullscreen), is_wayland)
         win_state["minimized"] = False
-        if was_min and is_wayland:
+        if plan["remap_wayland"]:
             win.hide()
             def _remap_gtk3():
                 win.show_all()
                 win.deiconify()
                 win.set_keep_above(True)
-                win.fullscreen()
+                if plan["apply_fullscreen"]:
+                    win.fullscreen()
+                    win_state["fullscreen"] = True
+                elif not fullscreen:
+                    win.maximize()
                 win.present()
                 return False
             GLib.timeout_add(16, _remap_gtk3)
             return False
-        win.show_all()
-        win.deiconify()
+        if not win.get_visible():
+            win.show_all()
+        if plan["unminimize"]:
+            win.deiconify()
         win.set_keep_above(True)
-        win.fullscreen()
+        if plan["apply_fullscreen"]:
+            win.fullscreen()
+            win_state["fullscreen"] = True
+        elif not fullscreen and was_min:
+            win.maximize()
         win.present()
         return False
 
     def _do_minimize_gtk3():
         win_state["minimized"] = True
+        win_state["fullscreen"] = False
         try:
             win.set_keep_above(False)
             win.unfullscreen()

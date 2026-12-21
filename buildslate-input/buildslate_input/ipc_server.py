@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import socket
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -20,6 +22,33 @@ DEFAULT_SUBSCRIPTIONS = {
     "device_removed",
     "emergency_ungrab",
 }
+
+
+def _send_all_nonblocking(sock: socket.socket, raw: bytes, timeout_s: float = 0.25) -> bool:
+    """Write an entire NDJSON frame on a non-blocking socket, retrying transient EAGAIN/EWOULDBLOCK."""
+    view = memoryview(raw)
+    total = len(view)
+    sent = 0
+    deadline = time.monotonic() + max(0.01, float(timeout_s))
+    while sent < total:
+        try:
+            n = sock.send(view[sent:])
+            if n <= 0:
+                return False
+            sent += n
+        except (BlockingIOError, InterruptedError):
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return False
+            try:
+                _, wlist, _ = select.select([], [sock], [], min(0.05, rem))
+            except (OSError, ValueError):
+                return False
+            if not wlist and time.monotonic() >= deadline:
+                return False
+        except OSError:
+            return False
+    return True
 
 
 @dataclass
@@ -135,8 +164,7 @@ class IpcServer:
     def send(self, client: IpcClient, payload: Dict[str, Any]) -> bool:
         try:
             raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-            client.sock.sendall(raw)
-            return True
+            return _send_all_nonblocking(client.sock, raw)
         except OSError:
             return False
 

@@ -107,7 +107,7 @@ class TestV0736GuideAndStartupRepair(unittest.TestCase):
                 {"id": "uinput_permissions", "status": "ok", "uinputWritable": True},
                 {"id": "controllers", "status": "ok"},
             ],
-        }, expected_version="0.7.36")
+        }, expected_version=launcher.VERSION)
         self.assertFalse(stale_ver["healthy"])
         self.assertFalse(stale_ver["version_ok"])
         self.assertTrue(stale_ver["can_silent_restart"])

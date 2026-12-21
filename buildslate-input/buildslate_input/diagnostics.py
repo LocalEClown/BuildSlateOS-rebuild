@@ -17,6 +17,19 @@ from . import VERSION, mappings_dir, socket_path
 
 UDEV_RULE_PATH = Path("/etc/udev/rules.d/70-buildslate-input.rules")
 SYSTEMD_USER_UNIT = Path.home() / ".config/systemd/user/buildslate-input.service"
+INSTALLED_INPUT_INIT_PATH = Path("/opt/buildslate-input/buildslate_input/__init__.py")
+
+
+def _read_installed_input_version(init_path: Optional[Path] = None) -> str:
+    target = init_path or INSTALLED_INPUT_INIT_PATH
+    try:
+        if not target.is_file():
+            return ""
+        text = target.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
+        return str(m.group(1)).strip() if m else ""
+    except OSError:
+        return ""
 
 
 def _run_quiet(cmd: List[str], timeout: float = 2.5) -> Tuple[int, str, str]:
@@ -369,9 +382,14 @@ def run_self_check(sock_override: Optional[Path] = None) -> Dict[str, Any]:
         overall = "ok"
         headline = "All controller service checks passed."
 
+    daemon_version = str(daemon_data.get("version") or "").strip() if daemon_running else ""
+    installed_version = _read_installed_input_version()
+
     return {
         "ok": True,
         "version": VERSION,
+        "daemonVersion": daemon_version,
+        "installedVersion": installed_version,
         "status": overall,
         "headline": headline,
         "daemonRunning": daemon_running,

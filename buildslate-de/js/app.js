@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.36 application runtime */
+/* Main BuildSlateDE v0.7.37 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7547,7 +7547,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.36";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.37";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7576,7 +7576,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.36";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.37";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8766,12 +8766,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.36"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.36"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.37"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.37"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.36";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.37";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8786,7 +8786,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.36"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.37"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9227,7 +9227,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.36");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.37");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -11012,7 +11012,7 @@
     const u = getSettingsUpdateUi();
     const verEl = $("#guide-update-ver");
     if (verEl) {
-      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.36").replace(/^v/i, "");
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.37").replace(/^v/i, "");
       verEl.textContent = `v${v}`;
     }
     const titleEl = $("#guide-update-title");
@@ -11588,6 +11588,7 @@
       if (initialTab) setGuideSubView(initialTab);
       return;
     }
+    clearServiceTransientButtons();
     lastGuideToggleAt = Date.now();
     guideOpen = true;
     const startTab = ["main", "perf", "tasks", "notifs", "custom"].includes(initialTab) ? initialTab : "main";
@@ -11631,6 +11632,7 @@
 
   function closeGuide(opts = {}) {
     if (!guideOpen) return;
+    clearServiceTransientButtons();
     lastGuideToggleAt = Date.now();
     guideOpen = false;
     const ov = $("#guide-overlay");
@@ -11656,6 +11658,7 @@
     const nowMs = Date.now();
     if (nowMs - lastGuideToggleAt < GUIDE_TOGGLE_DEBOUNCE_MS) return;
     if (!IS_GUIDE_OVERLAY_ONLY && inputServiceState.nativeGuideLayer && window.LIBRARY && window.LIBRARY.live) {
+      clearServiceTransientButtons();
       lastGuideToggleAt = nowMs;
       fetch("/api/system/guide-toggle", {
         method: "POST",
@@ -13211,7 +13214,7 @@
 
     const verBadge = document.createElement("div");
     verBadge.className = "splash-version-badge tabular";
-    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.36").replace(/^v/i, "");
+    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.37").replace(/^v/i, "");
     verBadge.textContent = `v${splashVer}`;
     el.appendChild(verBadge);
 
@@ -15302,7 +15305,7 @@
       : Boolean(window.LIBRARY && window.LIBRARY.live);
     if (!canStream) return;
     if (IS_GUIDE_OVERLAY_ONLY && (!window.LIBRARY || !window.LIBRARY.live)) {
-      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.36" }, window.LIBRARY || {}, { live: true });
+      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.37" }, window.LIBRARY || {}, { live: true });
     }
     if (inputStreamAbort) {
       try { inputStreamAbort.abort(); } catch (e) {}
