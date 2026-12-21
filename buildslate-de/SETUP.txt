@@ -1,7 +1,7 @@
-COUCH DE v0.7.21  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.22  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.21-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.22-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -22,6 +22,11 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.22 — STEP 3B FIXES: GUIDE BUTTON, POST-GAME OWNERSHIP RECOVERY & LIVE SELF-CHECK
+- Guide Button Fix: aligned `guide_sync` SSE event fields (`open`/`guideOpen`, `seq`/`guideToggleSeq`, `nativeGuideLayer`) so pressing Guide reliably opens and closes the Quick Guide drawer in launcher menus and over games without getting stuck.
+- Post-Game Controller Recovery & Timestamped Ownership Log: switched SSE action routing to be owner-authoritative (`launcher` / `guide_bar` / `game`), strengthened the Home safety reset to prune dead runs & clear stale game/guide flags, restored launcher focus on game exit, stopped dropping owner-routed service actions when KDE Wayland leaves `document.hasFocus()` false, and logged every ownership transition with timestamps to `~/.config/buildslate-de/launcher.log`.
+- Visible Stop/Start Button & Live Self-Check Line: raised `#input-selfcheck-modal` above the SteamOS Settings view (`z-index: 10020`), pinned the action bar (with Stop/Start Input Service Temporary) cleanly above the scrollable check list, mirrored Stop/Start in the standalone graphical installer, and added a live diagnostics strip showing Owner, Game running, Guide open, Stream status, and Last event received.
 
 NEW IN v0.7.21 — STEP 3B: FULL LAUNCHER & WEB UI INTEGRATION WITH `buildslate-input`
 - Event-Driven SSE Stream & Zero Idle Polling: `launcher.py` bridges `buildslate-input` over an authenticated SSE stream (`/api/input/stream?role=launcher|guide`) with a 15-second heartbeat and 0ms fallback on drop/error. While running, BuildSlateDE stops direct `/dev/input` controller reads and `navigator.getGamepads()` on Linux (keeping only real-keyboard shortcuts and skipping every device opened by `buildslate-input`).

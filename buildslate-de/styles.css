@@ -6486,8 +6486,43 @@ body.settings-over-modal #settings2 {
   z-index: 10030;
 }
 #steamcmd-modal,
-#vpn-setup-modal {
+#vpn-setup-modal,
+#input-selfcheck-modal {
   z-index: 10020;
+}
+.input-selfcheck-panel {
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.input-selfcheck-live-bar {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--glass-b));
+  color: var(--fg);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  flex: none;
+  word-break: break-word;
+}
+.input-selfcheck-acts {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+  flex: none;
+}
+.input-selfcheck-list {
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 44vh;
+  overflow-y: auto;
 }
 #sf-oauth-modal {
   z-index: 10025;

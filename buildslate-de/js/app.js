@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.21 application runtime */
+/* Main BuildSlateDE v0.7.22 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -3316,6 +3316,46 @@
     });
   }
 
+  function formatInputServiceLastEvent(ev) {
+    if (!ev || typeof ev !== "object") return "None yet";
+    const summary = String(ev.summary || ev.type || "").trim();
+    if (!summary) return "None yet";
+    const rawTs = Number(ev.ts) || 0;
+    const ms = rawTs > 1e12 ? rawTs : (rawTs > 0 ? rawTs * 1000 : 0);
+    if (ms > 0) {
+      const d = new Date(ms);
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      const ss = String(d.getSeconds()).padStart(2, "0");
+      return `${summary} @ ${hh}:${mm}:${ss}`;
+    }
+    return summary;
+  }
+
+  function updateInputSelfCheckLiveLine() {
+    const liveEl = $("#input-selfcheck-live");
+    if (!liveEl) return;
+    const r = inputSelfCheckReport;
+    const ls = (r && r.liveState && typeof r.liveState === "object") ? r.liveState : null;
+    const streamOk = Boolean(inputServiceState.streamConnected);
+    const svcConnected = Boolean(inputServiceState.connected || (ls && ls.connected));
+    const owner = svcConnected
+      ? String(inputServiceState.owner || (ls && ls.owner) || "launcher")
+      : (streamOk ? "fallback" : String((ls && ls.owner) || "fallback"));
+    const gameRunning = Boolean(streamOk ? inputServiceState.gameRunning : (ls && ls.gameRunning));
+    const guideOpenNow = Boolean(streamOk ? (inputServiceState.guideOpen || guideOpen) : ((ls && ls.guideOpen) || guideOpen));
+    const streamText = streamOk
+      ? (svcConnected ? "Connected (Service)" : "Connected (Fallback)")
+      : "Disconnected (Fallback)";
+    const lastEv = inputServiceState.lastEvent || (ls && ls.lastEvent) || null;
+    liveEl.textContent =
+      `Owner: ${owner}`
+      + ` · Game running: ${gameRunning ? "Yes" : "No"}`
+      + ` · Guide open: ${guideOpenNow ? "Yes" : "No"}`
+      + ` · Stream: ${streamText}`
+      + ` · Last event: ${formatInputServiceLastEvent(lastEv)}`;
+  }
+
   function renderInputSelfCheckReport(rep, bannerText = "") {
     const summaryEl = $("#input-selfcheck-summary");
     const listEl = $("#input-selfcheck-list");
@@ -3330,6 +3370,7 @@
     }
     const r = inputSelfCheckReport;
     const svcRunning = Boolean((r && r.daemonRunning) || isInputServiceActive());
+    updateInputSelfCheckLiveLine();
 
     if (summaryEl) {
       summaryEl.classList.remove("ok", "warn");
@@ -7200,7 +7241,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.21";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.22";
     return {
       mode: "check",
       label: "System Update",
@@ -7228,7 +7269,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.21";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.22";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8418,12 +8459,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.21"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.21"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.22"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.22"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.21";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.22";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8438,7 +8479,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.21"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.22"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8861,7 +8902,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.21");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.22");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -14198,6 +14239,7 @@
     owner: "launcher",
     gameRunning: false,
     guideOpen: false,
+    nativeGuideLayer: false,
     mouseActive: false,
     mouseMode: "hold",
     mouseAvailable: true,
@@ -14209,6 +14251,7 @@
     testerPads: [],
     lastHeartbeatAt: 0,
     lastReason: "",
+    lastEvent: null,
     everConnected: false,
   };
 
@@ -14350,7 +14393,8 @@
     if (!window.LIBRARY || !window.LIBRARY.live) return;
     const target = String(owner || "launcher");
     const now = Date.now();
-    if (target === lastOwnerSyncSent && (now - lastOwnerSyncAt) < 400) return;
+    const forceNow = reason === "exit-suspended" || reason === "guide-home" || reason === "guide-settings" || reason === "exit-to-home";
+    if (!forceNow && target === lastOwnerSyncSent && (now - lastOwnerSyncAt) < 400) return;
     lastOwnerSyncSent = target;
     lastOwnerSyncAt = now;
     fetch("/api/input/owner", {
@@ -14483,10 +14527,20 @@
       inputServiceState.owner = String(data.owner || "launcher");
       inputServiceState.gameRunning = Boolean(data.gameRunning);
       inputServiceState.guideOpen = Boolean(data.guideOpen);
+      inputServiceState.nativeGuideLayer = Boolean(data.nativeGuideLayer);
       inputServiceState.mouseActive = Boolean(data.mouseActive);
       inputServiceState.mouseMode = String(data.mouseMode || "hold");
       inputServiceState.dpadEnabled = data.dpadEnabled !== false;
       if (data.mappingsDir) inputServiceState.mappingsDir = String(data.mappingsDir);
+      if (data.lastEvent && typeof data.lastEvent === "object") {
+        inputServiceState.lastEvent = data.lastEvent;
+      } else {
+        inputServiceState.lastEvent = {
+          type: "state",
+          summary: `state:owner=${inputServiceState.owner}`,
+          ts: Date.now(),
+        };
+      }
       if (Array.isArray(data.devices)) {
         inputServiceState.devices = data.devices;
         inputServiceState.gamepadCount = Number(data.gamepadCount) || data.devices.filter((d) => !d.consumer_only).length;
@@ -14511,6 +14565,7 @@
           handleServiceMigrationEvent(data.migrations[data.migrations.length - 1]);
         }
       }
+      if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
       return;
     }
 
@@ -14519,6 +14574,11 @@
       const prevCount = inputServiceState.gamepadCount;
       inputServiceState.devices = devs;
       inputServiceState.gamepadCount = Number(data.gamepadCount) || devs.filter((d) => !d.consumer_only).length;
+      inputServiceState.lastEvent = {
+        type: "devices",
+        summary: `devices:${inputServiceState.gamepadCount}`,
+        ts: Date.now(),
+      };
       if (isInputServiceActive()) {
         if (inputServiceState.gamepadCount !== gamepadCount) {
           const increased = inputServiceState.gamepadCount > prevCount;
@@ -14532,29 +14592,59 @@
     }
 
     if (eventName === "action") {
+      const actLabel = String(data.action || data.serviceAction || "unknown");
+      inputServiceState.lastEvent = {
+        type: "action",
+        summary: `action:${actLabel} (${data.pressed ? "down" : "up"})`,
+        ts: Date.now(),
+      };
       if (isInputServiceActive()) {
         handleServiceActionEvent(data);
       }
+      if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
       return;
     }
 
     if (eventName === "guide_sync") {
-      const wantOpen = Boolean(data.guideOpen);
-      const seq = Number(data.guideToggleSeq) || 0;
+      const wantOpen = data.guideOpen !== undefined ? Boolean(data.guideOpen) : Boolean(data.open);
+      const seq = Number(data.guideToggleSeq !== undefined ? data.guideToggleSeq : data.seq) || 0;
+      const nativeLayer = Boolean(data.nativeGuideLayer);
       if (seq > lastGuideToggleSeq) lastGuideToggleSeq = seq;
       guideToggleBaselineReady = true;
       inputServiceState.guideOpen = wantOpen;
-      if (wantOpen && !guideOpen) {
-        openGuide(undefined, { fromBackendSync: true });
+      inputServiceState.nativeGuideLayer = nativeLayer;
+      inputServiceState.lastEvent = {
+        type: "guide_sync",
+        summary: `guide_sync:${wantOpen ? "open" : "closed"}`,
+        ts: Date.now(),
+      };
+      if (IS_GUIDE_OVERLAY_ONLY) {
+        if (wantOpen && !guideOpen) {
+          openGuide(undefined, { fromBackendSync: true });
+        } else if (!wantOpen && guideOpen) {
+          closeGuide({ resumeGame: true, fromBackendSync: true });
+        }
+      } else if (!nativeLayer) {
+        if (wantOpen && !guideOpen) {
+          openGuide(undefined, { fromBackendSync: true });
+        } else if (!wantOpen && guideOpen) {
+          closeGuide({ resumeGame: true, fromBackendSync: true });
+        }
       } else if (!wantOpen && guideOpen) {
         closeGuide({ resumeGame: true, fromBackendSync: true });
       }
+      if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
       return;
     }
 
     if (eventName === "mouse_mode") {
       const active = Boolean(data.active);
       inputServiceState.mouseActive = active;
+      inputServiceState.lastEvent = {
+        type: "mouse_mode",
+        summary: `mouse_mode:${active ? "on" : "off"}`,
+        ts: Date.now(),
+      };
       if (data.mode) inputServiceState.mouseMode = String(data.mode);
       if (data.mouseAvailable !== undefined) {
         maybeAnnounceUinputUnavailable(Boolean(data.mouseAvailable), data.mouseUnavailableReason || "");
@@ -14576,16 +14666,23 @@
         syncMouseModeUi({ flashOff: !active });
       }
       if (guideOpen) renderGuideQuickGrid();
+      if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
       return;
     }
 
     if (eventName === "select_long_press") {
       selectHoldStartedAt = 0;
       selectHoldFired = true;
+      inputServiceState.lastEvent = {
+        type: "select_long_press",
+        summary: "long_press:select",
+        ts: Date.now(),
+      };
       $("#select-exit-hud")?.classList.add("hidden");
       if (!IS_GUIDE_OVERLAY_ONLY && !(window.ControllerTester && window.ControllerTester.isTestMode())) {
         triggerExitToHome();
       }
+      if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
       return;
     }
 
@@ -14612,12 +14709,23 @@
     }
 
     if (eventName === "uinput_warning") {
+      inputServiceState.lastEvent = {
+        type: "uinput_warning",
+        summary: "uinput_warning:unavailable",
+        ts: Date.now(),
+      };
       maybeAnnounceUinputUnavailable(false, data.reason || "");
       return;
     }
 
     if (eventName === "migration") {
+      inputServiceState.lastEvent = {
+        type: "migration",
+        summary: "migration:custom_map",
+        ts: Date.now(),
+      };
       handleServiceMigrationEvent(data);
+      if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
     }
   }
 
@@ -14715,6 +14823,7 @@
         if (inputStreamAbort === ctrl) {
           inputServiceState.streamConnected = false;
           inputServiceState.connected = false;
+          inputServiceState.lastEvent = { type: "stream", summary: "stream:closed", ts: Date.now() };
           transitionInputServiceMode("fallback", "input stream closed", true);
           scheduleInputStreamReconnect("closed");
         }
@@ -14723,6 +14832,7 @@
           inputServiceState.streamConnected = false;
           inputServiceState.connected = false;
           const why = (err && err.name === "AbortError") ? "heartbeat timeout" : ((err && err.message) || "stream error");
+          inputServiceState.lastEvent = { type: "stream", summary: `stream:${why}`, ts: Date.now() };
           transitionInputServiceMode("fallback", why, true);
           scheduleInputStreamReconnect(why);
         }
@@ -15014,6 +15124,7 @@
     rowIdx = 0;
     colIdx = 0;
     renderAll();
+    if (!IS_GUIDE_OVERLAY_ONLY) syncInputServiceOwner("launcher", "exit-to-home");
 
     const scopeLabel = mode === "all" ? "Games & Apps" : "Apps";
     toast(stopped > 0
@@ -15582,7 +15693,15 @@
     const bpMode = ["hold", "toggle", "modifier"].includes(gpCfg.backPaddleMode) ? gpCfg.backPaddleMode : "hold";
     const curSpeed = Math.max(0.3, Math.min(3.0, Number(gpCfg.cursorSpeed) || 1.0));
     const windowFocused = typeof document.hasFocus !== "function" || document.hasFocus();
-    const canNavigateNow = windowFocused;
+    const serviceOwnsThisPage = serviceActive && (
+      IS_GUIDE_OVERLAY_ONLY
+        ? (inputServiceState.owner === "guide_bar" || inputServiceState.guideOpen)
+        : (
+          inputServiceState.owner === "launcher"
+          || (!inputServiceState.nativeGuideLayer && (inputServiceState.owner === "guide_bar" || inputServiceState.guideOpen))
+        )
+    );
+    const canNavigateNow = windowFocused || serviceOwnsThisPage;
 
     const testerOpen = Boolean(window.ControllerTester && window.ControllerTester.isOpen());
     const testerBlockingNav = testerOpen && (
@@ -15619,7 +15738,7 @@
         }
         return false;
       };
-      if (oskOpen && windowFocused) {
+      if (oskOpen && canNavigateNow) {
         if (!window._oskBindDown) window._oskBindDown = {};
         if (!window._oskBindRepeatAt) window._oskBindRepeatAt = {};
         const oskPairs = [
@@ -15974,7 +16093,7 @@
     }
 
     updateTesterBHold(now, testerBDown);
-    updateMenuBHold(now, windowFocused && Boolean(mouseBackPressed || kbDown.has("back")));
+    updateMenuBHold(now, Boolean((windowFocused && kbDown.has("back")) || (canNavigateNow && mouseBackPressed)));
     updateSelectHoldHud(now, selectDown);
 
     if (!canNavigateNow) {
@@ -16881,9 +17000,9 @@
       toast(`Added Quick Tile "${lbl}"`);
     });
     const guideHome = $("#guide-home-btn");
-    if (guideHome) guideHome.addEventListener("click", () => { closeGuide({ resumeGame: false }); zone = "rows"; rowIdx = 0; colIdx = 0; renderAll(); });
+    if (guideHome) guideHome.addEventListener("click", () => { closeGuide({ resumeGame: false }); zone = "rows"; rowIdx = 0; colIdx = 0; renderAll(); if (!IS_GUIDE_OVERLAY_ONLY) syncInputServiceOwner("launcher", "guide-home"); });
     const guideSettings = $("#guide-settings-btn");
-    if (guideSettings) guideSettings.addEventListener("click", () => { closeGuide({ resumeGame: false }); openSettings(); });
+    if (guideSettings) guideSettings.addEventListener("click", () => { closeGuide({ resumeGame: false }); openSettings(); if (!IS_GUIDE_OVERLAY_ONLY) syncInputServiceOwner("launcher", "guide-settings"); });
     $("#osk-settings-btn")?.addEventListener("click", openOskShortcutsSettings);
     const oskClose = $("#osk-close-btn");
     if (oskClose) oskClose.addEventListener("click", closeOsk);

@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.21"
+VERSION = "0.7.22"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -13057,6 +13057,7 @@ def _run_input_self_check():
     rep["installerAvailable"] = bool(in_dir and os.path.isfile(os.path.join(in_dir, "install-gui.py")))
     rep["protocolDocPath"] = os.path.join(in_dir, "PROTOCOL.md") if in_dir else ""
     rep["bridgeConnected"] = bool(_INPUT_SERVICE_BRIDGE.connected)
+    rep["liveState"] = _INPUT_SERVICE_BRIDGE.state_snapshot()
     return rep
 
 
@@ -13359,12 +13360,14 @@ class _InputServiceBridge:
         self._owner = "launcher"
         self._game_running = False
         self._guide_open = False
+        self._grabbed = False
         self._mouse_active = False
         self._mouse_mode = "hold"
         self._mouse_available = True
         self._mouse_unavailable_reason = ""
         self._mappings_dir = _input_mappings_dir()
         self._dpad_enabled = True
+        self._last_event = None     # {"type": str, "summary": str, "ts": float}
 
         self._devices = {}          # device_id -> summary dict
         self._opened_devnodes = set()  # /dev/input/eventN paths owned by buildslate-input
@@ -13386,6 +13389,25 @@ class _InputServiceBridge:
         self._sse_clients = {}
         self._next_sse_id = 1
         self._tester_clients = 0
+
+    def _record_last_event(self, ev_type, summary):
+        with self._lock:
+            self._last_event = {
+                "type": str(ev_type or ""),
+                "summary": str(summary or ev_type or ""),
+                "ts": time.time(),
+            }
+
+    def _log_owner_change(self, prev_owner, new_owner, reason, game_running=None, guide_open=None, grabbed=None):
+        ts_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        with self._lock:
+            gr = self._game_running if game_running is None else bool(game_running)
+            go = self._guide_open if guide_open is None else bool(guide_open)
+            gb = self._grabbed if grabbed is None else bool(grabbed)
+        log(
+            "[input-service] [%s] owner %s -> %s (reason=%s, game_running=%s, guide_open=%s, grabbed=%s)"
+            % (ts_str, prev_owner or "none", new_owner or "none", reason or "update", gr, go, gb)
+        )
 
     @property
     def connected(self):
@@ -13450,21 +13472,24 @@ class _InputServiceBridge:
 
     def _action_target_roles(self):
         with self._lock:
+            owner = str(self._owner or "launcher")
             guide_open = bool(self._guide_open)
-            game_running = bool(self._game_running)
             tester_open = self._tester_clients > 0
         with self._sse_lock:
             has_guide_client = any(c["role"] == "guide" for c in self._sse_clients.values())
-        if guide_open:
-            return {"guide"} if has_guide_client else {"launcher"}
-        if game_running and not tester_open:
-            return set()
+        if owner == "guide_bar" or guide_open:
+            if _use_native_guide_layer() and has_guide_client:
+                return {"guide"}
+            return {"launcher"}
+        if owner == "game":
+            return {"launcher"} if tester_open else set()
         return {"launcher"}
 
     def state_snapshot(self):
         with self._lock:
             devs = list(self._devices.values())
             mode = "service" if self._connected else "fallback"
+            last_ev = dict(self._last_event) if isinstance(self._last_event, dict) else None
             return {
                 "ok": True,
                 "mode": mode,
@@ -13472,6 +13497,8 @@ class _InputServiceBridge:
                 "owner": self._owner,
                 "gameRunning": bool(self._game_running),
                 "guideOpen": bool(self._guide_open),
+                "grabbed": bool(self._grabbed),
+                "nativeGuideLayer": _use_native_guide_layer(),
                 "mouseActive": bool(self._mouse_active),
                 "mouseMode": self._mouse_mode,
                 "mouseAvailable": bool(self._mouse_available),
@@ -13481,6 +13508,7 @@ class _InputServiceBridge:
                 "devices": devs,
                 "gamepadCount": sum(1 for d in devs if d.get("role") == "gamepad"),
                 "migratedMappings": list(self._migrated_log[-5:]),
+                "lastEvent": last_ev,
                 "ts": time.time(),
             }
 
@@ -13580,35 +13608,93 @@ class _InputServiceBridge:
         except OSError:
             return False
 
-    def set_owner(self, owner, lease_seconds=None):
+    def set_owner(self, owner, lease_seconds=None, reason=""):
         if owner not in ("game", "launcher", "guide_bar"):
             return False
         msg = {"cmd": "set_owner", "owner": owner}
         if lease_seconds is not None:
             msg["lease_seconds"] = float(lease_seconds)
         ok = self.send_command(msg)
-        if ok:
-            with self._lock:
-                self._owner = owner
-                if owner == "launcher":
-                    self._guide_open = False
-                    self._last_guide_open = False
+        with self._lock:
+            prev_owner = self._owner
+            self._owner = owner
+            if owner == "launcher":
+                self._guide_open = False
+                self._last_guide_open = False
+            elif owner == "guide_bar":
+                self._guide_open = True
+                self._last_guide_open = True
+            elif owner == "game":
+                self._guide_open = False
+                self._last_guide_open = False
+        if owner in ("launcher", "game"):
+            with _active_lock:
+                _BRIDGE_STATE["guideOpen"] = False
+        if prev_owner != owner or reason:
+            self._log_owner_change(prev_owner, owner, reason or f"set_owner:{owner}")
+        self._emit_sse("state", self.state_snapshot())
         return ok
 
-    def set_guide_open(self, is_open):
-        is_open = bool(is_open)
+    def reset_home_owner(self, reason="home-reset"):
+        """Authoritative Home screen safety reset: prune dead runs, clear stale guide/game flags, claim launcher."""
+        global _PENDING_LAUNCH_UNTIL
+        try:
+            self._prune_dead_active_runs()
+        except Exception:
+            pass
+        still_running = bool(_has_active_launch_session())
         with self._lock:
-            self._last_guide_open = is_open
-            self._guide_open = is_open
-            if is_open:
-                self._owner = "guide_bar"
-            else:
-                self._owner = "game" if self._game_running else "launcher"
-        if not self.connected:
-            return False
+            had_guide = bool(self._guide_open or self._last_guide_open)
+            had_game = bool(self._game_running)
+            self._guide_open = False
+            self._last_guide_open = False
+            if not still_running:
+                self._game_running = False
+                self._last_game_running = False
+        with _active_lock:
+            had_bridge_guide = bool(_BRIDGE_STATE.get("guideOpen"))
+            _BRIDGE_STATE["guideOpen"] = False
+            if not still_running:
+                _PENDING_LAUNCH_UNTIL = 0.0
+                _PENDING_STEAM_APPIDS.clear()
+                _BRIDGE_STATE["mode"] = "off"
+                _BRIDGE_STATE["item_id"] = ""
+                _BRIDGE_STATE["title"] = ""
+                _BRIDGE_STATE["phase"] = ""
+                _BRIDGE_STATE["appid"] = ""
+            seq_now = int(_GUIDE_TOGGLE_SEQ)
+        if not still_running and had_game and self.connected:
+            self.send_command({"cmd": "set_game_running", "running": False})
+        sent = self.set_owner("launcher", reason=reason or "home-reset")
+        if had_guide or had_bridge_guide:
+            self._emit_sse("guide_sync", {
+                "open": False,
+                "guideOpen": False,
+                "seq": seq_now,
+                "guideToggleSeq": seq_now,
+                "nativeGuideLayer": _use_native_guide_layer(),
+                "focusedGame": False,
+                "ts": time.time(),
+            })
+        return sent
+
+    def set_guide_open(self, is_open, resume_game=True):
+        is_open = bool(is_open)
         if is_open:
-            return self.set_owner("guide_bar", lease_seconds=15.0)
-        return self.send_command({"cmd": "release_owner"})
+            return self.set_owner("guide_bar", lease_seconds=15.0, reason="guide-open")
+        if not resume_game:
+            return self.set_owner("launcher", reason="guide-close-to-launcher")
+        with self._lock:
+            prev_owner = self._owner
+            self._last_guide_open = False
+            self._guide_open = False
+            next_owner = "game" if self._game_running else "launcher"
+            self._owner = next_owner
+        if prev_owner != next_owner:
+            self._log_owner_change(prev_owner, next_owner, "guide-close")
+        sent = self.send_command({"cmd": "release_owner"}) if self.connected else False
+        self._emit_sse("state", self.state_snapshot())
+        return sent
 
     def set_mouse_mode(self, active=None, mode=None):
         msg = {"cmd": "set_mouse_mode"}
@@ -13629,9 +13715,26 @@ class _InputServiceBridge:
             guide_open = bool(self._last_guide_open)
         if changed:
             self.send_command({"cmd": "set_game_running", "running": session_active})
+            if not session_active:
+                with _active_lock:
+                    _PENDING_STEAM_APPIDS.clear()
+                    _BRIDGE_STATE["mode"] = "off"
+                    _BRIDGE_STATE["item_id"] = ""
+                    _BRIDGE_STATE["title"] = ""
+                    _BRIDGE_STATE["phase"] = ""
+                    _BRIDGE_STATE["appid"] = ""
             if not guide_open:
-                self.set_owner("game" if session_active else "launcher")
-            self._emit_sse("state", self.state_snapshot())
+                self.set_owner("game" if session_active else "launcher", reason="game-started" if session_active else "game-exited")
+                if not session_active and not DRY_LAUNCH:
+                    def _restore_launcher_focus():
+                        try:
+                            _set_launcher_layer(keep_above=False, focus=True)
+                            _focus_launcher_window()
+                        except Exception:
+                            pass
+                    threading.Thread(target=_restore_launcher_focus, daemon=True, name="restore-launcher-focus").start()
+            else:
+                self._emit_sse("state", self.state_snapshot())
 
     def sync_config_now(self, force=False):
         if not self.connected:
@@ -13776,10 +13879,15 @@ class _InputServiceBridge:
                         pass
         warn_now = False
         with self._lock:
+            prev_owner = self._owner
             self._devices = new_devs
             self._opened_devnodes = new_nodes
             self._owner = str(data.get("owner") or self._owner)
             self._game_running = bool(data.get("game_running", self._game_running))
+            self._grabbed = bool(data.get("grabbed", self._grabbed))
+            if self._owner != "guide_bar":
+                self._guide_open = False
+                self._last_guide_open = False
             self._mouse_active = bool(data.get("mouse_active", self._mouse_active))
             self._mouse_mode = str(data.get("mouse_mode") or self._mouse_mode)
             if data.get("mappings_dir"):
@@ -13792,6 +13900,10 @@ class _InputServiceBridge:
                 warn_now = True
             elif uinput_ok:
                 self._uinput_warned = False
+            cur_owner = self._owner
+
+        if prev_owner != cur_owner:
+            self._log_owner_change(prev_owner, cur_owner, "daemon-state-sync")
 
         if warn_now:
             wmsg = f"System mouse unavailable ({uinput_err or 'no /dev/uinput permission'}) — using in-launcher fallback cursor. Open Self-Check to fix."
@@ -13827,6 +13939,9 @@ class _InputServiceBridge:
                     self._stick_dirs[dname] = val
                     changes.append((dname, val))
         if changes:
+            for dname, pressed in changes:
+                if pressed:
+                    self._record_last_event("stick", f"stick:{dname}")
             roles = self._action_target_roles()
             if roles:
                 for dname, pressed in changes:
@@ -13885,29 +14000,77 @@ class _InputServiceBridge:
             return
 
         if etype == "owner_changed":
+            reason = str(ev.get("reason") or "daemon")
+            close_stale_guide = False
             with self._lock:
+                prev_owner = self._owner
                 if ev.get("owner"):
                     self._owner = str(ev["owner"])
                 if "game_running" in ev:
                     self._game_running = bool(ev["game_running"])
+                if "grabbed" in ev:
+                    self._grabbed = bool(ev["grabbed"])
+                new_owner = self._owner
+                if new_owner != "guide_bar" and self._guide_open:
+                    self._guide_open = False
+                    self._last_guide_open = False
+                    close_stale_guide = True
+            self._record_last_event("owner_changed", f"owner:{new_owner} ({reason})")
+            if prev_owner != new_owner or reason in ("lease_expired", "client_disconnected", "emergency_ungrab"):
+                self._log_owner_change(prev_owner, new_owner, f"daemon:{reason}")
+            if close_stale_guide:
+                with _active_lock:
+                    _BRIDGE_STATE["guideOpen"] = False
+                    seq_now = int(_GUIDE_TOGGLE_SEQ)
+                self._emit_sse("guide_sync", {
+                    "open": False,
+                    "guideOpen": False,
+                    "seq": seq_now,
+                    "guideToggleSeq": seq_now,
+                    "nativeGuideLayer": _use_native_guide_layer(),
+                    "focusedGame": False,
+                    "ts": time.time(),
+                })
             self._emit_sse("state", self.state_snapshot())
             return
 
         if etype == "emergency_ungrab":
+            reason = str(ev.get("reason") or "chord")
             with self._lock:
+                prev_owner = self._owner
+                had_guide = bool(self._guide_open)
                 self._owner = str(ev.get("owner") or "launcher")
+                self._grabbed = False
                 self._mouse_active = False
-            log("[input-service] Emergency ungrab triggered (%s)" % ev.get("reason", "chord"))
+                self._guide_open = False
+                self._last_guide_open = False
+                new_owner = self._owner
+            with _active_lock:
+                _BRIDGE_STATE["guideOpen"] = False
+                seq_now = int(_GUIDE_TOGGLE_SEQ)
+            self._record_last_event("emergency_ungrab", f"emergency_ungrab ({reason})")
+            self._log_owner_change(prev_owner, new_owner, f"emergency_ungrab:{reason}", guide_open=False, grabbed=False)
+            if had_guide:
+                self._emit_sse("guide_sync", {
+                    "open": False,
+                    "guideOpen": False,
+                    "seq": seq_now,
+                    "guideToggleSeq": seq_now,
+                    "nativeGuideLayer": _use_native_guide_layer(),
+                    "focusedGame": False,
+                    "ts": time.time(),
+                })
             self._emit_sse("state", self.state_snapshot())
             return
 
         if etype == "tap" and ev.get("action") == "guide":
-            # Authoritative backend Guide handling (works over fullscreen apps/games without duplicate debounce)
-            if _has_active_launch_session() or not DRY_LAUNCH:
-                _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.0)
+            self._record_last_event("tap", "tap:guide")
+            # Authoritative backend Guide handling (works over launcher menus & fullscreen apps/games without duplicate debounce)
+            _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.0)
             return
 
         if etype == "long_press" and ev.get("action") == "select":
+            self._record_last_event("long_press", "long_press:select")
             ui_cfg = (load_config().get("ui") or {})
             mode = str(ui_cfg.get("selectHoldExitMode") or "apps")
             if mode not in ("apps", "all"):
@@ -13924,6 +14087,7 @@ class _InputServiceBridge:
 
         if etype == "mouse_mode":
             active = bool(ev.get("active"))
+            self._record_last_event("mouse_mode", f"mouse_mode:{'on' if active else 'off'}")
             uinput_ok = bool(ev.get("uinput_available", self._mouse_available))
             uinput_err = str(ev.get("uinput_error") or self._mouse_unavailable_reason or "")
             warn_now = False
@@ -13962,6 +14126,8 @@ class _InputServiceBridge:
             pressed = bool(ev.get("pressed"))
             src = str(ev.get("source") or "evdev")
             raw_code = ev.get("raw_code")
+            if svc_act:
+                self._record_last_event("button", f"button:{svc_act} ({'down' if pressed else 'up'})")
             with self._lock:
                 hset = self._pressed_actions.setdefault(did, set())
                 if pressed:
@@ -14118,6 +14284,14 @@ class _InputServiceBridge:
 _INPUT_SERVICE_BRIDGE = _InputServiceBridge()
 
 
+def _use_native_guide_layer():
+    return bool(
+        _OVERLAY_GUIDE_LAYER
+        and _OVERLAY_HOST_PROC is not None
+        and _OVERLAY_HOST_PROC.poll() is None
+    )
+
+
 def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55):
     """Toggle or set Quick Guide overlay state across Wayland Layer-Shell, KWin 6, labwc, and X11."""
     global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
@@ -14135,17 +14309,21 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
         seq_now = _GUIDE_TOGGLE_SEQ
         _BRIDGE_STATE["guideOpen"] = next_open
 
-    _INPUT_SERVICE_BRIDGE.set_guide_open(next_open)
+    use_native_layer = _use_native_guide_layer()
+    _INPUT_SERVICE_BRIDGE.set_guide_open(next_open, resume_game=resume_game)
 
     if DRY_LAUNCH:
-        _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {"open": next_open, "seq": seq_now, "focusedGame": False})
+        _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {
+            "open": next_open,
+            "guideOpen": next_open,
+            "seq": seq_now,
+            "guideToggleSeq": seq_now,
+            "nativeGuideLayer": use_native_layer,
+            "focusedGame": False,
+            "ts": time.time(),
+        })
         return next_open, False
 
-    use_native_layer = bool(
-        _OVERLAY_GUIDE_LAYER
-        and _OVERLAY_HOST_PROC is not None
-        and _OVERLAY_HOST_PROC.poll() is None
-    )
     focused_game = False
     if next_open:
         if use_native_layer:
@@ -14160,13 +14338,24 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
                     os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR2)
             except OSError:
                 pass
-        _set_launcher_layer(keep_above=False, focus=False)
         if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
+            _set_launcher_layer(keep_above=False, focus=False)
             _minimize_steam_windows()
             _minimize_launcher_window()
             focused_game = _focus_active_run_target()
             _LAST_FOREGROUND_WIN = None
-    _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {"open": next_open, "seq": seq_now, "focusedGame": focused_game})
+        else:
+            _set_launcher_layer(keep_above=False, focus=True)
+            _focus_launcher_window()
+    _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {
+        "open": next_open,
+        "guideOpen": next_open,
+        "seq": seq_now,
+        "guideToggleSeq": seq_now,
+        "nativeGuideLayer": use_native_layer,
+        "focusedGame": focused_game,
+        "ts": time.time(),
+    })
     return next_open, focused_game
 
 
@@ -16389,7 +16578,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/resume-launcher":
             _clear_launch_tracking(clear_steam=True)
-            _INPUT_SERVICE_BRIDGE.set_owner("launcher")
+            _INPUT_SERVICE_BRIDGE.reset_home_owner(reason="resume-launcher")
             return self._json(200, {"ok": True})
 
         if path == "/api/exit-running":
@@ -16577,8 +16766,12 @@ class Handler(BaseHTTPRequestHandler):
             if owner not in ("game", "launcher", "guide_bar"):
                 return self._json(400, {"ok": False, "error": "Invalid owner (expected game, launcher, or guide_bar)."})
             lease = req.get("leaseSeconds")
-            sent = _INPUT_SERVICE_BRIDGE.set_owner(owner, lease_seconds=lease)
-            return self._json(200, {"ok": True, "owner": owner, "forwarded": bool(sent)})
+            reason = str(req.get("reason") or "api-request").strip()[:80]
+            if owner == "launcher":
+                sent = _INPUT_SERVICE_BRIDGE.reset_home_owner(reason=reason)
+            else:
+                sent = _INPUT_SERVICE_BRIDGE.set_owner(owner, lease_seconds=lease, reason=reason)
+            return self._json(200, {"ok": True, "owner": owner, "forwarded": bool(sent), "state": _INPUT_SERVICE_BRIDGE.state_snapshot()})
 
         if path == "/api/input/tester":
             active = bool(req.get("active"))

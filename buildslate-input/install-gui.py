@@ -211,6 +211,9 @@ def _run_pyqt_gui() -> bool:
         rep = run_self_check()
         txt = _format_check_text(rep)
         log_box.setPlainText((prefix + "\n\n" + txt).strip() if prefix else txt)
+        running = bool(rep.get("daemonRunning"))
+        btn_toggle.setText("Stop Input Service (Temporary)" if running else "Start Input Service")
+        btn_toggle.setProperty("next_action", "stop" if running else "start")
 
     def on_install() -> None:
         log_box.setPlainText("Installing udev rules and enabling buildslate-input service...\nPlease approve the administrator password dialog.")
@@ -220,6 +223,29 @@ def _run_pyqt_gui() -> bool:
             refresh_check("SUCCESS: " + str(res.get("message") or ""))
         else:
             refresh_check("NOT COMPLETED: " + str(res.get("error") or "Unknown error"))
+
+    def on_toggle_service() -> None:
+        action = str(btn_toggle.property("next_action") or "stop")
+        if not shutil.which("systemctl"):
+            refresh_check("ERROR: systemctl was not found on this system.")
+            return
+        log_box.setPlainText(
+            "Stopping buildslate-input for now (login autostart stays enabled)..."
+            if action == "stop"
+            else "Starting buildslate-input service..."
+        )
+        app.processEvents()
+        rc, out, err = _run(["systemctl", "--user", action, "buildslate-input.service"], timeout=15.0)
+        time.sleep(0.45)
+        if rc == 0:
+            msg = (
+                "Stopped buildslate-input for now (autostart at login is still enabled)."
+                if action == "stop"
+                else "Started buildslate-input service."
+            )
+            refresh_check("SUCCESS: " + msg)
+        else:
+            refresh_check(f"ERROR: {err or out or f'systemctl --user {action} exited with code {rc}'}")
 
     def on_uninstall() -> None:
         log_box.setPlainText("Stopping service and removing udev rules...")
@@ -235,6 +261,10 @@ def _run_pyqt_gui() -> bool:
     btn_install.setObjectName("primary")
     btn_install.clicked.connect(on_install)
 
+    btn_toggle = QPushButton("Stop Input Service (Temporary)")
+    btn_toggle.setProperty("next_action", "stop")
+    btn_toggle.clicked.connect(on_toggle_service)
+
     btn_check = QPushButton("Run Self-Check")
     btn_check.clicked.connect(lambda: refresh_check())
 
@@ -246,6 +276,7 @@ def _run_pyqt_gui() -> bool:
     btn_close.clicked.connect(win.close)
 
     row.addWidget(btn_install)
+    row.addWidget(btn_toggle)
     row.addWidget(btn_check)
     row.addWidget(btn_uninstall)
     row.addWidget(btn_close)
