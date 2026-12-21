@@ -27,7 +27,23 @@ jobs:
 
       - name: Create Linux Release Tarball & SHA-256 Checksum
         run: |
-          tar -czf buildslate-de-linux.tar.gz buildslate-de buildslate-input install.sh package.json server.ts dist
+          chmod +x install.sh \
+            "buildslate-de/Install Desktop Environment" \
+            "buildslate-de/Install Launcher" \
+            buildslate-de/install-de.sh \
+            buildslate-de/install.py \
+            buildslate-de/launcher.py \
+            buildslate-de/session/buildslate-de-session \
+            buildslate-de/session/buildslate-de-inner \
+            buildslate-de/session/buildslate-de-app-runner \
+            buildslate-de/session/buildslate-de-shell.py \
+            buildslate-de/session/buildslate-de-overlay.py \
+            buildslate-de/session/buildslate-de-recovery.py \
+            "buildslate-input/Install Input Service" \
+            buildslate-input/buildslate-input \
+            buildslate-input/install-gui.py \
+            buildslate-input/install-input-system.sh
+          tar --exclude='__pycache__' --exclude='*.pyc' -czf buildslate-de-linux.tar.gz buildslate-de buildslate-input install.sh package.json server.ts dist
           sha256sum buildslate-de-linux.tar.gz > buildslate-de-linux.tar.gz.sha256
 
       - name: Create GitHub Release
