@@ -1,7 +1,7 @@
-COUCH DE v0.7.33  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.34  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.33-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.34-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,10 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.34 — LIVE QUICK GUIDE BAR SCALE SLIDER & NATIVE WEBKIT ZOOM SYNC
+- Added a temporary "Guide Bar Scale" slider (40%–115%, plus an Auto reset button) at the top of Quick Guide -> System so you can dial in the exact visual scale live using either your controller (D-pad Left/Right) or mouse without changing the drawer width.
+- Switched the Wayland Quick Guide overlay back to native WebKit `set_zoom_level()` driven directly by `guideScale` (with CSS zoom turned off in the native overlay window to avoid layout-viewport scaling quirks) and instant live updates while the drawer is open.
 
 NEW IN v0.7.33 — EXACT CSS-ZOOM PARITY FOR QUICK GUIDE & LIVE FPS IN ALL GAMES/APPS
 - Fixed Quick Guide Bar Scaling Mismatch: replaced WebKit `set_zoom_level()` scaling with the main shell's exact `document.documentElement.style.zoom` synced via live `shellMetrics` (`screenW`, `screenH`, `scale`, `drawerWidthPx`) from the running shell, while choosing the active monitor cleanly and matching `#guide-overlay` edge-to-edge layout inside the layer-shell drawer.

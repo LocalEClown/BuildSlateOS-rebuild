@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.33"
+VERSION = "0.7.34"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -16399,9 +16399,11 @@ class Handler(BaseHTTPRequestHandler):
                 _ui_cfg = (load_config().get("ui") or {})
                 gside = str(_ui_cfg.get("guideSide") or "right").strip().lower()
                 ui_scale_pref = str(_ui_cfg.get("uiScale") or "auto").strip().lower()
+                guide_scale_pref = str(_ui_cfg.get("guideScale") or "auto").strip().lower()
             except Exception:
                 gside = "right"
                 ui_scale_pref = "auto"
+                guide_scale_pref = "auto"
             return self._json(200, {
                 "ok": True,
                 "running": _has_active_launch_session(),
@@ -16412,6 +16414,7 @@ class Handler(BaseHTTPRequestHandler):
                 "guideOpen": gopen,
                 "guideSide": "left" if gside == "left" else "right",
                 "uiScale": ui_scale_pref or "auto",
+                "guideScale": guide_scale_pref or "auto",
                 "shellMetrics": shell_metrics,
                 "nativeGuideLayer": bool(_OVERLAY_GUIDE_LAYER and _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
                 "osdBanner": osd_obj,
@@ -17238,6 +17241,26 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json(400, {"ok": False, "error": str(e)})
 
+        if path == "/api/desktop/guide-scale":
+            try:
+                raw_gs = str(req.get("guideScale") or "auto").strip().lower()
+                if raw_gs in ("", "auto"):
+                    norm_gs = "auto"
+                else:
+                    val_gs = max(0.40, min(1.25, float(raw_gs)))
+                    norm_gs = "%.2f" % val_gs
+
+                def save_gs(d):
+                    u = d.get("ui") if isinstance(d.get("ui"), dict) else {}
+                    u["guideScale"] = norm_gs
+                    d["ui"] = u
+
+                update_user_config(save_gs)
+                _wake_native_overlay_host()
+                return self._json(200, {"ok": True, "guideScale": norm_gs})
+            except Exception as e:
+                return self._json(400, {"ok": False, "error": str(e)})
+
         if path == "/api/item/proton":
             iid = str(req.get("id") or "").strip()
             tool = str(req.get("tool") or "auto").strip() or "auto"
@@ -17494,6 +17517,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, OSError) as e:
                 return self._json(500, {"error": str(e)})
             _INPUT_SERVICE_BRIDGE.sync_config_now(force=True)
+            _wake_native_overlay_host()
             lib.get(force=True)
             return self._json(200, {"ok": True})
 

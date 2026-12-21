@@ -64,6 +64,7 @@
       developerMode: false,
       settingsStyle: "modern",
       uiScale: "auto",
+      guideScale: "auto",
       guideSide: "right",
       showDockEdit: false,
       showStorefrontDock: false,
@@ -367,6 +368,15 @@
       const parsedScale = Number(rawScale);
       merged.uiScale = (Number.isFinite(parsedScale) && parsedScale >= 0.5 && parsedScale <= 1.5)
         ? (Math.round(parsedScale * 100) / 100).toFixed(2)
+        : "auto";
+    }
+    const rawGuideScale = String(merged.guideScale ?? "auto").trim().toLowerCase();
+    if (rawGuideScale === "auto" || rawGuideScale === "") {
+      merged.guideScale = "auto";
+    } else {
+      const parsedGuideScale = Number(rawGuideScale);
+      merged.guideScale = (Number.isFinite(parsedGuideScale) && parsedGuideScale >= 0.4 && parsedGuideScale <= 1.25)
+        ? (Math.round(parsedGuideScale * 100) / 100).toFixed(2)
         : "auto";
     }
     merged.selectHoldExitMode = merged.selectHoldExitMode === "all" ? "all" : "apps";

@@ -2,7 +2,7 @@
 
 > **Read this file first in every chat.** Trust only the files in this repository — ignore assumptions from earlier chats.
 >
-> - **Current version in files**: `v0.7.33`
+> - **Current version in files**: `v0.7.34`
 > - **GitHub repository**: `LocalEClown/BuildSlateOS-rebuild`
 > - **Target machine**: HP ProDesk mini PC (Intel i5, 12 GB RAM, Intel integrated graphics) connected to a projector
 > - **Operating system**: Fedora KDE (Wayland, KWin)
