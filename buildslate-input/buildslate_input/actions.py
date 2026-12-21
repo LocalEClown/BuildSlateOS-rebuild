@@ -39,6 +39,7 @@ class ActionEngine:
         self.states: Dict[str, DeviceInputState] = {}
         self._last_guide_down_ts: float = 0.0
         self._last_guide_up_ts: float = 0.0
+        self._last_guide_tap_ts: float = 0.0
 
     def update_config(self, config: Dict[str, Any]) -> None:
         self._cfg = dict(config)
@@ -274,6 +275,11 @@ class ActionEngine:
                 ev_up["raw_code"] = int(raw_code)
             out.append(ev_up)
             if not hb.long_fired and not hb.suppressed and not hb.used_in_chord:
+                if action == "guide":
+                    tap_debounce_s = max(0.45, float(self._cfg.get("guide_debounce_ms", 450)) / 1000.0)
+                    if (ts - self._last_guide_tap_ts) < tap_debounce_s:
+                        return out
+                    self._last_guide_tap_ts = ts
                 out.append({
                     "type": "tap",
                     "device_id": st.device_id,

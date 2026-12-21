@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.26 — Native Linux Desktop Environment Session Entrypoint
+# BuildSlateDE v0.7.27 — Native Linux Desktop Environment Session Entrypoint
 # Invoked by SDDM / GDM / LightDM / Greetd via /usr/share/wayland-sessions/buildslate-de.desktop
 # or /usr/share/xsessions/buildslate-de-x11.desktop, or directly from a TTY.
 
@@ -45,8 +45,8 @@ export XDG_SESSION_DESKTOP="buildslate-de"
 export DESKTOP_SESSION="buildslate-de"
 export BUILDSLATE_DE_SESSION="1"
 export COUCH_DE_SESSION="1"
-export BUILDSLATE_DE_VERSION="0.7.26"
-export COUCH_DE_VERSION="0.7.26"
+export BUILDSLATE_DE_VERSION="0.7.27"
+export COUCH_DE_VERSION="0.7.27"
 
 # Prevent WebKitGTK DMA-BUF renderer crash/blank screen on Fedora Wayland & X11
 if [[ "${BUILDSLATE_DE_WEBKIT_DMABUF:-0}" != "1" && "${COUCH_DE_WEBKIT_DMABUF:-0}" != "1" ]]; then
@@ -143,7 +143,7 @@ for comp in kwin_wayland labwc cage gamescope; do
 done
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  echo "BuildSlateDE v0.7.26 Pre-Flight Check"
+  echo "BuildSlateDE v0.7.27 Pre-Flight Check"
   echo "  APP_DIR           : ${APP_DIR:-MISSING}"
   echo "  INNER_BIN         : ${INNER_BIN:-MISSING}"
   echo "  PREFERRED_COMP    : $PREFERRED_COMPOSITOR"
@@ -155,7 +155,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
 fi
 
 log_msg "=========================================="
-log_msg "BuildSlateDE v0.7.26 session starting (mode=$MODE, user=${USER:-$(id -un)}, vtnr=${XDG_VTNR:-none}, dbus=${DBUS_SESSION_BUS_ADDRESS:-unset})"
+log_msg "BuildSlateDE v0.7.27 session starting (mode=$MODE, user=${USER:-$(id -un)}, vtnr=${XDG_VTNR:-none}, dbus=${DBUS_SESSION_BUS_ADDRESS:-unset})"
 
 if [[ -z "$APP_DIR" ]]; then
   log_msg "FATAL: launcher.py not found in /opt/buildslate-de or ~/.local/share/buildslate-de"

@@ -72,6 +72,8 @@ _IGNORED_NAME_TOKENS = (
     "touchpad",
     "buildslate input virtual mouse",
     "buildslatede input bridge",
+    "steam virtual gamepad",
+    "valve software steam virtual gamepad",
     "ydotool",
     "power button",
     "sleep button",
@@ -430,7 +432,7 @@ class EvdevManager:
                 return events, False
 
     def _set_device_grab(self, dev: EvdevDevice, want_grab: bool) -> bool:
-        if dev.role != "gamepad":
+        if dev.role not in ("gamepad", "guide_companion"):
             return False
         if dev.grabbed == want_grab:
             return True
@@ -444,10 +446,10 @@ class EvdevManager:
             return False
 
     def set_grab_all(self, want_grab: bool) -> int:
-        """Grab or ungrab all open primary gamepads (never grabs keyboards or mice)."""
+        """Grab or ungrab all open gamepads and controller Guide-companion siblings (never typing keyboards or mice)."""
         changed = 0
         for dev in list(self.by_fd.values()):
-            if dev.role == "gamepad" and dev.grabbed != want_grab:
+            if dev.role in ("gamepad", "guide_companion") and dev.grabbed != want_grab:
                 if self._set_device_grab(dev, want_grab):
                     changed += 1
         return changed

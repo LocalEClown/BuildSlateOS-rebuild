@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.26"
+VERSION = "0.7.27"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -6005,17 +6005,18 @@ def _start_steam_silent_background():
     if not base:
         return False
     try:
+        senv = _clean_steam_env()
         if not steam_running():
-            subprocess.Popen(base + ["-silent"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+            subprocess.Popen(base + ["-silent", "-nofriendsui", "-no-browser"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True, env=senv)
             threading.Thread(target=_suppress_steam_windows_briefly, args=(10.0,), daemon=True).start()
             return True
         if not _has_active_launch_session():
-            subprocess.Popen(base + ["-silent", "-shutdown"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+            subprocess.Popen(base + ["-silent", "-shutdown"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True, env=senv)
             for _ in range(16):
                 if not steam_running():
                     break
                 time.sleep(0.3)
-            subprocess.Popen(base + ["-silent"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
+            subprocess.Popen(base + ["-silent", "-nofriendsui", "-no-browser"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True, env=senv)
             threading.Thread(target=_suppress_steam_windows_briefly, args=(12.0,), daemon=True).start()
         return True
     except Exception as e:
@@ -6997,6 +6998,10 @@ def _apply_steam_silent_config(root=None):
             orig = txt
             txt = re.sub(r'("StartupMode"\s*)"1"', r'\1"0"', txt, flags=re.I)
             txt = re.sub(r'("BigPictureInForeground"\s*)"1"', r'\1"0"', txt, flags=re.I)
+            if re.search(r'"GuideButtonFocusSteam"\s*"[^"]*"', txt, re.I):
+                txt = re.sub(r'("GuideButtonFocusSteam"\s*)"[^"]*"', r'\1"0"', txt, flags=re.I)
+            elif fp.endswith("localconfig.vdf") and re.search(r'"UserLocalConfigStore"\s*\{', txt, re.I):
+                txt = re.sub(r'("UserLocalConfigStore"\s*\{)', r'\1\n\t"GuideButtonFocusSteam"\t\t"0"', txt, count=1, flags=re.I)
             if re.search(r'"StartMinimized"\s*"[^"]*"', txt, re.I):
                 txt = re.sub(r'("StartMinimized"\s*)"[^"]*"', r'\1"1"', txt, flags=re.I)
             elif re.search(r'"Steam"\s*\{', txt, re.I):
@@ -12365,13 +12370,50 @@ def _minimize_steam_windows():
             "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
             "  if (blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) continue;\n"
             "  if (/steam_app_\\d+/.test(rcls + ' ' + rnam)) continue;\n"
-            "  var isAux = (rcls === 'steam' || rcls === 'steamwebhelper' || rnam === 'steam' || rnam === 'steamwebhelper' || cap === 'steam' || cap.indexOf('big picture') !== -1 || cap.indexOf('launching ') === 0 || cap.indexOf('opening ') === 0 || cap.indexOf('preparing to launch') === 0 || cap === 'friends list' || cap === 'special offers');\n"
-            "  if (isAux) { w.minimized = true; }\n"
+            "  var isBp = (cap.indexOf('big picture') !== -1 || ((rcls === 'steamwebhelper' || rnam === 'steamwebhelper') && w.fullScreen));\n"
+            "  var isAux = (rcls === 'steam' || rcls === 'steamwebhelper' || rnam === 'steam' || rnam === 'steamwebhelper' || cap === 'steam' || cap.indexOf('launching ') === 0 || cap.indexOf('opening ') === 0 || cap.indexOf('preparing to launch') === 0 || cap === 'friends list' || cap === 'special offers');\n"
+            "  if (isBp) { try { w.closeWindow(); } catch (e) { w.minimized = true; } }\n"
+            "  else if (isAux) { w.minimized = true; }\n"
             "}\n"
         )
         return _kwin_run_script(js_min_steam)
     except Exception:
         return False
+
+
+_LAST_STEAM_BP_SUPPRESS_TS = 0.0
+
+
+def _suppress_steam_bigpicture_burst():
+    """If background Steam tries to wake Big Picture on a Guide press (e.g. via raw hidraw), immediately close it."""
+    global _LAST_STEAM_BP_SUPPRESS_TS
+    if DRY_LAUNCH or not steam_running():
+        return
+    now = time.monotonic()
+    if (now - _LAST_STEAM_BP_SUPPRESS_TS) < 1.2:
+        return
+    _LAST_STEAM_BP_SUPPRESS_TS = now
+    base = steam_argv()
+
+    def _worker():
+        for idx, delay in enumerate((0.12, 0.55, 1.25)):
+            time.sleep(delay)
+            try:
+                if idx in (0, 1) and base and steam_running():
+                    subprocess.Popen(
+                        base + ["-silent", "steam://close/bigpicture"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        close_fds=True,
+                        start_new_session=True,
+                        env=_clean_steam_env(),
+                    )
+                _minimize_steam_windows()
+            except Exception:
+                pass
+
+    threading.Thread(target=_worker, daemon=True, name="suppress-steam-bp").start()
 
 
 def _capture_foreground_before_guide():
@@ -14489,8 +14531,9 @@ class _InputServiceBridge:
 
         if etype == "tap" and ev.get("action") == "guide":
             self._record_last_event("tap", "tap:guide")
-            # Authoritative backend Guide handling (works over launcher menus & fullscreen apps/games without duplicate debounce)
-            _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.0)
+            # Authoritative backend Guide handling with 450ms debounce so consumer-control/virtual-pad/focus
+            # glitches can never immediately close Quick Guide right after it opens.
+            _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.45)
             return
 
         if etype == "long_press" and ev.get("action") == "select":
@@ -14752,6 +14795,8 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
         return next_open, False
 
     focused_game = False
+    if steam_running():
+        _suppress_steam_bigpicture_burst()
     if next_open:
         if use_native_layer:
             # Capture the currently active app/game window WITHOUT touching or raising the Home launcher!
@@ -17266,6 +17311,12 @@ class Handler(BaseHTTPRequestHandler):
             lease = req.get("leaseSeconds")
             reason = str(req.get("reason") or "api-request").strip()[:80]
             if owner == "launcher":
+                # Never let passive window focus/visibility blips steal ownership away from an active Quick Guide!
+                with _active_lock:
+                    guide_now = bool(_BRIDGE_STATE.get("guideOpen"))
+                snap_now = _INPUT_SERVICE_BRIDGE.state_snapshot()
+                if reason in ("window-focus", "visibilitychange", "focus") and (guide_now or snap_now.get("owner") == "guide_bar"):
+                    return self._json(200, {"ok": True, "owner": snap_now.get("owner") or "guide_bar", "forwarded": False, "ignored": "guide_open", "state": snap_now})
                 sent = _INPUT_SERVICE_BRIDGE.reset_home_owner(reason=reason)
             else:
                 sent = _INPUT_SERVICE_BRIDGE.set_owner(owner, lease_seconds=lease, reason=reason)

@@ -146,6 +146,8 @@ class OwnershipManager:
             return bool(self._cfg.get("grab_in_mouse_mode", True))
         if self.owner == "launcher" and self.game_running:
             return bool(self._cfg.get("grab_in_launcher_with_game", True))
+        if self.owner == "launcher" and self.owner_client_id is not None:
+            return bool(self._cfg.get("grab_in_launcher", True))
         return False
 
     def snapshot(self, now: Optional[float] = None) -> OwnerSnapshot:

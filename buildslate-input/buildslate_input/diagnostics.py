@@ -157,7 +157,7 @@ def inspect_steam_guide_stealing() -> Dict[str, Any]:
             "title": "Steam Input & Guide Button",
             "status": "ok",
             "summary": "Steam is running, and 'Guide button focuses Steam' is turned off in your Steam config.",
-            "fix": "If Steam still steals Guide chords in games, check Steam -> Settings -> Controller -> Guide Button Chord Layout.",
+            "fix": "If Steam still launches Big Picture via raw hidraw, open Steam -> Settings -> Controller -> Test Device Inputs -> Setup Device Inputs and SKIP the Guide button.",
             "steamRunning": True,
             "canAutoFix": False,
             "files": focus_disabled_files,
@@ -176,13 +176,13 @@ def inspect_steam_guide_stealing() -> Dict[str, Any]:
 
 
 def fix_steam_guide_focus() -> Tuple[bool, str]:
-    """Safely disable GuideButtonFocusSteam in localconfig.vdf when Steam is closed."""
+    """Safely disable GuideButtonFocusSteam and BigPictureInForeground in localconfig.vdf when Steam is closed."""
     if is_steam_running():
         return (
             False,
             "Steam is currently running and would overwrite this setting when it exits. "
-            "Either close Steam first and click Fix again, or open Steam -> Settings -> Controller "
-            "and turn OFF 'Guide button focuses Steam'.",
+            "Either close Steam first and click Fix again, or open Steam -> Settings -> Controller, "
+            "turn OFF 'Guide button focuses Steam', and skip Guide under Setup Device Inputs.",
         )
     configs = find_steam_localconfigs()
     if not configs:
@@ -196,22 +196,23 @@ def fix_steam_guide_focus() -> Tuple[bool, str]:
             if not backup.exists():
                 shutil.copy2(fp, backup)
 
-            if re.search(r'"GuideButtonFocusSteam"\s+"[^"]+"', text, re.IGNORECASE):
+            new_text = text
+            if re.search(r'"GuideButtonFocusSteam"\s+"[^"]+"', new_text, re.IGNORECASE):
                 new_text = re.sub(
                     r'("GuideButtonFocusSteam"\s+)"[^"]+"',
                     r'\g<1>"0"',
-                    text,
+                    new_text,
                     flags=re.IGNORECASE,
                 )
-            elif re.search(r'"UserLocalConfigStore"\s*\{', text):
+            elif re.search(r'"UserLocalConfigStore"\s*\{', new_text):
                 new_text = re.sub(
                     r'("UserLocalConfigStore"\s*\{)',
                     '\\1\n\t"GuideButtonFocusSteam"\t\t"0"',
-                    text,
+                    new_text,
                     count=1,
                 )
-            else:
-                continue
+            new_text = re.sub(r'("BigPictureInForeground"\s+)"1"', r'\g<1>"0"', new_text, flags=re.IGNORECASE)
+            new_text = re.sub(r'("StartupMode"\s+)"1"', r'\g<1>"0"', new_text, flags=re.IGNORECASE)
 
             if new_text != text:
                 fp.write_text(new_text, encoding="utf-8")
@@ -221,7 +222,7 @@ def fix_steam_guide_focus() -> Tuple[bool, str]:
 
     if updated == 0:
         return True, "Steam was already configured not to steal the Guide button."
-    return True, f"Updated {updated} Steam profile(s) to disable 'Guide button focuses Steam' (backups saved alongside localconfig.vdf)."
+    return True, f"Updated {updated} Steam profile(s) to disable 'Guide button focuses Steam' and Big Picture foregrounding (backups saved)."
 
 
 def run_self_check(sock_override: Optional[Path] = None) -> Dict[str, Any]:

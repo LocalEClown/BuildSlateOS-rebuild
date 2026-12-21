@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.26 — Inner Desktop Session Runner
+# BuildSlateDE v0.7.27 — Inner Desktop Session Runner
 # Executed INSIDE the running Wayland or X11 compositor once WAYLAND_DISPLAY / DISPLAY is live.
 # Includes a 15-second post-update startup watchdog that offers to start the previous version
 # automatically if an update crashes or hangs on startup.

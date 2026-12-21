@@ -1,7 +1,7 @@
-COUCH DE v0.7.26  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.27  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.26-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.27-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,11 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.27 — FIX QUICK GUIDE IMMEDIATE-CLOSE & BACKGROUND STEAM BIG PICTURE HIJACK
+- Fixed Quick Guide Immediately Closing After Opening (Even on Home): stopped browser `XF86HomePage` / `BrowserHome` keydown from double-toggling against `buildslate-input`'s `tap:guide` release event, added 450ms cross-device Guide tap debounce in both `buildslate-input` and `launcher.py`, routed native-layer Guide toggles cleanly through backend debounce, and blocked passive Home window `focus`/`visibilitychange` events from stealing ownership away from an active Quick Guide.
+- Stopped Background Steam Big Picture Launches on Guide Press: ignored `Steam Virtual Gamepad` clones in `buildslate-input`, extended fail-safe `EVIOCGRAB` to active launcher ownership and controller Consumer-Control Guide siblings (still releasing immediately on game launch, disconnect, or emergency chord), upgraded Steam silent background launch/VDF patching (`GuideButtonFocusSteam=0`, `BigPictureInForeground=0`), and added automatic `steam://close/bigpicture` + KWin Big Picture close suppression whenever background Steam reacts to raw `hidraw` Guide presses.
+- Live `buildslate-input` Reload on In-App Updates: `install-de.sh` now restarts an already-running `buildslate-input.service` after updating so input-service fixes take effect immediately without a reboot.
 
 NEW IN v0.7.26 — FLICKER-FREE DOCKED QUICK GUIDE OVERLAY & CRISP SCALING
 - Docked Side-Panel Wayland Layer Surface: converted the Quick Guide Wayland overlay from a full-screen transparent 4-edge WebView into an explicit-width opaque side-panel docked to the user's chosen Guide side (`right` or `left`), leaving the live game/app completely untouched on the rest of the screen.

@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.26 application runtime */
+/* Main BuildSlateDE v0.7.27 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7387,7 +7387,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.26";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.27";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7416,7 +7416,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.26";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.27";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8606,12 +8606,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.26"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.26"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.27"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.27"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.26";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.27";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8626,7 +8626,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.26"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.27"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9067,7 +9067,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.26");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.27");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -11428,6 +11428,15 @@
   function toggleGuide() {
     const nowMs = Date.now();
     if (nowMs - lastGuideToggleAt < GUIDE_TOGGLE_DEBOUNCE_MS) return;
+    if (!IS_GUIDE_OVERLAY_ONLY && inputServiceState.nativeGuideLayer && window.LIBRARY && window.LIBRARY.live) {
+      lastGuideToggleAt = nowMs;
+      fetch("/api/system/guide-toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resumeGame: true }),
+      }).catch(() => {});
+      return;
+    }
     if (guideOpen) closeGuide();
     else openGuide();
   }
@@ -15537,12 +15546,19 @@
       cancelOskShortcutListening(true);
       return;
     }
+    if (!oskListenKey && (e.key === "XF86HomePage" || e.key === "BrowserHome")) {
+      e.preventDefault();
+      // When buildslate-input is active, it owns hardware Guide/Consumer-Control events exclusively.
+      // Handling keydown here too would open Guide on press and immediately close it on tap:guide release!
+      if (!isInputServiceActive()) {
+        toggleGuide();
+      }
+      return;
+    }
     if (!oskListenKey && (
       (e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "g")
       || (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "g")
       || (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "Home")
-      || e.key === "XF86HomePage"
-      || e.key === "BrowserHome"
     )) {
       e.preventDefault();
       toggleGuide();
@@ -17586,7 +17602,8 @@
       if (!(IS_GUIDE_OVERLAY_ONLY && isInputServiceActive())) {
         syncLiveGuideNow();
       }
-      if (!IS_GUIDE_OVERLAY_ONLY && !launchedSession && !guideOpen) {
+      const guideActiveNow = Boolean(guideOpen || inputServiceState.guideOpen || inputServiceState.owner === "guide_bar");
+      if (!IS_GUIDE_OVERLAY_ONLY && !launchedSession && !guideActiveNow) {
         syncInputServiceOwner("launcher", "window-focus");
       }
       wakeInputLoop("window-focus");
@@ -17602,7 +17619,8 @@
         }
         syncModalBackdropPerfState();
         syncS2AnimPreview(false);
-        if (!IS_GUIDE_OVERLAY_ONLY && !launchedSession && !guideOpen) {
+        const guideActiveNow = Boolean(guideOpen || inputServiceState.guideOpen || inputServiceState.owner === "guide_bar");
+        if (!IS_GUIDE_OVERLAY_ONLY && !launchedSession && !guideActiveNow) {
           syncInputServiceOwner("launcher", "visibilitychange");
         }
         wakeInputLoop("visibilitychange");

@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict
 
-VERSION = "0.7.26"
+VERSION = "0.7.27"
 PROTOCOL_VERSION = 1
 
 DEFAULT_INPUT_CONFIG: Dict[str, Any] = {
@@ -18,7 +18,7 @@ DEFAULT_INPUT_CONFIG: Dict[str, Any] = {
     "deadzone": 0.18,
     "scroll_deadzone": 0.35,
     "scroll_interval_ms": 85,
-    "guide_debounce_ms": 350,
+    "guide_debounce_ms": 450,
     "hold_times_ms": {
         "default": 600,
         "select": 2500,
@@ -36,6 +36,7 @@ DEFAULT_INPUT_CONFIG: Dict[str, Any] = {
     "emergency_ungrab_hold_ms": 1500,
     "grab_in_guide": True,
     "grab_in_mouse_mode": True,
+    "grab_in_launcher": True,
     "grab_in_launcher_with_game": True,
     "owner_lease_seconds": 15.0,
 }
