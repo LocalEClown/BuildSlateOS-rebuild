@@ -2341,9 +2341,14 @@ body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#osk-modal
 body.guide-overlay-only .guide-overlay,
 body.guide-overlay-only .guide-overlay.hidden {
   display: flex !important;
+  position: fixed !important;
   inset: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
+  top: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: auto !important;
+  height: auto !important;
   background: var(--panel) !important;
   transition: none !important;
 }
@@ -2352,6 +2357,7 @@ body.guide-overlay-only .guide-drawer {
   max-width: 100% !important;
   min-width: 0 !important;
   height: 100% !important;
+  flex: 1 1 auto !important;
   background: var(--panel) !important;
   box-shadow: inset 2px 0 24px color-mix(in srgb, var(--accent2) 14%, transparent) !important;
   transform: none !important;

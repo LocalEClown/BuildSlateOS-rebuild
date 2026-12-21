@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.32 application runtime */
+/* Main BuildSlateDE v0.7.33 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -594,26 +594,94 @@
     }
   }
 
-  function computeUiScaleValue() {
-    if (IS_GUIDE_OVERLAY_ONLY) {
-      return 1;
-    }
-    const modeStr = String((ui && ui.uiScale) ?? "auto").trim().toLowerCase();
+  let guideOverlayMetrics = { screenW: 0, screenH: 0, scale: 0, drawerWidthPx: 0 };
+  let lastReportedShellMetricsSig = "";
+  let shellMetricsReportTimer = null;
+
+  function computeScaleFromViewport(wRaw, hRaw, modeRaw) {
+    const modeStr = String(modeRaw ?? "auto").trim().toLowerCase();
     if (modeStr !== "auto" && modeStr !== "") {
       const parsed = Number(modeStr);
       if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 1.5) {
         return Math.round(parsed * 100) / 100;
       }
     }
-    const w = Math.max(320, Number(window.innerWidth) || 1920);
-    const h = Math.max(240, Number(window.innerHeight) || 1080);
+    const w = Math.max(320, Number(wRaw) || 1920);
+    const h = Math.max(240, Number(hRaw) || 1080);
     const ratio = Math.min(w / 1920, h / 1080);
     const clamped = Math.max(0.55, Math.min(0.95, 0.45 + 0.4 * ratio));
     return Math.round(clamped * 100) / 100;
   }
 
+  function computeUiScaleValue() {
+    if (IS_GUIDE_OVERLAY_ONLY) {
+      const gmScale = Number(guideOverlayMetrics.scale);
+      const modeStr = String((ui && ui.uiScale) ?? "auto").trim().toLowerCase();
+      if (modeStr !== "auto" && modeStr !== "") {
+        const parsed = Number(modeStr);
+        if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 1.5) {
+          return Math.round(parsed * 100) / 100;
+        }
+      }
+      if (Number.isFinite(gmScale) && gmScale >= 0.5 && gmScale <= 1.5) {
+        return Math.round(gmScale * 100) / 100;
+      }
+      if (guideOverlayMetrics.screenW >= 320 && guideOverlayMetrics.screenH >= 240) {
+        return computeScaleFromViewport(guideOverlayMetrics.screenW, guideOverlayMetrics.screenH, modeStr);
+      }
+      return 0.85;
+    }
+    return computeScaleFromViewport(window.innerWidth, window.innerHeight, ui && ui.uiScale);
+  }
+
   let activeUiScale = 0.85;
   let lastAppliedZoom = "";
+
+  function reportShellMetrics(scaleVal) {
+    if (IS_GUIDE_OVERLAY_ONLY || !(window.LIBRARY && window.LIBRARY.live)) return;
+    const sw = Math.max(320, Math.round(Number(window.innerWidth) || 1920));
+    const sh = Math.max(240, Math.round(Number(window.innerHeight) || 1080));
+    const sc = Math.round(Number(scaleVal || activeUiScale || 0.85) * 100) / 100;
+    const dw = Math.max(280, Math.min(Math.round(490 * sc), Math.round(sw * 0.92)));
+    const sig = `${sw}x${sh}@${sc}:${dw}`;
+    if (sig === lastReportedShellMetricsSig) return;
+    lastReportedShellMetricsSig = sig;
+    clearTimeout(shellMetricsReportTimer);
+    shellMetricsReportTimer = setTimeout(() => {
+      fetch("/api/desktop/shell-metrics", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ screenW: sw, screenH: sh, scale: sc, drawerWidthPx: dw }),
+      }).catch(() => {});
+    }, 60);
+  }
+
+  function applyGuideOverlayMetricsPayload(m) {
+    if (!IS_GUIDE_OVERLAY_ONLY || !m || typeof m !== "object") return false;
+    const sw = Number(m.screenW) || 0;
+    const sh = Number(m.screenH) || 0;
+    const sc = Number(m.scale) || 0;
+    const dw = Number(m.drawerWidthPx) || 0;
+    let changed = false;
+    if (sw >= 320 && sw !== guideOverlayMetrics.screenW) {
+      guideOverlayMetrics.screenW = Math.round(sw);
+      changed = true;
+    }
+    if (sh >= 240 && sh !== guideOverlayMetrics.screenH) {
+      guideOverlayMetrics.screenH = Math.round(sh);
+      changed = true;
+    }
+    if (sc >= 0.5 && sc <= 1.5 && Math.round(sc * 100) / 100 !== guideOverlayMetrics.scale) {
+      guideOverlayMetrics.scale = Math.round(sc * 100) / 100;
+      changed = true;
+    }
+    if (dw >= 280 && dw !== guideOverlayMetrics.drawerWidthPx) {
+      guideOverlayMetrics.drawerWidthPx = Math.round(dw);
+      changed = true;
+    }
+    if (changed) applyStyles();
+    return changed;
+  }
 
   function computeEffectiveGlassBlurPx() {
     if (document.body && document.body.classList.contains("modal-backdrop-open")) return 0;
@@ -654,10 +722,13 @@
     const root = document.documentElement;
     activeUiScale = computeUiScaleValue();
     root.style.setProperty("--ui-scale", String(activeUiScale));
-    const nextZoom = IS_GUIDE_OVERLAY_ONLY ? "" : String(activeUiScale);
+    const nextZoom = String(activeUiScale);
     if (nextZoom !== lastAppliedZoom) {
       lastAppliedZoom = nextZoom;
       root.style.zoom = nextZoom;
+    }
+    if (!IS_GUIDE_OVERLAY_ONLY) {
+      reportShellMetrics(activeUiScale);
     }
     root.dataset.theme = ui.theme || "dark";
     root.style.setProperty("--accent", ui.accentColor || "#6ee7ff");
@@ -6864,6 +6935,9 @@
 
   function handleLaunchStatusPayload(data) {
     if (!data || typeof data !== "object") return;
+    if (IS_GUIDE_OVERLAY_ONLY && data.shellMetrics && typeof data.shellMetrics === "object") {
+      applyGuideOverlayMetricsPayload(data.shellMetrics);
+    }
     lastCanExitFocused = Boolean(data.canExitFocused);
     const mSeq = Number(data.mouseModeSeq) || 0;
     if (!mouseSeqBaselineReady) {
@@ -7387,7 +7461,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.32";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.33";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7416,7 +7490,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.32";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.33";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8606,12 +8680,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.32"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.32"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.33"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.33"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.32";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.33";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8626,7 +8700,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.32"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.33"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9067,7 +9141,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.32");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.33");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10844,7 +10918,7 @@
     const u = getSettingsUpdateUi();
     const verEl = $("#guide-update-ver");
     if (verEl) {
-      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.32").replace(/^v/i, "");
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.33").replace(/^v/i, "");
       verEl.textContent = `v${v}`;
     }
     const titleEl = $("#guide-update-title");
@@ -17766,12 +17840,16 @@
       splashActive = false;
       window.LauncherAudio.notifySplashFinished();
       document.body.classList.add("guide-overlay-only");
+      window.__applyGuideOverlayMetrics = (m) => {
+        applyGuideOverlayMetricsPayload(m);
+      };
       window.__onGuideLayerShown = () => {
         splashActive = false;
         serviceDown.clear();
         serviceButtonHeld.clear();
         serviceDiscreteDirDown.clear();
         for (const k of Object.keys(held)) delete held[k];
+        applyStyles();
         if (!guideOpen) {
           openGuide("main", { fromBackendSync: true });
         } else {
@@ -17799,6 +17877,7 @@
         }
       };
       openGuide("main", { fromBackendSync: true });
+      syncLiveGuideNow();
       if (!window.LIBRARY || !window.LIBRARY.live) {
         fetch("/api/library").then((r) => (r.ok ? r.json() : null)).then((libData) => {
           if (libData && typeof libData === "object") {
@@ -17809,6 +17888,7 @@
         }).catch(() => {});
       }
     } else {
+      reportShellMetrics(activeUiScale);
       renderAll();
       pollStorefrontInstallStatus();
       refreshSgdbKeyStatus();
@@ -17840,6 +17920,7 @@
           if (!IS_GUIDE_OVERLAY_ONLY) positionTracks();
         }, 80);
       } else if (!IS_GUIDE_OVERLAY_ONLY) {
+        reportShellMetrics(activeUiScale);
         positionTracks();
       }
     });

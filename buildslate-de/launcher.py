@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.32"
+VERSION = "0.7.33"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -88,6 +88,8 @@ _MOUSE_MODE_FORCE_SEQ = 0
 _GUIDE_LAST_TOGGLE_TS = 0.0
 _LAST_FOREGROUND_WIN = None
 _STEAMCMD_INSTALL_STATE = {"installing": False, "status": "", "error": ""}
+_SHELL_METRICS = {}
+_STEAM_MANGOHUD_ENV_ACTIVE = False
 FONTS_DIR = os.path.join(CONFIG_DIR, "fonts")
 SOUNDS_DIR = os.path.join(CONFIG_DIR, "sounds")
 LOG_FILE = os.path.join(CONFIG_DIR, "launcher.log")
@@ -6005,9 +6007,12 @@ def _start_steam_silent_background():
     if not base:
         return False
     try:
+        global _STEAM_MANGOHUD_ENV_ACTIVE
         senv = _clean_steam_env()
+        launch_argv = _mangohud_flatpak_steam_argv(base) + ["-silent", "-nofriendsui", "-no-browser"]
         if not steam_running():
-            subprocess.Popen(base + ["-silent", "-nofriendsui", "-no-browser"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True, env=senv)
+            subprocess.Popen(launch_argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True, env=senv)
+            _STEAM_MANGOHUD_ENV_ACTIVE = bool(senv.get("MANGOHUD") == "1")
             threading.Thread(target=_suppress_steam_windows_briefly, args=(10.0,), daemon=True).start()
             return True
         if not _has_active_launch_session():
@@ -6016,7 +6021,8 @@ def _start_steam_silent_background():
                 if not steam_running():
                     break
                 time.sleep(0.3)
-            subprocess.Popen(base + ["-silent", "-nofriendsui", "-no-browser"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True, env=senv)
+            subprocess.Popen(launch_argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True, env=senv)
+            _STEAM_MANGOHUD_ENV_ACTIVE = bool(senv.get("MANGOHUD") == "1")
             threading.Thread(target=_suppress_steam_windows_briefly, args=(12.0,), daemon=True).start()
         return True
     except Exception as e:
@@ -6923,12 +6929,114 @@ def steam_running():
     return False
 
 
+_MANGOHUD_BLACKLIST = "steam,steamwebhelper,steam-runtime-launcher-service,pressure-vessel-wrap,reaper,BuildSlateDE,buildslate-de-shell,buildslate-de-overlay,python3,kwin_wayland,plasmashell"
+
+
+def _mangohud_conf_path():
+    return os.path.join(_XDG_CONFIG_ROOT, "MangoHud", "MangoHud.conf")
+
+
+def _build_mangohud_options(phud=None, native_ls_hud=None):
+    ph = phud if isinstance(phud, dict) else ((load_config().get("ui") or {}).get("performanceHud") or {})
+    if not isinstance(ph, dict):
+        ph = {}
+    if native_ls_hud is None:
+        native_ls_hud = bool(
+            _OVERLAY_HOST_PROC is not None
+            and _OVERLAY_HOST_PROC.poll() is None
+            and "layer-shell" in str(_OVERLAY_HOST_BACKEND or "")
+        )
+    mh_live_dir = _mangohud_live_dir()
+    try:
+        os.makedirs(mh_live_dir, exist_ok=True)
+    except OSError:
+        pass
+    pos_map = {
+        "top-left": "top-left",
+        "top-center": "top-center",
+        "top-right": "top-right",
+        "bottom-left": "bottom-left",
+        "bottom-center": "bottom-center",
+        "bottom-right": "bottom-right",
+    }
+    lvl_map = {"fps": "1", "minimal": "1", "compact": "2", "detailed": "3"}
+    mh_pos = pos_map.get(str(ph.get("position") or "top-right"), "top-right")
+    mh_lvl = lvl_map.get(str(ph.get("level") or "compact"), "2")
+    hud_visible_via_mh = bool(ph.get("enabled", False)) and not native_ls_hud
+    lines = []
+    if hud_visible_via_mh:
+        lines.extend(["preset=" + mh_lvl, "position=" + mh_pos])
+    else:
+        lines.append("no_display")
+    lines.extend([
+        "output_folder=" + mh_live_dir,
+        "log_interval=250",
+        "autostart_log=1",
+        "log_duration=0",
+        "blacklist=" + _MANGOHUD_BLACKLIST,
+    ])
+    return lines, ",".join(lines), mh_live_dir
+
+
+def _sync_mangohud_config_files(ui_cfg=None, native_ls_hud=None):
+    try:
+        cfg_ui = ui_cfg if isinstance(ui_cfg, dict) else (load_config().get("ui") or {})
+        ph = cfg_ui.get("performanceHud") if isinstance(cfg_ui.get("performanceHud"), dict) else {}
+        lines, mh_cfg_str, mh_live_dir = _build_mangohud_options(ph, native_ls_hud=native_ls_hud)
+        if ph.get("mangohud", True) is False:
+            content = "no_display\nblacklist=%s\n" % _MANGOHUD_BLACKLIST
+        else:
+            content = "\n".join(lines) + "\n"
+        targets = [_mangohud_conf_path()]
+        fp_steam_dir = os.path.join(HOME, ".var", "app", "com.valvesoftware.Steam")
+        if os.path.isdir(fp_steam_dir):
+            targets.append(os.path.join(fp_steam_dir, "config", "MangoHud", "MangoHud.conf"))
+        for fp in targets:
+            try:
+                os.makedirs(os.path.dirname(fp), exist_ok=True)
+                with open(fp, "w", encoding="utf-8") as mhf:
+                    mhf.write(content)
+            except OSError:
+                pass
+        return mh_cfg_str, mh_live_dir
+    except Exception:
+        return "", _mangohud_live_dir()
+
+
+def _mangohud_flatpak_steam_argv(base_argv):
+    if not base_argv or len(base_argv) < 3 or os.path.basename(str(base_argv[0])).lower() != "flatpak" or str(base_argv[1]) != "run":
+        return list(base_argv or [])
+    try:
+        ph = ((load_config().get("ui") or {}).get("performanceHud") or {})
+        if isinstance(ph, dict) and ph.get("mangohud", True) is False:
+            return list(base_argv)
+    except Exception:
+        pass
+    mh_live_dir = _mangohud_live_dir()
+    conf_fp = _mangohud_conf_path()
+    extra = [
+        "--filesystem=%s:create" % mh_live_dir,
+        "--env=MANGOHUD=1",
+        "--env=MANGOHUD_CONFIGFILE=" + conf_fp,
+    ]
+    return list(base_argv[:2]) + extra + list(base_argv[2:])
+
+
 def _clean_steam_env():
     env = dict(os.environ)
     for k in ("SteamTenfoot", "STEAM_GAMEPADUI", "STEAM_TENFOOT", "SteamGamepadUI"):
         env.pop(k, None)
     env["SteamTenfoot"] = "0"
     env["STEAM_GAMEPADUI"] = "0"
+    try:
+        ui_cfg = (load_config().get("ui") or {})
+        ph = ui_cfg.get("performanceHud") if isinstance(ui_cfg.get("performanceHud"), dict) else {}
+        if ph.get("mangohud", True) is not False:
+            _sync_mangohud_config_files(ui_cfg)
+            env["MANGOHUD"] = "1"
+            env["MANGOHUD_CONFIGFILE"] = _mangohud_conf_path()
+    except Exception:
+        pass
     return env
 
 
@@ -7031,17 +7139,49 @@ def _apply_steam_silent_config(root=None):
     return True, msg, patched_files
 
 
+def _steam_process_has_mangohud():
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open("/proc/%s/comm" % pid, "r", encoding="utf-8", errors="ignore") as f:
+                    if f.read().strip().lower() != "steam":
+                        continue
+                with open("/proc/%s/environ" % pid, "rb") as f:
+                    raw = f.read()
+                if b"MANGOHUD=1\x00" in raw or b"\x00MANGOHUD=1\x00" in raw:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
 def start_steam_silent():
+    global _STEAM_MANGOHUD_ENV_ACTIVE
     base = steam_argv()
-    if not base or steam_running():
+    if not base:
+        return
+    if steam_running():
+        try:
+            ph = ((load_config().get("ui") or {}).get("performanceHud") or {})
+            if (not isinstance(ph, dict) or ph.get("mangohud", True) is not False) and not _has_active_launch_session() and not _steam_process_has_mangohud():
+                _start_steam_silent_background()
+        except Exception:
+            pass
         return
     log("Starting Steam silently in the background (no Big Picture)")
+    senv = _clean_steam_env()
+    _STEAM_MANGOHUD_ENV_ACTIVE = bool(senv.get("MANGOHUD") == "1")
+    launch_argv = _mangohud_flatpak_steam_argv(base) + ["-silent", "-nofriendsui", "-no-browser"]
     subprocess.Popen(
-        base + ["-silent", "-nofriendsui", "-no-browser"],
+        launch_argv,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
-        env=_clean_steam_env(),
+        env=senv,
     )
     threading.Thread(target=_suppress_steam_windows_for_install, args=(18.0,), daemon=True).start()
 
@@ -7852,62 +7992,101 @@ def _cleanup_mangohud_live_logs(max_age_s=0.0):
         pass
 
 
+_MH_IGNORE_PREFIXES = ("steamwebhelper", "steam.", "steam_", "buildslate", "xdg-", "zenity", "pressure-vessel", "reaper")
+
+
+def _parse_mangohud_csv_sample(fp):
+    """Parse the latest valid FPS & frametime sample from a MangoHud CSV using its column header."""
+    with open(fp, "rb") as f:
+        head = f.read(1024).decode("utf-8", "ignore")
+        f.seek(0, os.SEEK_END)
+        sz = f.tell()
+        f.seek(max(0, sz - 1024), os.SEEK_SET)
+        tail = f.read().decode("utf-8", "ignore")
+
+    fps_idx = None
+    ft_idx = None
+    for ln in head.splitlines():
+        low = ln.strip().lower()
+        if not low:
+            continue
+        cols = [c.strip() for c in low.split(",")]
+        if "fps" in cols or "frametime" in cols:
+            if "fps" in cols:
+                fps_idx = cols.index("fps")
+            if "frametime" in cols:
+                ft_idx = cols.index("frametime")
+            break
+    if fps_idx is None:
+        fps_idx = 0
+    if ft_idx is None and fps_idx == 0:
+        ft_idx = 1
+
+    for ln in reversed(tail.splitlines()):
+        s = ln.strip()
+        if not s:
+            continue
+        low_s = s.lower()
+        if "fps" in low_s or "frametime" in low_s or "elapsed" in low_s:
+            continue
+        cols = [c.strip() for c in s.split(",")]
+        fps_v = None
+        ft_v = None
+        if fps_idx is not None and fps_idx < len(cols):
+            try:
+                cand_fps = float(cols[fps_idx])
+                if 0.5 <= cand_fps <= 2000.0:
+                    fps_v = cand_fps
+            except ValueError:
+                fps_v = None
+        if ft_idx is not None and ft_idx < len(cols):
+            try:
+                cand_ft = float(cols[ft_idx])
+                if 0.1 <= cand_ft <= 2000.0:
+                    ft_v = cand_ft
+            except ValueError:
+                ft_v = None
+        if fps_v is None and ft_v is not None and ft_v > 0:
+            fps_v = 1000.0 / ft_v
+        if fps_v is not None and 0.5 <= fps_v <= 2000.0:
+            return round(fps_v, 1), round(ft_v if ft_v is not None else (1000.0 / fps_v), 1)
+    return None, None
+
+
 def _read_live_fps_telemetry(running_now):
     """Read live FPS & frametime from MangoHud tmpfs CSV logs or gamescope stats when fresh."""
     now = time.time()
     if not running_now:
         _cleanup_mangohud_live_logs(max_age_s=6.0)
 
-    # 1. Check MangoHud tmpfs live CSV (written when games run under mangohud with autostart_log)
+    # 1. Check MangoHud tmpfs live CSV (written when games/apps run under mangohud with autostart_log)
     mh_dir = _mangohud_live_dir()
     if os.path.isdir(mh_dir):
-        newest_fp = ""
-        newest_mt = 0.0
+        candidates = []
         try:
             for fn in os.listdir(mh_dir):
-                if not fn.endswith(".csv") or fn.endswith("_summary.csv"):
+                low_fn = fn.lower()
+                if not low_fn.endswith(".csv") or low_fn.endswith("_summary.csv"):
+                    continue
+                if any(low_fn.startswith(pfx) for pfx in _MH_IGNORE_PREFIXES):
                     continue
                 fp = os.path.join(mh_dir, fn)
                 try:
                     mt = os.path.getmtime(fp)
-                    if mt > newest_mt and (now - mt) <= 3.0:
-                        newest_mt = mt
-                        newest_fp = fp
+                    if (now - mt) <= 4.5:
+                        candidates.append((mt, fp))
                 except OSError:
                     continue
         except OSError:
             pass
-        if newest_fp:
+        candidates.sort(reverse=True)
+        for _mt, fp in candidates:
             try:
-                with open(newest_fp, "rb") as f:
-                    f.seek(0, os.SEEK_END)
-                    sz = f.tell()
-                    f.seek(max(0, sz - 512), os.SEEK_SET)
-                    tail = f.read().decode("utf-8", "ignore")
-                for ln in reversed(tail.splitlines()):
-                    s = ln.strip()
-                    if not s or s[0].isalpha():
-                        continue
-                    cols = [c.strip() for c in s.split(",")]
-                    if cols:
-                        try:
-                            fps_v = float(cols[0])
-                        except ValueError:
-                            continue
-                        if 0.5 <= fps_v <= 2000.0:
-                            ft_v = None
-                            if len(cols) >= 2:
-                                try:
-                                    cand = float(cols[1])
-                                    if 0.1 <= cand <= 2000.0:
-                                        ft_v = round(cand, 1)
-                                except ValueError:
-                                    pass
-                            if ft_v is None:
-                                ft_v = round(1000.0 / fps_v, 1)
-                            return round(fps_v, 1), ft_v
+                fps_v, ft_v = _parse_mangohud_csv_sample(fp)
+                if fps_v is not None:
+                    return fps_v, ft_v
             except OSError:
-                pass
+                continue
 
     # 2. Check optional Gamescope stats file if configured
     for cand in (
@@ -15655,7 +15834,7 @@ def _run(argv, needs_steam, cwd=None, env=None, track_item_id=None, item_type="g
             time.sleep(1.2)
         full_env = dict(os.environ)
         full_env.update(env or {})
-        # Inject MangoHud FPS overlay into launched games & graphics apps (excluding Chromium/Firefox browsers)
+        # Inject MangoHud FPS telemetry/overlay into launched games & graphics apps (excluding Chromium/Firefox browsers)
         try:
             ui_cfg = (load_config().get("ui") or {})
             phud = ui_cfg.get("performanceHud") if isinstance(ui_cfg.get("performanceHud"), dict) else {}
@@ -15664,41 +15843,23 @@ def _run(argv, needs_steam, cwd=None, env=None, track_item_id=None, item_type="g
                 "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
                 "brave-browser", "microsoft-edge", "microsoft-edge-stable", "firefox",
             ) or any(str(a).startswith("--app=") for a in (argv or []))
-            if not is_browser_cmd and phud.get("enabled") and phud.get("mangohud", True) is not False:
-                pos_map = {
-                    "top-left": "top-left",
-                    "top-center": "top-center",
-                    "top-right": "top-right",
-                    "bottom-left": "bottom-left",
-                    "bottom-center": "bottom-center",
-                    "bottom-right": "bottom-right",
-                }
-                lvl_map = {"fps": "1", "minimal": "1", "compact": "2", "detailed": "3"}
-                mh_pos = pos_map.get(str(phud.get("position") or "top-right"), "top-right")
-                mh_lvl = lvl_map.get(str(phud.get("level") or "compact"), "2")
-                native_ls_hud = bool(
-                    _OVERLAY_HOST_PROC is not None
-                    and _OVERLAY_HOST_PROC.poll() is None
-                    and "layer-shell" in str(_OVERLAY_HOST_BACKEND or "")
-                )
-                if native_ls_hud:
-                    mh_live_dir = _mangohud_live_dir()
-                    try:
-                        os.makedirs(mh_live_dir, exist_ok=True)
-                    except OSError:
-                        pass
-                    _cleanup_mangohud_live_logs(max_age_s=0.0)
-                    # Feed live Vulkan/OpenGL/Proton FPS directly into BuildSlateDE's unified Wayland HUD
-                    # without drawing a second overlapping MangoHud box in the same corner.
-                    mh_cfg = "no_display,output_folder=%s,log_interval=500,autostart_log=1" % mh_live_dir
-                else:
-                    mh_cfg = "preset=%s,position=%s" % (mh_lvl, mh_pos)
+            if not is_browser_cmd and phud.get("mangohud", True) is not False:
+                mh_cfg, mh_live_dir = _sync_mangohud_config_files(ui_cfg)
+                if not _has_active_launch_session():
+                    _cleanup_mangohud_live_logs(max_age_s=2.0)
                 full_env["MANGOHUD"] = "1"
                 full_env["MANGOHUD_CONFIG"] = mh_cfg
                 if not needs_steam and argv:
                     if cmd_head == "flatpak" and len(argv) >= 2 and str(argv[1]) == "run":
+                        fp_extra = []
+                        if not any(str(a).startswith("--filesystem=" + mh_live_dir) for a in argv):
+                            fp_extra.append("--filesystem=%s:create" % mh_live_dir)
                         if not any(str(a).startswith("--env=MANGOHUD=") for a in argv):
-                            argv = list(argv[:2]) + ["--env=MANGOHUD=1", "--env=MANGOHUD_CONFIG=" + mh_cfg] + list(argv[2:])
+                            fp_extra.append("--env=MANGOHUD=1")
+                        if not any(str(a).startswith("--env=MANGOHUD_CONFIG=") for a in argv):
+                            fp_extra.append("--env=MANGOHUD_CONFIG=" + mh_cfg)
+                        if fp_extra:
+                            argv = list(argv[:2]) + fp_extra + list(argv[2:])
                     elif shutil.which("mangohud") and cmd_head != "mangohud":
                         argv = ["mangohud"] + list(argv)
         except Exception:
@@ -15859,10 +16020,11 @@ def launch_item(item, bridge_mode="off"):
         base = steam_argv()
         if not base and not DRY_LAUNCH:
             return False, "Steam was not found on this computer"
+        sbase = _mangohud_flatpak_steam_argv(base or ["steam"])
         if kind == "steam" and appid and str(appid).isdigit():
-            argv = (base or ["steam"]) + ["-silent", "-nofriendsui", "-applaunch", str(appid)]
+            argv = sbase + ["-silent", "-nofriendsui", "-applaunch", str(appid)]
         else:
-            argv = (base or ["steam"]) + ["-silent", "-nofriendsui", item["_uri"]]
+            argv = sbase + ["-silent", "-nofriendsui", item["_uri"]]
         env["SteamTenfoot"] = "0"
         env["STEAM_GAMEPADUI"] = "0"
         needs_steam = True
@@ -15874,11 +16036,12 @@ def launch_item(item, bridge_mode="off"):
             base = steam_argv()
             if not base and not DRY_LAUNCH:
                 return False, "Steam was not found on this computer"
+            sbase = _mangohud_flatpak_steam_argv(base or ["steam"])
             aid_s = str(appid or store_app or "")
             if aid_s.isdigit():
-                argv = (base or ["steam"]) + ["-silent", "-nofriendsui", "-applaunch", aid_s]
+                argv = sbase + ["-silent", "-nofriendsui", "-applaunch", aid_s]
             else:
-                argv = (base or ["steam"]) + ["-silent", "-nofriendsui", uri]
+                argv = sbase + ["-silent", "-nofriendsui", uri]
             env["SteamTenfoot"] = "0"
             env["STEAM_GAMEPADUI"] = "0"
             needs_steam = True
@@ -16228,6 +16391,7 @@ class Handler(BaseHTTPRequestHandler):
                 gopen = bool(_BRIDGE_STATE.get("guideOpen"))
                 mm_on = bool(_MOUSE_MODE_ACTIVE)
                 mm_seq = int(_MOUSE_MODE_SEQ)
+                shell_metrics = dict(_SHELL_METRICS) if _SHELL_METRICS else None
                 osd_rem_ms = max(0, int((_OSD_BANNER_UNTIL - time.monotonic()) * 1000.0)) if _OSD_BANNER_TEXT else 0
                 osd_obj = {"text": _OSD_BANNER_TEXT, "expiresInMs": osd_rem_ms} if osd_rem_ms > 0 else None
             focused_tgt = _get_focused_launched_target(True) if _has_active_launch_session() else None
@@ -16248,6 +16412,7 @@ class Handler(BaseHTTPRequestHandler):
                 "guideOpen": gopen,
                 "guideSide": "left" if gside == "left" else "right",
                 "uiScale": ui_scale_pref or "auto",
+                "shellMetrics": shell_metrics,
                 "nativeGuideLayer": bool(_OVERLAY_GUIDE_LAYER and _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
                 "osdBanner": osd_obj,
                 "mouseModeActive": mm_on,
@@ -16857,18 +17022,7 @@ class Handler(BaseHTTPRequestHandler):
                 u["performanceHud"] = ph
                 d["ui"] = u
             update_user_config(upd_perf)
-            try:
-                ph_now = (load_config().get("ui") or {}).get("performanceHud") or {}
-                if ph_now.get("enabled") and ph_now.get("mangohud", True) is not False:
-                    mh_dir = os.path.join(HOME, ".config", "MangoHud")
-                    os.makedirs(mh_dir, exist_ok=True)
-                    pos_val = str(ph_now.get("position") or "top-right")
-                    lvl_map = {"fps": "1", "minimal": "1", "compact": "2", "detailed": "3"}
-                    lvl_val = lvl_map.get(str(ph_now.get("level") or "compact"), "2")
-                    with open(os.path.join(mh_dir, "MangoHud.conf"), "w", encoding="utf-8") as mhf:
-                        mhf.write("preset=%s\nposition=%s\n" % (lvl_val, pos_val))
-            except Exception:
-                pass
+            _sync_mangohud_config_files()
             _sync_native_overlay_host(force_wake=True)
             return self._json(200, _read_performance_telemetry())
 
@@ -17068,6 +17222,21 @@ class Handler(BaseHTTPRequestHandler):
             elif act == "close":
                 _terminate_running_task(item_id=wid, title=wid)
             return self._json(200, {"ok": True, "windows": _desktop_windows_list()})
+
+        if path == "/api/desktop/shell-metrics":
+            try:
+                sw = max(320, min(16384, int(req.get("screenW") or 0)))
+                sh = max(240, min(16384, int(req.get("screenH") or 0)))
+                sc = round(max(0.5, min(1.5, float(req.get("scale") or 0.85))), 2)
+                dw = int(req.get("drawerWidthPx") or round(490.0 * sc))
+                dw = max(280, min(int(round(sw * 0.95)), dw))
+                with _active_lock:
+                    _SHELL_METRICS.clear()
+                    _SHELL_METRICS.update({"screenW": sw, "screenH": sh, "scale": sc, "drawerWidthPx": dw})
+                _wake_native_overlay_host()
+                return self._json(200, {"ok": True, "shellMetrics": dict(_SHELL_METRICS)})
+            except Exception as e:
+                return self._json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/item/proton":
             iid = str(req.get("id") or "").strip()
@@ -19185,6 +19354,7 @@ def main():
         _initial_hydrate()
 
     if not DRY_LAUNCH:
+        _sync_mangohud_config_files(cfg.get("ui") if isinstance(cfg.get("ui"), dict) else None)
         _start_select_exit_watcher()
         threading.Thread(target=_sync_native_overlay_host, daemon=True, name="overlay-host-boot").start()
     _start_flathub_warmup_async()

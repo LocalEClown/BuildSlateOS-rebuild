@@ -343,6 +343,7 @@ class _BackendPoller:
         self.guide_seq = 0
         self.guide_side = "right"
         self.ui_scale = "auto"
+        self.shell_metrics = None
         self.osd_text = ""
         self.osd_until = 0.0
         self._last_perf_fetch = 0.0
@@ -378,7 +379,8 @@ class _BackendPoller:
     def _run(self):
         while not self.stop_ev.is_set():
             now = time.monotonic()
-            need_perf = (now - self._last_perf_fetch) >= 0.95 or self.wake_ev.is_set()
+            perf_interval = 0.65 if (self.perf.get("hudEnabled") or self.guide_open) else 1.15
+            need_perf = (now - self._last_perf_fetch) >= perf_interval or self.wake_ev.is_set()
             self.wake_ev.clear()
             ok_any = False
             try:
@@ -392,6 +394,8 @@ class _BackendPoller:
                         self.guide_side = "left" if gs == "left" else "right"
                         us = str(ls.get("uiScale") or "auto").strip().lower()
                         self.ui_scale = us or "auto"
+                        sm = ls.get("shellMetrics")
+                        self.shell_metrics = dict(sm) if isinstance(sm, dict) else None
                         osd = ls.get("osdBanner")
                         if isinstance(osd, dict) and osd.get("text"):
                             exp = float(osd.get("expiresInMs") or 0) / 1000.0
@@ -432,6 +436,10 @@ class _BackendPoller:
         with self.lock:
             return str(self.ui_scale or "auto")
 
+    def get_shell_metrics(self):
+        with self.lock:
+            return dict(self.shell_metrics) if isinstance(self.shell_metrics, dict) else None
+
 
 def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
     edge = Gtk4LayerShell.Edge
@@ -449,10 +457,24 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
     Gtk4LayerShell.set_margin(win, edge.RIGHT, 14 if right else 0)
 
 
-def _compute_drawer_metrics(mon_w: int, mon_h: int, ui_scale_pref: str = "auto"):
-    """Match the original in-launcher .guide-drawer (490px CSS @ computeUiScaleValue) pixel-for-pixel."""
+def _compute_drawer_metrics(mon_w: int, mon_h: int, ui_scale_pref: str = "auto", shell_metrics=None):
+    """Match the in-launcher .guide-drawer (490px CSS @ activeUiScale) pixel-for-pixel."""
     w = int(mon_w) if mon_w and mon_w > 300 else 1920
     h = int(mon_h) if mon_h and mon_h > 200 else 1080
+    if isinstance(shell_metrics, dict):
+        try:
+            sw = int(shell_metrics.get("screenW") or 0)
+            sh = int(shell_metrics.get("screenH") or 0)
+            sc = float(shell_metrics.get("scale") or 0)
+            dw = int(shell_metrics.get("drawerWidthPx") or 0)
+            if sw >= 320 and sh >= 240 and 0.5 <= sc <= 1.5:
+                sc = round(sc, 2)
+                use_w = sw
+                drawer_w = dw if (280 <= dw <= int(round(use_w * 0.95))) else max(280, min(int(round(490.0 * sc)), int(round(use_w * 0.92))))
+                use_h = h if (mon_h and mon_h > 200) else sh
+                return drawer_w, use_h, sc
+        except Exception:
+            pass
     mode_str = str(ui_scale_pref or "auto").strip().lower()
     scale = None
     if mode_str and mode_str != "auto":
@@ -465,29 +487,43 @@ def _compute_drawer_metrics(mon_w: int, mon_h: int, ui_scale_pref: str = "auto")
     if scale is None:
         ratio = min(w / 1920.0, h / 1080.0)
         scale = round(max(0.55, min(0.95, 0.45 + 0.4 * ratio)), 2)
-    # Original CSS is .guide-drawer { width: min(490px, 92vw); } zoomed by activeUiScale:
-    # 1920x1080 -> 417px @ 0.85x, 1536x864 -> 377px @ 0.77x, 1280x720 -> 353px @ 0.72x, 2560x1440 -> 466px @ 0.95x.
     drawer_w = max(280, min(int(round(490.0 * scale)), int(round(w * 0.92))))
     return drawer_w, h, scale
 
 
-def _compute_gtk4_drawer_geometry(Gdk, ui_scale_pref: str = "auto"):
-    """Compute the exact original .guide-drawer width, monitor height, and WebKit zoom."""
+def _compute_gtk4_drawer_geometry(Gdk, ui_scale_pref: str = "auto", shell_metrics=None):
+    """Compute the exact original .guide-drawer width, monitor height, and CSS zoom scale."""
     mon_w, mon_h = 1920, 1080
     try:
         disp = Gdk.Display.get_default()
         if disp is not None:
             mons = disp.get_monitors()
-            if mons is not None and mons.get_n_items() > 0:
-                mon = mons.get_item(0)
-                if mon is not None:
+            best_area = 0
+            if mons is not None:
+                for idx in range(mons.get_n_items()):
+                    mon = mons.get_item(idx)
+                    if mon is None:
+                        continue
                     geo = mon.get_geometry()
                     if geo and geo.width > 300 and geo.height > 200:
-                        mon_w = int(geo.width)
-                        mon_h = int(geo.height)
+                        area = int(geo.width) * int(geo.height)
+                        if area > best_area:
+                            best_area = area
+                            mon_w = int(geo.width)
+                            mon_h = int(geo.height)
     except Exception:
         pass
-    return _compute_drawer_metrics(mon_w, mon_h, ui_scale_pref)
+    return _compute_drawer_metrics(mon_w, mon_h, ui_scale_pref, shell_metrics=shell_metrics)
+
+
+def _guide_metrics_js(drawer_w: int, mon_h: int, scale: float, shell_metrics=None) -> str:
+    payload = {
+        "scale": round(float(scale or 0.85), 2),
+        "drawerWidthPx": int(drawer_w),
+        "screenW": int((shell_metrics or {}).get("screenW") or 0),
+        "screenH": int((shell_metrics or {}).get("screenH") or mon_h or 1080),
+    }
+    return "window.__applyGuideOverlayMetrics && window.__applyGuideOverlayMetrics(" + json.dumps(payload) + ");"
 
 
 def _apply_gtk4_guide_anchors(Gtk4LayerShell, win, side: str):
@@ -689,14 +725,20 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             except Exception:
                 pass
             try:
-                guide_wv.set_zoom_level(drawer_zoom)
+                # Keep native WebView zoom at 1.0; app.js applies exact CSS zoom matching main shell.
+                guide_wv.set_zoom_level(1.0)
             except Exception:
                 pass
 
             def _on_guide_load_changed(wv, load_event):
                 try:
                     if load_event == WebKit.LoadEvent.FINISHED:
-                        wv.set_zoom_level(state["guide_zoom"])
+                        wv.set_zoom_level(1.0)
+                        dw_cur, mh_cur, dz_cur = state["guide_size"][0], state["guide_size"][1], state["guide_zoom"]
+                        wv.evaluate_javascript(
+                            _guide_metrics_js(dw_cur, mh_cur, dz_cur, poller.get_shell_metrics()),
+                            -1, None, None, None, None, None,
+                        )
                 except Exception:
                     pass
 
@@ -816,7 +858,8 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         except Exception:
                             pass
                         state["guide_hide_timer"] = 0
-                    dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk, poller.get_ui_scale())
+                    sm = poller.get_shell_metrics()
+                    dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk, poller.get_ui_scale(), shell_metrics=sm)
                     if (dw, mh) != state["guide_size"]:
                         state["guide_size"] = (dw, mh)
                         guide_win.set_default_size(dw, mh)
@@ -850,10 +893,10 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         guide_win.set_visible(True)
                     if guide_wv is not None:
                         try:
-                            guide_wv.set_zoom_level(state["guide_zoom"])
+                            guide_wv.set_zoom_level(1.0)
                             guide_wv.grab_focus()
                             guide_wv.evaluate_javascript(
-                                "window.__onGuideLayerShown && window.__onGuideLayerShown();",
+                                _guide_metrics_js(dw, mh, dz, sm) + "window.__onGuideLayerShown && window.__onGuideLayerShown();",
                                 -1, None, None, None, None, None,
                             )
                         except Exception:
@@ -1049,7 +1092,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     hud_win.connect("realize", _make_ct)
     hud_win.connect("size-allocate", lambda *_: (_make_ct(), _apply_gtk3_pos(state["pos"])))
 
-    def _compute_gtk3_drawer_geometry(ui_scale_pref: str = "auto"):
+    def _compute_gtk3_drawer_geometry(ui_scale_pref: str = "auto", shell_metrics=None):
         mon_w, mon_h = 1920, 1080
         try:
             disp = Gdk.Display.get_default()
@@ -1059,7 +1102,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 mon_w, mon_h = int(geo.width), int(geo.height)
         except Exception:
             pass
-        return _compute_drawer_metrics(mon_w, mon_h, ui_scale_pref)
+        return _compute_drawer_metrics(mon_w, mon_h, ui_scale_pref, shell_metrics=shell_metrics)
 
     def _apply_gtk3_guide_anchors(win, side: str):
         if GtkLayerShell is None:
@@ -1124,13 +1167,16 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         rgba_bg.parse("#0f131c")
         try:
             gwv.set_background_color(rgba_bg)
-            gwv.set_zoom_level(dz3)
+            gwv.set_zoom_level(1.0)
         except Exception:
             pass
         try:
             gwv.connect(
                 "load-changed",
-                lambda wv, ev: wv.set_zoom_level(state["guide_zoom"]) if ev == WebKit2.LoadEvent.FINISHED else None,
+                lambda wv, ev: (
+                    wv.set_zoom_level(1.0),
+                    wv.run_javascript(_guide_metrics_js(state["guide_size"][0], state["guide_size"][1], state["guide_zoom"], poller.get_shell_metrics()), None, None, None),
+                ) if ev == WebKit2.LoadEvent.FINISHED else None,
             )
             gwv.connect("web-process-terminated", lambda wv, reason: GLib.timeout_add(300, lambda: (wv.load_uri(_guide_launch_url(base_url, api_token)), False)[1]))
         except Exception:
@@ -1224,7 +1270,8 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     except Exception:
                         pass
                     state["guide_hide_timer"] = 0
-                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(poller.get_ui_scale())
+                sm3 = poller.get_shell_metrics()
+                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(poller.get_ui_scale(), shell_metrics=sm3)
                 if (dw3, mh3) != state["guide_size"]:
                     state["guide_size"] = (dw3, mh3)
                     guide_win.set_default_size(dw3, mh3)
@@ -1258,9 +1305,9 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     guide_win.show_all()
                 if gwv is not None:
                     try:
-                        gwv.set_zoom_level(state["guide_zoom"])
+                        gwv.set_zoom_level(1.0)
                         gwv.grab_focus()
-                        gwv.run_javascript("window.__onGuideLayerShown && window.__onGuideLayerShown();", None, None, None)
+                        gwv.run_javascript(_guide_metrics_js(dw3, mh3, dz3, sm3) + "window.__onGuideLayerShown && window.__onGuideLayerShown();", None, None, None)
                     except Exception:
                         pass
             elif not g_open and state["guide_vis"]:
