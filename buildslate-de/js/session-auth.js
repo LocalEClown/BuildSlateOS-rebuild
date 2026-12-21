@@ -1,4 +1,4 @@
-/* BuildSlateDE Session Token Auth Bootstrap (v0.7.23)
+/* BuildSlateDE Session Token Auth Bootstrap (v0.7.24)
  * Loaded first before all other scripts so every /api/* request carries the per-session
  * X-BuildSlate-Token header and missing-token 401 errors surface as "Missing session token".
  */

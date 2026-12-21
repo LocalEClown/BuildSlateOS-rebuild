@@ -6,23 +6,25 @@ Renders two true system-wide always-on-top overlays ABOVE every fullscreen app &
 even while the main BuildSlateDE launcher window is minimized:
 
   1. Click-Through Performance HUD (CPU / GPU / Temp / RAM / FPS)
-     - Wayland: uses Gtk4LayerShell / GtkLayerShell (LAYER_OVERLAY, KEYBOARD_MODE_NONE,
-       empty Cairo input region = 100% click-through above fullscreen games).
+     - Wayland: uses Gtk4LayerShell / GtkLayerShell (LAYER_OVERLAY, exclusive_zone=-1,
+       KEYBOARD_MODE_NONE, empty Cairo input region = 100% click-through above fullscreen games).
      - KWin Wayland / X11 fallback: frameless RGBA transparent always-on-top window
-       with click-through input shape, no focus stealing, and KWin 6 keepAbove pinning.
+       with click-through input shape, no focus stealing, and KWin corner+keepAbove pinning.
   2. Transparent Wayland Layer-Shell Quick Guide Drawer (when layer-shell + WebKit is present)
      - Loads http://127.0.0.1:<port>/?overlay=guide directly in LAYER_OVERLAY with
        rgba(0,0,0,0) transparent backdrop so the Quick Guide drawer floats cleanly
-       over live fullscreen games without minimizing or disturbing them.
+       over live fullscreen games without raising or showing the Home screen.
 
 Polls the local BuildSlateDE backend in a lightweight daemon thread and wakes immediately
 on SIGUSR1 (refresh HUD/Guide state) or SIGUSR2 (toggle/hide Guide layer).
 """
 import argparse
 import ctypes
+import ctypes.util
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -30,9 +32,59 @@ import urllib.error
 import urllib.request
 
 
-# Preload libgtk4-layer-shell BEFORE importing GTK4/Wayland so layer-shell hooks libwayland-client
+def _find_gtk4_layer_shell_so() -> str:
+    """Locate libgtk4-layer-shell.so.0 on Fedora, Arch, Debian/Ubuntu, or openSUSE."""
+    candidates = (
+        "/usr/lib64/libgtk4-layer-shell.so.0",
+        "/usr/lib64/libgtk4-layer-shell.so",
+        "/usr/lib/libgtk4-layer-shell.so.0",
+        "/usr/lib/libgtk4-layer-shell.so",
+        "/usr/lib/x86_64-linux-gnu/libgtk4-layer-shell.so.0",
+        "/usr/lib/aarch64-linux-gnu/libgtk4-layer-shell.so.0",
+        "/usr/local/lib64/libgtk4-layer-shell.so.0",
+        "/usr/local/lib/libgtk4-layer-shell.so.0",
+    )
+    for p in candidates:
+        if os.path.isfile(p):
+            return p
+    try:
+        found = ctypes.util.find_library("gtk4-layer-shell")
+        if found:
+            return found
+    except Exception:
+        pass
+    return ""
+
+
+def _ensure_gtk4_layer_shell_ld_preload():
+    """gtk4-layer-shell requires LD_PRELOAD before libwayland-client is loaded by the dynamic linker."""
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return
+    if os.environ.get("BUILDSLATE_OV_PRELOADED") == "1":
+        return
+    cur_preload = os.environ.get("LD_PRELOAD", "")
+    if "libgtk4-layer-shell" in cur_preload:
+        os.environ["BUILDSLATE_OV_PRELOADED"] = "1"
+        return
+    so_path = _find_gtk4_layer_shell_so()
+    if not so_path:
+        return
+    env = dict(os.environ)
+    env["LD_PRELOAD"] = (so_path + ":" + cur_preload) if cur_preload else so_path
+    env["BUILDSLATE_OV_PRELOADED"] = "1"
+    try:
+        os.execve(sys.executable, [sys.executable] + sys.argv, env)
+    except Exception:
+        pass
+
+
+_ensure_gtk4_layer_shell_ld_preload()
+
+
 def _preload_gtk4_layer_shell() -> bool:
-    for soname in ("libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so"):
+    so_path = _find_gtk4_layer_shell_so()
+    to_try = ([so_path] if so_path else []) + ["libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so"]
+    for soname in to_try:
         try:
             ctypes.CDLL(soname, mode=ctypes.RTLD_GLOBAL)
             return True
@@ -46,10 +98,58 @@ if os.environ.get("WAYLAND_DISPLAY"):
     _GTK4_LS_PRELOADED = _preload_gtk4_layer_shell()
 
 
+def _probe_gtk3_subprocess():
+    """Probe GTK3 + GtkLayerShell + WebKit2 in a clean child process so it never conflicts with GTK4."""
+    code = (
+        "import json, sys\n"
+        "res = {'hasGtk3': False, 'hasGtk3LayerShell': False, 'hasGtk3WebKit': False}\n"
+        "try:\n"
+        "    import gi\n"
+        "    gi.require_version('Gtk', '3.0')\n"
+        "    from gi.repository import Gtk\n"
+        "    ok, _ = Gtk.init_check(sys.argv)\n"
+        "    if ok:\n"
+        "        res['hasGtk3'] = True\n"
+        "        try:\n"
+        "            gi.require_version('GtkLayerShell', '0.1')\n"
+        "            from gi.repository import GtkLayerShell as LS3\n"
+        "            res['hasGtk3LayerShell'] = bool(LS3.is_supported())\n"
+        "        except Exception:\n"
+        "            pass\n"
+        "        for ver in ('4.1', '4.0'):\n"
+        "            try:\n"
+        "                gi.require_version('WebKit2', ver)\n"
+        "                from gi.repository import WebKit2\n"
+        "                res['hasGtk3WebKit'] = True\n"
+        "                break\n"
+        "            except Exception:\n"
+        "                continue\n"
+        "except Exception:\n"
+        "    pass\n"
+        "print(json.dumps(res))\n"
+    )
+    try:
+        env = dict(os.environ)
+        # Strip gtk4-layer-shell LD_PRELOAD when probing GTK3
+        if "LD_PRELOAD" in env:
+            parts = [p for p in env["LD_PRELOAD"].split(":") if p and "gtk4-layer-shell" not in p]
+            if parts:
+                env["LD_PRELOAD"] = ":".join(parts)
+            else:
+                env.pop("LD_PRELOAD", None)
+        pr = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=3.0, env=env)
+        if pr.returncode == 0 and (pr.stdout or "").strip().startswith("{"):
+            return json.loads(pr.stdout.strip())
+    except Exception:
+        pass
+    return {"hasGtk3": False, "hasGtk3LayerShell": False, "hasGtk3WebKit": False}
+
+
 def _probe_caps():
     is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
     caps = {
         "isWayland": is_wayland,
+        "gtk4LayerShellSo": _find_gtk4_layer_shell_so(),
         "hasGtk4": False,
         "hasGtk4LayerShell": False,
         "hasGtk4WebKit": False,
@@ -62,48 +162,33 @@ def _probe_caps():
         import gi
         try:
             gi.require_version("Gtk", "4.0")
-            from gi.repository import Gtk as _Gtk4  # type: ignore  # noqa: F401
-            caps["hasGtk4"] = True
-            if _GTK4_LS_PRELOADED:
+            from gi.repository import Gtk as _Gtk4  # type: ignore
+            if _Gtk4.init_check():
+                caps["hasGtk4"] = True
+                if _GTK4_LS_PRELOADED:
+                    try:
+                        gi.require_version("Gtk4LayerShell", "1.0")
+                        from gi.repository import Gtk4LayerShell as _LS4  # type: ignore
+                        caps["hasGtk4LayerShell"] = bool(_LS4.is_supported())
+                    except Exception:
+                        caps["hasGtk4LayerShell"] = False
                 try:
-                    gi.require_version("Gtk4LayerShell", "1.0")
-                    from gi.repository import Gtk4LayerShell as _LS4  # type: ignore  # noqa: F401
-                    caps["hasGtk4LayerShell"] = True
+                    gi.require_version("WebKit", "6.0")
+                    from gi.repository import WebKit as _WK6  # type: ignore  # noqa: F401
+                    caps["hasGtk4WebKit"] = True
                 except Exception:
                     pass
-            try:
-                gi.require_version("WebKit", "6.0")
-                from gi.repository import WebKit as _WK6  # type: ignore  # noqa: F401
-                caps["hasGtk4WebKit"] = True
-            except Exception:
-                pass
         except Exception:
             pass
     except Exception:
         pass
 
-    if not caps["hasGtk4"]:
-        try:
-            import gi
-            gi.require_version("Gtk", "3.0")
-            from gi.repository import Gtk as _Gtk3  # type: ignore  # noqa: F401
-            caps["hasGtk3"] = True
-            try:
-                gi.require_version("GtkLayerShell", "0.1")
-                from gi.repository import GtkLayerShell as _LS3  # type: ignore  # noqa: F401
-                caps["hasGtk3LayerShell"] = True
-            except Exception:
-                pass
-            for ver in ("4.1", "4.0"):
-                try:
-                    gi.require_version("WebKit2", ver)
-                    from gi.repository import WebKit2 as _WK2  # type: ignore  # noqa: F401
-                    caps["hasGtk3WebKit"] = True
-                    break
-                except Exception:
-                    continue
-        except Exception:
-            pass
+    # Always probe GTK3 + GtkLayerShell if GTK4 doesn't already provide full layer-shell + WebKit
+    if not (caps["hasGtk4LayerShell"] and caps["hasGtk4WebKit"]):
+        g3 = _probe_gtk3_subprocess()
+        caps["hasGtk3"] = bool(g3.get("hasGtk3"))
+        caps["hasGtk3LayerShell"] = bool(g3.get("hasGtk3LayerShell"))
+        caps["hasGtk3WebKit"] = bool(g3.get("hasGtk3WebKit"))
 
     try:
         from PyQt6.QtWidgets import QApplication as _QApp  # type: ignore  # noqa: F401
@@ -116,6 +201,11 @@ def _probe_caps():
 
 def _select_backend(caps):
     if caps["isWayland"]:
+        # Prefer full layer-shell + WebKit so both Performance HUD and transparent Guide drawer run in LAYER_OVERLAY
+        if caps["hasGtk4"] and caps["hasGtk4LayerShell"] and caps["hasGtk4WebKit"]:
+            return "gtk4-layer-shell"
+        if caps["hasGtk3"] and caps["hasGtk3LayerShell"] and caps["hasGtk3WebKit"]:
+            return "gtk3-layer-shell"
         if caps["hasGtk4"] and caps["hasGtk4LayerShell"]:
             return "gtk4-layer-shell"
         if caps["hasGtk3"] and caps["hasGtk3LayerShell"]:
@@ -281,7 +371,7 @@ class _BackendPoller:
         except urllib.error.HTTPError as e:
             if e.code == 401 and not self._auth_warned:
                 self._auth_warned = True
-                print("[buildslate-de-overlay] Missing session token (HTTP 401)", file=sys.stderr)
+                print("[buildslate-de-overlay] Missing session token (HTTP 401)", file=sys.stderr, flush=True)
             raise
 
     def start(self):
@@ -327,10 +417,9 @@ class _BackendPoller:
             else:
                 self._fail_count += 1
                 if self._fail_count >= 25:
-                    # Parent backend is gone — exit cleanly
                     os._exit(0)
 
-            interval = 0.22 if self.guide_layer_capable else 0.55
+            interval = 0.16 if self.guide_layer_capable else 0.50
             self.wake_ev.wait(timeout=interval)
 
     def snapshot(self):
@@ -369,7 +458,10 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             from gi.repository import Gtk4LayerShell as _LS4  # type: ignore
             if _LS4.is_supported():
                 Gtk4LayerShell = _LS4
-        except Exception:
+            else:
+                print("[buildslate-de-overlay] Gtk4LayerShell.is_supported() returned False", file=sys.stderr, flush=True)
+        except Exception as e:
+            print(f"[buildslate-de-overlay] Gtk4LayerShell init failed: {e}", file=sys.stderr, flush=True)
             Gtk4LayerShell = None
 
     WebKit = None
@@ -378,7 +470,8 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             gi.require_version("WebKit", "6.0")
             from gi.repository import WebKit as _WK6  # type: ignore
             WebKit = _WK6
-        except Exception:
+        except Exception as e:
+            print(f"[buildslate-de-overlay] WebKit6 init failed: {e}", file=sys.stderr, flush=True)
             WebKit = None
 
     poller = _BackendPoller(base_url, guide_layer_capable=(WebKit is not None), api_token=api_token)
@@ -392,6 +485,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     css = b"""
     window.bs-hud-win {
       background-color: transparent;
+      background-image: none;
       box-shadow: none;
     }
     box.bs-hud-bar {
@@ -445,6 +539,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             Gtk4LayerShell.init_for_window(hud_win)
             Gtk4LayerShell.set_layer(hud_win, Gtk4LayerShell.Layer.OVERLAY)
             Gtk4LayerShell.set_namespace(hud_win, "buildslate-de-hud")
+            Gtk4LayerShell.set_exclusive_zone(hud_win, -1)
             Gtk4LayerShell.set_keyboard_mode(hud_win, Gtk4LayerShell.KeyboardMode.NONE)
             _apply_gtk4_layer_anchors(Gtk4LayerShell, hud_win, "top-right")
 
@@ -459,9 +554,10 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     surf.set_input_region(cairo.Region())
             except Exception:
                 pass
+            return False
 
-        hud_win.connect("realize", _make_clickthrough)
-        hud_win.connect("map", _make_clickthrough)
+        hud_win.connect("realize", lambda w: _make_clickthrough(w))
+        hud_win.connect("map", lambda w: (_make_clickthrough(w), GLib.timeout_add(60, _make_clickthrough, w)))
 
         guide_win = None
         guide_wv = None
@@ -472,6 +568,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             Gtk4LayerShell.init_for_window(guide_win)
             Gtk4LayerShell.set_layer(guide_win, Gtk4LayerShell.Layer.OVERLAY)
             Gtk4LayerShell.set_namespace(guide_win, "buildslate-de-guide")
+            Gtk4LayerShell.set_exclusive_zone(guide_win, -1)
             Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.NONE)
             for ed in (
                 Gtk4LayerShell.Edge.TOP,
@@ -483,6 +580,13 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             g_settings = WebKit.Settings()
             g_settings.set_enable_javascript(True)
             g_settings.set_media_playback_requires_user_gesture(False)
+            try:
+                dmabuf_off = os.environ.get("COUCH_DE_WEBKIT_NO_DMABUF") == "1" or os.environ.get("WEBKIT_DISABLE_DMABUF_RENDERER") == "1"
+                g_settings.set_hardware_acceleration_policy(
+                    WebKit.HardwareAccelerationPolicy.ON_DEMAND if dmabuf_off else WebKit.HardwareAccelerationPolicy.ALWAYS
+                )
+            except Exception:
+                pass
             g_ucm = WebKit.UserContentManager()
             boot_js = _build_token_bootstrap_js(api_token)
             if boot_js:
@@ -503,6 +607,16 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 guide_wv.set_background_color(rgba_tr)
             except Exception:
                 pass
+
+            def _on_guide_crash(wv, reason):
+                print(f"[buildslate-de-overlay] Guide WebView terminated ({reason}), reloading...", file=sys.stderr, flush=True)
+                GLib.timeout_add(300, lambda: (wv.load_uri(_guide_launch_url(base_url, api_token)), False)[1])
+
+            try:
+                guide_wv.connect("web-process-terminated", _on_guide_crash)
+            except Exception:
+                pass
+
             guide_wv.load_uri(_guide_launch_url(base_url, api_token))
             guide_win.set_child(guide_wv)
             guide_win.set_visible(False)
@@ -543,10 +657,17 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         cbox.append(l1)
                         cbox.append(l2)
                         bar.append(cbox)
+                    if state["hud_vis"]:
+                        _make_clickthrough(hud_win)
                 if not state["hud_vis"]:
                     state["hud_vis"] = True
+                    if Gtk4LayerShell is not None:
+                        Gtk4LayerShell.set_layer(hud_win, Gtk4LayerShell.Layer.OVERLAY)
+                        Gtk4LayerShell.set_exclusive_zone(hud_win, -1)
+                        _apply_gtk4_layer_anchors(Gtk4LayerShell, hud_win, pos)
                     hud_win.set_visible(True)
                     _make_clickthrough(hud_win)
+                    GLib.timeout_add(80, _make_clickthrough, hud_win)
             elif state["hud_vis"]:
                 state["hud_vis"] = False
                 hud_win.set_visible(False)
@@ -554,9 +675,16 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             if guide_win is not None and Gtk4LayerShell is not None:
                 if g_open and not state["guide_vis"]:
                     state["guide_vis"] = True
+                    Gtk4LayerShell.set_layer(guide_win, Gtk4LayerShell.Layer.OVERLAY)
+                    Gtk4LayerShell.set_exclusive_zone(guide_win, -1)
                     Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
                     guide_win.set_visible(True)
                     guide_win.present()
+                    if guide_wv is not None:
+                        try:
+                            guide_wv.grab_focus()
+                        except Exception:
+                            pass
                 elif not g_open and state["guide_vis"]:
                     state["guide_vis"] = False
                     Gtk4LayerShell.set_keyboard_mode(guide_win, Gtk4LayerShell.KeyboardMode.NONE)
@@ -564,7 +692,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
 
             return True
 
-        GLib.timeout_add(240, _refresh)
+        GLib.timeout_add(180, _refresh)
         if hasattr(signal, "SIGUSR1"):
             signal.signal(signal.SIGUSR1, lambda *_: (poller.wake(), GLib.idle_add(_refresh)))
         if hasattr(signal, "SIGUSR2"):
@@ -589,7 +717,8 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             from gi.repository import GtkLayerShell as _LS3  # type: ignore
             if _LS3.is_supported():
                 GtkLayerShell = _LS3
-        except Exception:
+        except Exception as e:
+            print(f"[buildslate-de-overlay] GtkLayerShell init failed: {e}", file=sys.stderr, flush=True)
             GtkLayerShell = None
 
     WebKit2 = None
@@ -607,7 +736,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     poller.start()
 
     css = b"""
-    window.bs-hud-win { background-color: rgba(0, 0, 0, 0); }
+    window.bs-hud-win { background-color: rgba(0, 0, 0, 0); background-image: none; }
     box.bs-hud-bar {
       background-color: rgba(11, 15, 24, 0.88);
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -677,6 +806,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         GtkLayerShell.init_for_window(hud_win)
         GtkLayerShell.set_layer(hud_win, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_namespace(hud_win, "buildslate-de-hud")
+        GtkLayerShell.set_exclusive_zone(hud_win, -1)
         GtkLayerShell.set_keyboard_mode(hud_win, GtkLayerShell.KeyboardMode.NONE)
         _apply_gtk3_pos("top-right")
     else:
@@ -694,13 +824,16 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
             hud_win.input_shape_combine_region(cairo.Region())
         except Exception:
             pass
+        return False
 
     hud_win.connect("realize", _make_ct)
     hud_win.connect("size-allocate", lambda *_: (_make_ct(), _apply_gtk3_pos(state["pos"])))
 
     guide_win = None
+    gwv = None
     if WebKit2 is not None and GtkLayerShell is not None:
         guide_win = Gtk.Window(title="BuildSlateDE Quick Guide Overlay")
+        guide_win.get_style_context().add_class("bs-hud-win")
         guide_win.set_decorated(False)
         guide_win.set_app_paintable(True)
         if screen is not None and screen.get_rgba_visual() is not None:
@@ -708,6 +841,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         GtkLayerShell.init_for_window(guide_win)
         GtkLayerShell.set_layer(guide_win, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_namespace(guide_win, "buildslate-de-guide")
+        GtkLayerShell.set_exclusive_zone(guide_win, -1)
         GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.NONE)
         for ed in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
             GtkLayerShell.set_anchor(guide_win, ed, True)
@@ -730,6 +864,10 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         gwv.set_settings(gset)
         rgba_tr = Gdk.RGBA(0, 0, 0, 0)
         gwv.set_background_color(rgba_tr)
+        try:
+            gwv.connect("web-process-terminated", lambda wv, reason: GLib.timeout_add(300, lambda: (wv.load_uri(_guide_launch_url(base_url, api_token)), False)[1]))
+        except Exception:
+            pass
         gwv.load_uri(_guide_launch_url(base_url, api_token))
         guide_win.add(gwv)
 
@@ -768,9 +906,13 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 bar.show_all()
             if not state["hud_vis"]:
                 state["hud_vis"] = True
+                if GtkLayerShell is not None:
+                    GtkLayerShell.set_layer(hud_win, GtkLayerShell.Layer.OVERLAY)
+                    GtkLayerShell.set_exclusive_zone(hud_win, -1)
                 hud_win.show_all()
                 _make_ct()
                 _apply_gtk3_pos(pos)
+                GLib.timeout_add(80, _make_ct)
         elif state["hud_vis"]:
             state["hud_vis"] = False
             hud_win.hide()
@@ -778,16 +920,23 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         if guide_win is not None and GtkLayerShell is not None:
             if g_open and not state["guide_vis"]:
                 state["guide_vis"] = True
+                GtkLayerShell.set_layer(guide_win, GtkLayerShell.Layer.OVERLAY)
+                GtkLayerShell.set_exclusive_zone(guide_win, -1)
                 GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
                 guide_win.show_all()
                 guide_win.present()
+                if gwv is not None:
+                    try:
+                        gwv.grab_focus()
+                    except Exception:
+                        pass
             elif not g_open and state["guide_vis"]:
                 state["guide_vis"] = False
                 GtkLayerShell.set_keyboard_mode(guide_win, GtkLayerShell.KeyboardMode.NONE)
                 guide_win.hide()
         return True
 
-    GLib.timeout_add(250, _refresh)
+    GLib.timeout_add(180, _refresh)
     signal.signal(signal.SIGINT, lambda *_: (poller.stop(), Gtk.main_quit()))
     signal.signal(signal.SIGTERM, lambda *_: (poller.stop(), Gtk.main_quit()))
     if hasattr(signal, "SIGUSR1"):
@@ -901,10 +1050,11 @@ def main() -> int:
     ap.add_argument("--url", default="http://127.0.0.1:8777", help="Local BuildSlateDE backend base URL")
     ap.add_argument("--probe", action="store_true", help="Print selected backend & layer-shell capability and exit 0 if supported")
     ap.add_argument("--no-guide-layer", action="store_true", help="Run Performance HUD / OSD only without WebKit Guide layer")
+    ap.add_argument("--backend", default="auto", choices=("auto", "gtk4-layer-shell", "gtk3-layer-shell", "gtk3-x11", "qt6-overlay", "gtk4-window"))
     args = ap.parse_args()
 
     caps = _probe_caps()
-    backend = _select_backend(caps)
+    backend = _select_backend(caps) if args.backend == "auto" else args.backend
     guide_layer = (
         (not args.no_guide_layer)
         and (
@@ -918,6 +1068,21 @@ def main() -> int:
         return 0 if backend != "none" else 42
 
     api_token = _load_session_token()
+
+    # If selected backend is GTK3 after GTK4 was already imported during _probe_caps, re-exec cleanly with --backend gtk3-layer-shell
+    if backend == "gtk3-layer-shell" and "gi.repository.Gtk" in sys.modules:
+        env = dict(os.environ)
+        if "LD_PRELOAD" in env:
+            parts = [p for p in env["LD_PRELOAD"].split(":") if p and "gtk4-layer-shell" not in p]
+            if parts:
+                env["LD_PRELOAD"] = ":".join(parts)
+            else:
+                env.pop("LD_PRELOAD", None)
+        env["BUILDSLATE_OV_PRELOADED"] = "1"
+        cmd = [sys.executable, os.path.abspath(__file__), "--url", args.url, "--backend", "gtk3-layer-shell"]
+        if args.no_guide_layer:
+            cmd.append("--no-guide-layer")
+        os.execve(sys.executable, cmd, env)
 
     if backend == "gtk4-layer-shell":
         return run_gtk4(args.url, use_layer_shell=True, enable_guide_layer=guide_layer, api_token=api_token)

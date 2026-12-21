@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.23"
+VERSION = "0.7.24"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -7974,6 +7974,11 @@ def _read_performance_telemetry():
         "hudLevel": str(phud.get("level") or "compact"),
         "nativeOverlayActive": bool(_OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
         "nativeOverlayBackend": str(_OVERLAY_HOST_BACKEND or "none"),
+        "nativeOverlayLayerShell": bool(
+            _OVERLAY_HOST_PROC is not None
+            and _OVERLAY_HOST_PROC.poll() is None
+            and "layer-shell" in str(_OVERLAY_HOST_BACKEND or "")
+        ),
         "guideLayerActive": bool(_OVERLAY_GUIDE_LAYER and _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None),
         "runningGame": running_now,
         "activeGame": active_title,
@@ -11636,24 +11641,84 @@ def _push_osd_banner(text, duration_s=1.8):
     _sync_native_overlay_host(force_wake=True)
 
 
-def _pin_overlay_hud_kwin():
-    """On KDE Plasma 6/5 without gtk-layer-shell, pin the Performance HUD window above all fullscreen apps & games."""
+def _find_gtk4_layer_shell_so():
+    """Locate libgtk4-layer-shell.so.0 so LD_PRELOAD can hook libwayland-client before GTK4 loads."""
+    for d in (
+        "/usr/lib64",
+        "/usr/lib",
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu",
+        "/usr/local/lib64",
+        "/usr/local/lib",
+    ):
+        for name in ("libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so"):
+            cand = os.path.join(d, name)
+            if os.path.isfile(cand):
+                return cand
+    return ""
+
+
+def _overlay_env_with_preload(base_env=None):
+    """Build subprocess environment for buildslate-de-overlay.py with libgtk4-layer-shell LD_PRELOAD on Wayland."""
+    ov_env = dict(os.environ if base_env is None else base_env)
+    ov_env["BUILDSLATE_DE_API_TOKEN"] = SESSION_TOKEN
+    if ov_env.get("WAYLAND_DISPLAY"):
+        so = _find_gtk4_layer_shell_so()
+        if so:
+            cur = ov_env.get("LD_PRELOAD", "")
+            parts = [p for p in re.split(r"[\s:]+", cur) if p]
+            if not any("gtk4-layer-shell" in p for p in parts):
+                ov_env["LD_PRELOAD"] = (so + ":" + cur).rstrip(":") if cur else so
+    return ov_env
+
+
+def _pin_overlay_hud_kwin(pos=None):
+    """On KDE Plasma 6/5 without layer-shell, pin AND corner-position the Performance HUD window above apps."""
+    if not pos:
+        try:
+            cfg_ui = (load_config().get("ui") or {})
+            phud = cfg_ui.get("performanceHud") if isinstance(cfg_ui.get("performanceHud"), dict) else {}
+            pos = str(phud.get("position") or "top-right")
+        except Exception:
+            pos = "top-right"
+    pos_json = json.dumps(str(pos or "top-right"))
     js_pin = (
+        "var hudPos = %s;\n"
         "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n"
+        "var scrGeo = null;\n"
+        "try {\n"
+        "  if (workspace.activeScreen && workspace.activeScreen.geometry) scrGeo = workspace.activeScreen.geometry;\n"
+        "  else if (workspace.screens && workspace.screens.length > 0) scrGeo = workspace.screens[0].geometry;\n"
+        "  else if (workspace.virtualScreenGeometry) scrGeo = workspace.virtualScreenGeometry;\n"
+        "} catch (e) {}\n"
         "for (var i = 0; i < wins.length; i++) {\n"
         "  var w = wins[i];\n"
         "  var cap = String(w.caption || '').toLowerCase();\n"
         "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
-        "  var blob = cap + ' ' + rcls;\n"
+        "  var rnam = String(w.resourceName || '').toLowerCase();\n"
+        "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
         "  if (blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1) {\n"
         "    try { w.keepAbove = true; } catch (e) {}\n"
         "    try { w.onAllDesktops = true; } catch (e) {}\n"
         "    try { w.skipTaskbar = true; } catch (e) {}\n"
         "    try { w.skipPager = true; } catch (e) {}\n"
         "    try { w.skipSwitcher = true; } catch (e) {}\n"
+        "    try {\n"
+        "      if (scrGeo && w.frameGeometry) {\n"
+        "        var g = w.frameGeometry;\n"
+        "        var ww = Math.max(120, Math.round(g.width || 240));\n"
+        "        var hh = Math.max(28, Math.round(g.height || 36));\n"
+        "        var margin = 16;\n"
+        "        var nx = scrGeo.x + margin;\n"
+        "        if (hudPos.indexOf('-right') !== -1) nx = scrGeo.x + scrGeo.width - ww - margin;\n"
+        "        else if (hudPos.indexOf('-center') !== -1) nx = scrGeo.x + Math.round((scrGeo.width - ww) / 2);\n"
+        "        var ny = (hudPos.indexOf('bottom-') === 0) ? (scrGeo.y + scrGeo.height - hh - margin) : (scrGeo.y + margin);\n"
+        "        w.frameGeometry = { x: Math.round(nx), y: Math.round(ny), width: ww, height: hh };\n"
+        "      }\n"
+        "    } catch (e) {}\n"
         "  }\n"
         "}\n"
-    )
+    ) % pos_json
     _kwin_run_script(js_pin)
 
 
@@ -11665,18 +11730,27 @@ def _sync_native_overlay_host(force_wake=False):
     overlay_script = os.path.join(APP_DIR, "session", "buildslate-de-overlay.py")
     if not os.path.isfile(overlay_script):
         return False
+    ov_env = _overlay_env_with_preload()
     if not _OVERLAY_PROBE_DONE:
         _OVERLAY_PROBE_DONE = True
         try:
             pr = subprocess.run(
                 [sys.executable, overlay_script, "--probe"],
-                capture_output=True, text=True, timeout=4.0,
+                capture_output=True, text=True, timeout=5.0, env=ov_env,
             )
             if pr.returncode == 0 and (pr.stdout or "").strip().startswith("{"):
                 info = json.loads(pr.stdout.strip())
                 _OVERLAY_HOST_BACKEND = str(info.get("backend") or "none")
                 _OVERLAY_GUIDE_LAYER = bool(info.get("guideLayer"))
-        except Exception:
+                log("Overlay host probe: backend=%s guideLayer=%s caps=%s" % (
+                    _OVERLAY_HOST_BACKEND, _OVERLAY_GUIDE_LAYER, json.dumps(info.get("caps") or {})
+                ))
+            else:
+                log("Overlay host probe failed (rc=%s): %s" % (pr.returncode, (pr.stderr or pr.stdout or "").strip()[:240]))
+                _OVERLAY_HOST_BACKEND = "none"
+                _OVERLAY_GUIDE_LAYER = False
+        except Exception as e:
+            log("Overlay host probe error:", e)
             _OVERLAY_HOST_BACKEND = "none"
             _OVERLAY_GUIDE_LAYER = False
     if _OVERLAY_HOST_BACKEND == "none":
@@ -11685,6 +11759,7 @@ def _sync_native_overlay_host(force_wake=False):
     cfg_ui = (load_config().get("ui") or {})
     phud = cfg_ui.get("performanceHud") if isinstance(cfg_ui.get("performanceHud"), dict) else {}
     hud_on = bool(phud.get("enabled", False))
+    hud_pos = str(phud.get("position") or "top-right")
     with _active_lock:
         osd_on = bool(_OSD_BANNER_TEXT and time.monotonic() < _OSD_BANNER_UNTIL)
     want_running = hud_on or osd_on or _OVERLAY_GUIDE_LAYER
@@ -11693,21 +11768,33 @@ def _sync_native_overlay_host(force_wake=False):
     if want_running and not alive:
         try:
             url = "http://127.0.0.1:%d" % int(_SERVER_PORT or 8777)
-            ov_env = dict(os.environ)
-            ov_env["BUILDSLATE_DE_API_TOKEN"] = SESSION_TOKEN
+            ov_log_fh = None
+            try:
+                os.makedirs(CONFIG_DIR, exist_ok=True)
+                ov_log_fh = open(os.path.join(CONFIG_DIR, "overlay.log"), "a", encoding="utf-8")
+            except OSError:
+                ov_log_fh = None
             _OVERLAY_HOST_PROC = subprocess.Popen(
                 [sys.executable, overlay_script, "--url", url],
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=ov_log_fh if ov_log_fh is not None else subprocess.DEVNULL,
                 env=ov_env,
                 start_new_session=True,
             )
+            if ov_log_fh is not None:
+                try:
+                    ov_log_fh.close()
+                except OSError:
+                    pass
             alive = True
-            log("Started native system overlay host [%s, guideLayer=%s]" % (_OVERLAY_HOST_BACKEND, _OVERLAY_GUIDE_LAYER))
+            log("Started native system overlay host [%s, guideLayer=%s, LD_PRELOAD=%s]" % (
+                _OVERLAY_HOST_BACKEND, _OVERLAY_GUIDE_LAYER, ov_env.get("LD_PRELOAD", "")
+            ))
             if "layer-shell" not in _OVERLAY_HOST_BACKEND:
-                def _delayed_kwin_pin():
-                    time.sleep(0.9)
-                    _pin_overlay_hud_kwin()
+                def _delayed_kwin_pin(p_pos=hud_pos):
+                    for wait_s in (0.6, 1.4):
+                        time.sleep(wait_s)
+                        _pin_overlay_hud_kwin(p_pos)
                 threading.Thread(target=_delayed_kwin_pin, daemon=True).start()
         except Exception as e:
             log("Native overlay host start warning:", e)
@@ -11717,7 +11804,10 @@ def _sync_native_overlay_host(force_wake=False):
             if hasattr(signal, "SIGUSR1"):
                 os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR1)
             if hud_on and "layer-shell" not in _OVERLAY_HOST_BACKEND:
-                threading.Thread(target=_pin_overlay_hud_kwin, daemon=True).start()
+                def _wake_pin(p_pos=hud_pos):
+                    time.sleep(0.25)
+                    _pin_overlay_hud_kwin(p_pos)
+                threading.Thread(target=_wake_pin, daemon=True).start()
         except OSError:
             pass
     elif alive and not want_running:
@@ -12180,6 +12270,15 @@ def _minimize_launcher_window():
         ) % pid_json
         if _kwin_run_script(js_min):
             did = True
+        if (
+            _OVERLAY_HOST_PROC is not None
+            and _OVERLAY_HOST_PROC.poll() is None
+            and "layer-shell" not in str(_OVERLAY_HOST_BACKEND or "")
+        ):
+            def _repin_hud_after_min():
+                time.sleep(0.55)
+                _pin_overlay_hud_kwin()
+            threading.Thread(target=_repin_hud_after_min, daemon=True).start()
     except Exception:
         pass
     return did
@@ -14605,7 +14704,7 @@ def _use_native_guide_layer():
     )
 
 
-def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55):
+def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55, open_settings=False):
     """Toggle or set Quick Guide overlay state across Wayland Layer-Shell, KWin 6, labwc, and X11."""
     global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
     now = time.monotonic()
@@ -14633,6 +14732,7 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
             "guideToggleSeq": seq_now,
             "nativeGuideLayer": use_native_layer,
             "focusedGame": False,
+            "openSettings": bool(open_settings and not next_open),
             "ts": time.time(),
         })
         return next_open, False
@@ -14640,26 +14740,43 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
     focused_game = False
     if next_open:
         if use_native_layer:
+            # Capture the currently active app/game window WITHOUT touching or raising the Home launcher!
+            _capture_foreground_before_guide()
             _sync_native_overlay_host(force_wake=True)
         else:
+            _capture_foreground_before_guide()
             _minimize_steam_windows()
             _set_launcher_layer(keep_above=True, focus=True)
     else:
         if use_native_layer:
             try:
-                if hasattr(signal, "SIGUSR2"):
+                if hasattr(signal, "SIGUSR2") and _OVERLAY_HOST_PROC is not None:
                     os.kill(_OVERLAY_HOST_PROC.pid, signal.SIGUSR2)
             except OSError:
                 pass
-        if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
-            _set_launcher_layer(keep_above=False, focus=False)
-            _minimize_steam_windows()
-            _minimize_launcher_window()
-            focused_game = _focus_active_run_target()
-            _LAST_FOREGROUND_WIN = None
+            if resume_game:
+                # Native Guide floated directly over the running app/Home without ever raising Home:
+                # hide the overlay and return focus to the app if one is active — NEVER raise Home here!
+                if _has_active_launch_session() or _LAST_FOREGROUND_WIN:
+                    _minimize_steam_windows()
+                    focused_game = _focus_active_run_target()
+                    _LAST_FOREGROUND_WIN = None
+            else:
+                # User explicitly requested Home or Settings from inside the native Guide layer
+                _LAST_FOREGROUND_WIN = None
+                _set_launcher_layer(keep_above=False, focus=True)
+                _focus_launcher_window()
         else:
-            _set_launcher_layer(keep_above=False, focus=True)
-            _focus_launcher_window()
+            if resume_game and (_has_active_launch_session() or _LAST_FOREGROUND_WIN):
+                _set_launcher_layer(keep_above=False, focus=False)
+                _minimize_steam_windows()
+                _minimize_launcher_window()
+                focused_game = _focus_active_run_target()
+                _LAST_FOREGROUND_WIN = None
+            else:
+                _LAST_FOREGROUND_WIN = None
+                _set_launcher_layer(keep_above=False, focus=True)
+                _focus_launcher_window()
     _INPUT_SERVICE_BRIDGE._emit_sse("guide_sync", {
         "open": next_open,
         "guideOpen": next_open,
@@ -14667,6 +14784,7 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
         "guideToggleSeq": seq_now,
         "nativeGuideLayer": use_native_layer,
         "focusedGame": focused_game,
+        "openSettings": bool(open_settings and not next_open),
         "ts": time.time(),
     })
     return next_open, focused_game
@@ -16788,7 +16906,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/system/guide-layer":
             open_flag = bool(req.get("open"))
             resume_game = bool(req.get("resumeGame", True))
-            next_open, focused_game = _trigger_global_guide_toggle(force_open=open_flag, resume_game=resume_game, debounce_s=0.0)
+            open_settings = bool(req.get("openSettings", False))
+            next_open, focused_game = _trigger_global_guide_toggle(
+                force_open=open_flag,
+                resume_game=resume_game,
+                debounce_s=0.0,
+                open_settings=open_settings,
+            )
             return self._json(200, {"ok": True, "open": next_open, "keepAbove": next_open, "focusedGame": focused_game})
 
         if path == "/api/system/focus":

@@ -2333,7 +2333,7 @@ body.guide-overlay-only {
   background-color: transparent !important;
   overflow: hidden !important;
 }
-body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#power-modal):not(#toast) {
+body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#osk-modal):not(#power-modal):not(#toast) {
   display: none !important;
 }
 body.guide-overlay-only .guide-overlay {

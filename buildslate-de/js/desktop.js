@@ -1,4 +1,4 @@
-/* BuildSlateDE v0.7.23 — Native Linux Desktop Environment Shell Controller
+/* BuildSlateDE v0.7.24 — Native Linux Desktop Environment Shell Controller
  * Control Center mirrors Settings 2's exact 3-pane layout, card UI, and
  * controller/keyboard state machine (nav <-> nav-foot <-> cards <-> editing),
  * plus SHA-256 verified in-app GitHub update launch + session relogin/restart.
@@ -76,7 +76,7 @@
   };
 
   function currentVersion() {
-    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.23";
+    const raw = (state.session && state.session.version) || (window.LIBRARY && window.LIBRARY.version) || "0.7.24";
     return String(raw).replace(/^v/i, "");
   }
 
@@ -324,7 +324,7 @@
   }
 
   function getUpdateCardUiState() {
-    const ver = String(currentVersion() || "0.7.23").replace(/^v/i, "");
+    const ver = String(currentVersion() || "0.7.24").replace(/^v/i, "");
     const curTag = `v${ver}`;
     const upd = state.updateInfo || null;
     const ust = state.updateStatus || null;
@@ -456,7 +456,7 @@
 
   function getRollbackInfo() {
     const s = state.session || {};
-    const runningVer = String(s.runningVersion || currentVersion() || "0.7.23").replace(/^v/i, "");
+    const runningVer = String(s.runningVersion || currentVersion() || "0.7.24").replace(/^v/i, "");
     const installedVer = String(s.installedVersion || runningVer).replace(/^v/i, "");
     const prevRaw = s.previousVersion ? String(s.previousVersion).replace(/^v/i, "") : "";
     const installType = String(s.installType || (s.isDesktopSession ? "system" : "app"));

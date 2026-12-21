@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.23 — Native Linux Desktop Environment Installer
+# BuildSlateDE v0.7.24 — Native Linux Desktop Environment Installer
 # Installs BuildSlateDE as a real login-screen Wayland & X11 Desktop Environment
 # (SDDM / GDM / LightDM / Greetd) alongside your existing desktop (KDE/GNOME).
 # Hardened for Fedora SELinux, umask safety, GTK4/WebKit6, Wayland-only systems,
@@ -310,7 +310,7 @@ if [[ -n "$INPUT_SRC" ]]; then
   fi
 fi
 
-NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.23)"
+NEW_VER="$(read_launcher_version "$INSTALL_ROOT/launcher.py" || echo 0.7.24)"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   write_pending_update_marker "$NEW_VER" "$PREV_VER"
 fi
@@ -332,7 +332,7 @@ fi
 echo ""
 "$SESSION_BIN" --check || true
 echo ""
-echo "BuildSlateDE v0.7.23 is now installed as a Native Linux Desktop Environment!"
+echo "BuildSlateDE v0.7.24 is now installed as a Native Linux Desktop Environment!"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   echo "Previous version (v${PREV_VER}) was saved in $PREV_ROOT (settings in ~/.config were not touched)."
 fi

@@ -1,7 +1,7 @@
-COUCH DE v0.7.23  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.24  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.23-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.24-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -24,6 +24,11 @@ REQUIREMENTS
 - Wayland compositor (kwin_wayland, labwc, cage, or gamescope — auto-installed by install-de.sh)
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
+
+NEW IN v0.7.24 — TRUE TRANSPARENT GUIDE OVERLAY & CORNER-ANCHORED ABOVE-FULLSCREEN PERFORMANCE HUD
+- Wayland `gtk4-layer-shell` LD_PRELOAD & GTK3 Fallback Probe: `launcher.py` and `buildslate-de-overlay.py` now preload `libgtk4-layer-shell.so.0` before GTK/Wayland initializes, verify real `is_supported()` capability, and cleanly fall back to `GtkLayerShell` (GTK3) when GTK4 layer-shell is absent — fixing KDE Plasma 6 Wayland (`kwin_wayland`) silently degrading to a plain centered window.
+- Transparent Floating Guide Overlay Over Apps/Games: opening or closing Quick Guide via Wayland `LAYER_OVERLAY` no longer raises or draws the Home screen behind it (unless you explicitly choose Home or Settings from inside Guide). Also fixed OSK visibility (`#osk-modal`) inside the transparent overlay and logged overlay diagnostics to `~/.config/buildslate-de/overlay.log`.
+- Always-Visible Corner-Anchored Performance HUD: sets `exclusive_zone(-1)` and click-through input region on Wayland `LAYER_OVERLAY` so the HUD stays pinned in your chosen corner above both the launcher and fullscreen apps/games without disappearing; adds KWin corner positioning + in-launcher HUD fallback when layer-shell packages aren't installed, and `update-de.sh` auto-installs missing `gtk4-layer-shell`/`gtk-layer-shell` on Wayland.
 
 NEW IN v0.7.23 — DEVELOPER MODE GITHUB REPO SETTING, FIXED GITHUB UPDATE DETECTION & IN-PLACE UPDATER
 - Configurable GitHub Update Repository (Developer Mode): enable Developer Mode in Settings -> Developer -> GitHub Update Repository to view or change the GitHub repo (owner/repo or https://github.com/owner/repo) with Reset Default and Save & Check Updates.

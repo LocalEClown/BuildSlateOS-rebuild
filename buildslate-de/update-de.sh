@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateDE v0.7.23 — In-Place Native Linux Desktop Environment Updater
+# BuildSlateDE v0.7.24 — In-Place Native Linux Desktop Environment Updater
 # Updates an existing BuildSlateDE System (/opt/buildslate-de) and/or App-Mode
 # (~/.local/share/buildslate-de) installation in place WITHOUT uninstalling,
 # WITHOUT touching ~/.config/buildslate-de/ settings, and WITH automatic
@@ -441,7 +441,7 @@ if [[ ! -f "$HERE/launcher.py" || ! -f "$HERE/install-de.sh" ]]; then
   exit 1
 fi
 
-NEW_VER="$(read_launcher_version "$HERE/launcher.py" || echo 0.7.23)"
+NEW_VER="$(read_launcher_version "$HERE/launcher.py" || echo 0.7.24)"
 HAS_SYS=0
 if [[ -f "$INSTALL_ROOT/launcher.py" || -f /usr/share/wayland-sessions/buildslate-de.desktop || -f /usr/local/bin/buildslate-de-session ]]; then
   HAS_SYS=1
@@ -470,6 +470,40 @@ if [[ "$HAS_SYS" -eq 1 ]]; then
     bash "$HERE/install-de.sh"
   else
     bash "$HERE/install-de.sh" --skip-deps
+    # Ensure Wayland layer-shell overlay packages are present so Guide & Performance HUD float above fullscreen apps
+    if [[ -n "${WAYLAND_DISPLAY:-}" || -d /usr/share/wayland-sessions ]]; then
+      HAVE_LS=0
+      for tl in \
+        /usr/lib64/girepository-1.0/Gtk4LayerShell-1.0.typelib \
+        /usr/lib/girepository-1.0/Gtk4LayerShell-1.0.typelib \
+        /usr/lib/x86_64-linux-gnu/girepository-1.0/Gtk4LayerShell-1.0.typelib \
+        /usr/lib/aarch64-linux-gnu/girepository-1.0/Gtk4LayerShell-1.0.typelib \
+        /usr/lib64/girepository-1.0/GtkLayerShell-0.1.typelib \
+        /usr/lib/girepository-1.0/GtkLayerShell-0.1.typelib \
+        /usr/lib/x86_64-linux-gnu/girepository-1.0/GtkLayerShell-0.1.typelib \
+        /usr/lib/aarch64-linux-gnu/girepository-1.0/GtkLayerShell-0.1.typelib; do
+        [[ -f "$tl" ]] && HAVE_LS=1 && break
+      done
+      if [[ "$HAVE_LS" -eq 0 ]]; then
+        echo ""
+        echo "[Overlay] Installing Wayland layer-shell support (for transparent Guide & above-fullscreen HUD)..."
+        SUDO_CMD=""
+        if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+          if command -v sudo >/dev/null 2>&1; then SUDO_CMD="sudo"
+          elif command -v pkexec >/dev/null 2>&1; then SUDO_CMD="pkexec"
+          fi
+        fi
+        if command -v dnf >/dev/null 2>&1; then
+          $SUDO_CMD dnf install -y --skip-unavailable gtk4-layer-shell gtk-layer-shell webkitgtk6.0 2>/dev/null || true
+        elif command -v pacman >/dev/null 2>&1; then
+          $SUDO_CMD pacman -Sy --noconfirm --needed gtk4-layer-shell gtk-layer-shell webkitgtk-6.0 2>/dev/null || true
+        elif command -v apt-get >/dev/null 2>&1; then
+          $SUDO_CMD apt-get install -y gir1.2-gtk4layershell-1.0 gir1.2-gtklayershell-0.1 2>/dev/null || true
+        elif command -v zypper >/dev/null 2>&1; then
+          $SUDO_CMD zypper --non-interactive install typelib-1_0-Gtk4LayerShell-1_0 typelib-1_0-GtkLayerShell-0_1 2>/dev/null || true
+        fi
+      fi
+    fi
   fi
   UPDATED_ANY=1
 fi

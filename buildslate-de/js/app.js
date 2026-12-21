@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.23 application runtime */
+/* Main BuildSlateDE v0.7.24 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7384,7 +7384,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.23";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.24";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7413,7 +7413,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.23";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.24";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8603,12 +8603,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.23"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.23"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.24"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.24"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.23";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.24";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8623,7 +8623,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.23"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.24"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9064,7 +9064,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.23");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.24");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -10733,7 +10733,9 @@
     if (!el) return;
     const cfg = ensurePerformanceHudConfig();
     const p = perfTelemetry || {};
-    const hideBecauseNative = Boolean(IS_GUIDE_OVERLAY_ONLY || p.nativeOverlayActive);
+    const hideBecauseNative = Boolean(
+      IS_GUIDE_OVERLAY_ONLY || (p.nativeOverlayActive && p.nativeOverlayLayerShell)
+    );
     const show = Boolean(cfg.enabled) && !hideBecauseNative;
     el.classList.toggle("hidden", !show);
     el.classList.remove(
@@ -10816,11 +10818,13 @@
     }
     const mhNote = $("#perf-mangohud-note");
     if (mhNote) {
-      const nativeLine = p.nativeOverlayActive
-        ? `System-wide floating HUD active (${p.nativeOverlayBackend || "native"}) — stays visible above all apps & games.`
-        : (p.nativeOverlayBackend && p.nativeOverlayBackend !== "none" && p.nativeOverlayBackend !== "preview"
-          ? `Native overlay ready (${p.nativeOverlayBackend}) — toggle Floating HUD On to pin above every app & game.`
-          : "In-window HUD active in preview; on Linux, BuildSlateDE pins a click-through floating HUD above all apps & games.");
+      const nativeLine = p.nativeOverlayActive && p.nativeOverlayLayerShell
+        ? `System-wide Wayland layer-shell HUD active (${p.nativeOverlayBackend || "layer-shell"}) — anchored in corner above all apps & games.`
+        : (p.nativeOverlayActive
+          ? `Fallback overlay active (${p.nativeOverlayBackend || "window"}) — install gtk4-layer-shell (or run Update Desktop Environment) for true above-fullscreen Wayland overlay.`
+          : (p.nativeOverlayBackend && p.nativeOverlayBackend !== "none" && p.nativeOverlayBackend !== "preview"
+            ? `Native overlay ready (${p.nativeOverlayBackend}) — toggle Floating HUD On to pin above every app & game.`
+            : "In-window HUD active in preview; on Linux, BuildSlateDE pins a click-through floating HUD above all apps & games."));
       const mhLine = (p.mangohudAvailable === false || p.mangohudInstalled === false)
         ? "MangoHud not detected on PATH — install mangohud to inject in-game Vulkan/OpenGL FPS counters."
         : "MangoHud detected — automatically injected when launching supported Linux & Proton games.";
@@ -11407,10 +11411,11 @@
     syncPerformancePolling();
     if (window.LIBRARY && window.LIBRARY.live && !opts.fromBackendSync) {
       const resumeGame = opts.resumeGame !== undefined ? Boolean(opts.resumeGame) : true;
+      const openSettingsFlag = Boolean(opts.openSettings);
       fetch("/api/system/guide-layer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ open: false, resumeGame }),
+        body: JSON.stringify({ open: false, resumeGame, openSettings: openSettingsFlag }),
       }).catch(() => {});
     }
   }
@@ -14822,6 +14827,9 @@
       } else if (!wantOpen && guideOpen) {
         closeGuide({ resumeGame: true, fromBackendSync: true });
       }
+      if (!IS_GUIDE_OVERLAY_ONLY && !wantOpen && data.openSettings) {
+        openSettings();
+      }
       if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
       return;
     }
@@ -17204,9 +17212,32 @@
       toast(`Added Quick Tile "${lbl}"`);
     });
     const guideHome = $("#guide-home-btn");
-    if (guideHome) guideHome.addEventListener("click", () => { closeGuide({ resumeGame: false }); zone = "rows"; rowIdx = 0; colIdx = 0; renderAll(); if (!IS_GUIDE_OVERLAY_ONLY) syncInputServiceOwner("launcher", "guide-home"); });
+    if (guideHome) {
+      guideHome.addEventListener("click", () => {
+        if (IS_GUIDE_OVERLAY_ONLY) {
+          closeGuide({ resumeGame: false });
+          return;
+        }
+        closeGuide({ resumeGame: false });
+        zone = "rows";
+        rowIdx = 0;
+        colIdx = 0;
+        renderAll();
+        syncInputServiceOwner("launcher", "guide-home");
+      });
+    }
     const guideSettings = $("#guide-settings-btn");
-    if (guideSettings) guideSettings.addEventListener("click", () => { closeGuide({ resumeGame: false }); openSettings(); if (!IS_GUIDE_OVERLAY_ONLY) syncInputServiceOwner("launcher", "guide-settings"); });
+    if (guideSettings) {
+      guideSettings.addEventListener("click", () => {
+        if (IS_GUIDE_OVERLAY_ONLY) {
+          closeGuide({ resumeGame: false, openSettings: true });
+          return;
+        }
+        closeGuide({ resumeGame: false });
+        openSettings();
+        syncInputServiceOwner("launcher", "guide-settings");
+      });
+    }
     $("#osk-settings-btn")?.addEventListener("click", openOskShortcutsSettings);
     const oskClose = $("#osk-close-btn");
     if (oskClose) oskClose.addEventListener("click", closeOsk);
