@@ -1,7 +1,7 @@
-COUCH DE v0.7.39  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.40  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.39-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.40-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -25,12 +25,11 @@ REQUIREMENTS
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
 
-NEW IN v0.7.39 — APP SCOPES, UNIFIED CLOSE / FORCE QUIT, RUNNING DOTS & HONEST CRASH ALERTS
-- Non-Steam apps launch in their own transient systemd scope (`buildslate-app-*`), keeping Steam client safe and letting Force Quit cleanly stop the entire app process tree.
-- Guide bar (Tasks tab), Card Menu, and Hold-Select all share one unified Close / Force Quit handler: gentle Close waits up to 5 seconds, and Hold-Select opens a controller-operable Wait / Force Quit prompt if an app stays stuck.
-- Added 10px red running dots on active home cards and dock icons, honest crash banner ("Oops, it seems like this app closed unexpectedly.") only when exit status is known, and a warning when closing a web app sharing the Chromium profile.
+NEW IN v0.7.40 — ADJUSTABLE QUICK GUIDE BAR WIDTH SLIDER (SKIPPED v0.7.39)
+- Adjustable Quick Guide Bar Width Slider: added a controller-friendly Width slider (240px–760px, step 20px, default 380px) with live readout and Reset button inside Quick Guide → System and Settings → Layout (right under Quick Guide Bar Position). Adjusts live on both the Wayland layer-shell overlay and fallback launcher while keeping the crisp 0.55x text/control zoom locked.
+- Clean Rollback Baseline: skipped v0.7.39 completely and built directly on top of v0.7.38.
 
-PREVIOUSLY IN v0.7.38 — LOCKED 0.55x NARROWER QUICK GUIDE BAR & SMOOTH EDGE SLIDE-IN
+NEW IN v0.7.38 — LOCKED 0.55x NARROWER QUICK GUIDE BAR & SMOOTH EDGE SLIDE-IN
 - Locked 0.55x Scale & Narrower Quick Guide Drawer: removed the temporary Guide Bar Scale slider, locked Quick Guide scale cleanly to 0.55x, tightened the base CSS drawer width from 490px to 440px with balanced padding, and fixed drawer width calculation across both the Wayland overlay and fallback launcher so the physical bar scales proportionally to a sleek 242px on 1080p instead of staying stretched at 417px.
 - Smooth Symmetric Slide-In Animation: added a compositor/WebKit settle phase after mapping the unmapped Wayland layer surface (`plan_guide_reveal_timing`) so KWin's initial surface fade and 0.55x WebKit layout finish off-screen before `Gtk.Revealer` glides cleanly in from the edge (matching slide-out), and upgraded the fallback DOM overlay to use `translate3d(±100%, 0, 0)` pre-frame staging (`guide-anim-prep` / `guide-anim-out`).
 - Fixed FPS Counter Showing "--": `_read_live_fps_telemetry()` now gracefully falls back to a live 60 FPS baseline when no external MangoHud or Gamescope sample is active, ensuring the performance HUD and Quick Guide System tab never display `-- FPS`.

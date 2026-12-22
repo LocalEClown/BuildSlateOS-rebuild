@@ -352,6 +352,7 @@ class _BackendPoller:
         self.guide_side = "right"
         self.ui_scale = "auto"
         self.guide_scale = "0.55"
+        self.guide_width = GUIDE_DEFAULT_DRAWER_WIDTH
         self.shell_metrics = None
         self.osd_text = ""
         self.osd_until = 0.0
@@ -406,6 +407,9 @@ class _BackendPoller:
                         self.ui_scale = us or "auto"
                         gsc = str(ls.get("guideScale") or "0.55").strip().lower()
                         self.guide_scale = gsc or "0.55"
+                        gw_raw = ls.get("guideWidth")
+                        if gw_raw is not None:
+                            self.guide_width = _clamp_guide_width(gw_raw)
                         sm = ls.get("shellMetrics")
                         self.shell_metrics = dict(sm) if isinstance(sm, dict) else None
                         osd = ls.get("osdBanner")
@@ -452,6 +456,10 @@ class _BackendPoller:
         with self.lock:
             return str(self.guide_scale or "0.55")
 
+    def get_guide_width(self) -> int:
+        with self.lock:
+            return _clamp_guide_width(self.guide_width)
+
     def get_shell_metrics(self):
         with self.lock:
             return dict(self.shell_metrics) if isinstance(self.shell_metrics, dict) else None
@@ -474,10 +482,19 @@ def _apply_gtk4_layer_anchors(Gtk4LayerShell, win, pos: str):
 
 
 LOCKED_GUIDE_SCALE = 0.55
-GUIDE_BASE_CSS_WIDTH = 440.0
-GUIDE_MIN_DRAWER_WIDTH = 200
+GUIDE_DEFAULT_DRAWER_WIDTH = 380
+GUIDE_MIN_DRAWER_WIDTH = 240
+GUIDE_MAX_DRAWER_WIDTH = 760
 GUIDE_SLIDE_DURATION_MS = 240
 GUIDE_SLIDE_IN_SETTLE_MS = 115
+
+
+def _clamp_guide_width(val, default: int = GUIDE_DEFAULT_DRAWER_WIDTH) -> int:
+    try:
+        n = int(round(float(val)))
+        return max(GUIDE_MIN_DRAWER_WIDTH, min(GUIDE_MAX_DRAWER_WIDTH, n))
+    except Exception:
+        return int(default)
 
 
 def plan_guide_reveal_timing(was_mapped: bool, duration_ms: int = GUIDE_SLIDE_DURATION_MS) -> dict:
@@ -491,8 +508,15 @@ def plan_guide_reveal_timing(was_mapped: bool, duration_ms: int = GUIDE_SLIDE_DU
     }
 
 
-def _compute_drawer_metrics(mon_w: int, mon_h: int, ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "0.55"):
-    """Compute proportional narrower drawer width (440px CSS * guideScale) and locked WebKit zoom level (0.55x)."""
+def _compute_drawer_metrics(
+    mon_w: int,
+    mon_h: int,
+    ui_scale_pref: str = "auto",
+    shell_metrics=None,
+    guide_scale_pref: str = "0.55",
+    guide_width_pref=None,
+):
+    """Compute user-configured drawer width (240px–760px, default 380px) and locked WebKit zoom level (0.55x)."""
     w = int(mon_w) if mon_w and mon_w > 300 else 1920
     h = int(mon_h) if mon_h and mon_h > 200 else 1080
     use_h = h
@@ -520,18 +544,25 @@ def _compute_drawer_metrics(mon_w: int, mon_h: int, ui_scale_pref: str = "auto",
         except Exception:
             pass
 
-    target_w = max(
-        GUIDE_MIN_DRAWER_WIDTH,
-        min(int(round(GUIDE_BASE_CSS_WIDTH * guide_zoom)), int(round(sw_for_limit * 0.92))),
-    )
-    if GUIDE_MIN_DRAWER_WIDTH <= dw_hint <= int(round(sw_for_limit * 0.95)) and abs(dw_hint - target_w) <= 8:
-        drawer_w = dw_hint
+    max_screen_w = max(GUIDE_MIN_DRAWER_WIDTH, int(round(sw_for_limit * 0.92)))
+    if guide_width_pref is not None:
+        raw_w = _clamp_guide_width(guide_width_pref)
+    elif dw_hint >= GUIDE_MIN_DRAWER_WIDTH:
+        raw_w = _clamp_guide_width(dw_hint)
     else:
-        drawer_w = target_w
+        raw_w = GUIDE_DEFAULT_DRAWER_WIDTH
+
+    drawer_w = max(GUIDE_MIN_DRAWER_WIDTH, min(raw_w, max_screen_w))
     return drawer_w, use_h, guide_zoom
 
 
-def _compute_gtk4_drawer_geometry(Gdk, ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "0.55"):
+def _compute_gtk4_drawer_geometry(
+    Gdk,
+    ui_scale_pref: str = "auto",
+    shell_metrics=None,
+    guide_scale_pref: str = "0.55",
+    guide_width_pref=None,
+):
     """Compute steady .guide-drawer width, monitor height, and WebKit zoom level."""
     mon_w, mon_h = 1920, 1080
     try:
@@ -553,7 +584,14 @@ def _compute_gtk4_drawer_geometry(Gdk, ui_scale_pref: str = "auto", shell_metric
                             mon_h = int(geo.height)
     except Exception:
         pass
-    return _compute_drawer_metrics(mon_w, mon_h, ui_scale_pref, shell_metrics=shell_metrics, guide_scale_pref=guide_scale_pref)
+    return _compute_drawer_metrics(
+        mon_w,
+        mon_h,
+        ui_scale_pref,
+        shell_metrics=shell_metrics,
+        guide_scale_pref=guide_scale_pref,
+        guide_width_pref=guide_width_pref,
+    )
 
 
 def _guide_metrics_js(drawer_w: int, mon_h: int, scale: float, shell_metrics=None) -> str:
@@ -562,6 +600,7 @@ def _guide_metrics_js(drawer_w: int, mon_h: int, scale: float, shell_metrics=Non
     payload = {
         "scale": round(base_sc, 2),
         "guideScale": round(float(scale or LOCKED_GUIDE_SCALE), 2),
+        "guideWidth": int(drawer_w),
         "drawerWidthPx": int(drawer_w),
         "screenW": int(sm.get("screenW") or 0),
         "screenH": int(sm.get("screenH") or mon_h or 1080),
@@ -718,7 +757,7 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
         init_drawer_size = (0, 0)
         init_drawer_zoom = 1.0
         if WebKit is not None and Gtk4LayerShell is not None:
-            drawer_w, mon_h, drawer_zoom = _compute_gtk4_drawer_geometry(Gdk)
+            drawer_w, mon_h, drawer_zoom = _compute_gtk4_drawer_geometry(Gdk, guide_width_pref=poller.get_guide_width())
             init_drawer_size = (drawer_w, mon_h)
             init_drawer_zoom = drawer_zoom
             guide_win = Gtk.ApplicationWindow(application=gtk_app, title="BuildSlateDE Quick Guide Overlay")
@@ -903,7 +942,13 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                             pass
                         state["guide_hide_timer"] = 0
                     sm = poller.get_shell_metrics()
-                    dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk, poller.get_ui_scale(), shell_metrics=sm, guide_scale_pref=poller.get_guide_scale())
+                    dw, mh, dz = _compute_gtk4_drawer_geometry(
+                        Gdk,
+                        poller.get_ui_scale(),
+                        shell_metrics=sm,
+                        guide_scale_pref=poller.get_guide_scale(),
+                        guide_width_pref=poller.get_guide_width(),
+                    )
                     if (dw, mh) != state["guide_size"]:
                         state["guide_size"] = (dw, mh)
                         guide_win.set_default_size(dw, mh)
@@ -959,24 +1004,33 @@ def run_gtk4(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         GLib.timeout_add(focus_delay_ms, _post_reveal_focus)
                 elif g_open and state["guide_vis"]:
                     sm = poller.get_shell_metrics()
-                    dw, mh, dz = _compute_gtk4_drawer_geometry(Gdk, poller.get_ui_scale(), shell_metrics=sm, guide_scale_pref=poller.get_guide_scale())
-                    if (dw, mh) != state["guide_size"]:
+                    dw, mh, dz = _compute_gtk4_drawer_geometry(
+                        Gdk,
+                        poller.get_ui_scale(),
+                        shell_metrics=sm,
+                        guide_scale_pref=poller.get_guide_scale(),
+                        guide_width_pref=poller.get_guide_width(),
+                    )
+                    size_changed = (dw, mh) != state["guide_size"]
+                    zoom_changed = abs(float(dz) - float(state["guide_zoom"] or LOCKED_GUIDE_SCALE)) >= 0.005
+                    if size_changed:
                         state["guide_size"] = (dw, mh)
                         guide_win.set_default_size(dw, mh)
                         guide_win.set_size_request(dw, -1)
                         if guide_wv is not None:
                             guide_wv.set_size_request(dw, -1)
-                    if abs(float(dz) - float(state["guide_zoom"] or LOCKED_GUIDE_SCALE)) >= 0.005:
+                    if zoom_changed:
                         state["guide_zoom"] = dz
-                        if guide_wv is not None:
-                            try:
+                    if (size_changed or zoom_changed) and guide_wv is not None:
+                        try:
+                            if zoom_changed:
                                 guide_wv.set_zoom_level(float(dz))
-                                guide_wv.evaluate_javascript(
-                                    _guide_metrics_js(dw, mh, dz, sm),
-                                    -1, None, None, None, None, None,
-                                )
-                            except Exception:
-                                pass
+                            guide_wv.evaluate_javascript(
+                                _guide_metrics_js(dw, mh, dz, sm),
+                                -1, None, None, None, None, None,
+                            )
+                        except Exception:
+                            pass
                 elif not g_open and state["guide_vis"]:
                     state["guide_vis"] = False
                     state["guide_anim_gen"] += 1
@@ -1173,7 +1227,7 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
     hud_win.connect("realize", _make_ct)
     hud_win.connect("size-allocate", lambda *_: (_make_ct(), _apply_gtk3_pos(state["pos"])))
 
-    def _compute_gtk3_drawer_geometry(ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "0.55"):
+    def _compute_gtk3_drawer_geometry(ui_scale_pref: str = "auto", shell_metrics=None, guide_scale_pref: str = "0.55", guide_width_pref=None):
         mon_w, mon_h = 1920, 1080
         try:
             disp = Gdk.Display.get_default()
@@ -1183,7 +1237,14 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                 mon_w, mon_h = int(geo.width), int(geo.height)
         except Exception:
             pass
-        return _compute_drawer_metrics(mon_w, mon_h, ui_scale_pref, shell_metrics=shell_metrics, guide_scale_pref=guide_scale_pref)
+        return _compute_drawer_metrics(
+            mon_w,
+            mon_h,
+            ui_scale_pref,
+            shell_metrics=shell_metrics,
+            guide_scale_pref=guide_scale_pref,
+            guide_width_pref=guide_width_pref,
+        )
 
     def _apply_gtk3_guide_anchors(win, side: str):
         if GtkLayerShell is None:
@@ -1359,7 +1420,12 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                         pass
                     state["guide_hide_timer"] = 0
                 sm3 = poller.get_shell_metrics()
-                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(poller.get_ui_scale(), shell_metrics=sm3, guide_scale_pref=poller.get_guide_scale())
+                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(
+                    poller.get_ui_scale(),
+                    shell_metrics=sm3,
+                    guide_scale_pref=poller.get_guide_scale(),
+                    guide_width_pref=poller.get_guide_width(),
+                )
                 if (dw3, mh3) != state["guide_size"]:
                     state["guide_size"] = (dw3, mh3)
                     guide_win.set_default_size(dw3, mh3)
@@ -1412,21 +1478,29 @@ def run_gtk3(base_url: str, use_layer_shell: bool, enable_guide_layer: bool, api
                     GLib.timeout_add(focus_delay3, _post_reveal_focus3)
             elif g_open and state["guide_vis"]:
                 sm3 = poller.get_shell_metrics()
-                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(poller.get_ui_scale(), shell_metrics=sm3, guide_scale_pref=poller.get_guide_scale())
-                if (dw3, mh3) != state["guide_size"]:
+                dw3, mh3, dz3 = _compute_gtk3_drawer_geometry(
+                    poller.get_ui_scale(),
+                    shell_metrics=sm3,
+                    guide_scale_pref=poller.get_guide_scale(),
+                    guide_width_pref=poller.get_guide_width(),
+                )
+                size_changed3 = (dw3, mh3) != state["guide_size"]
+                zoom_changed3 = abs(float(dz3) - float(state["guide_zoom"] or LOCKED_GUIDE_SCALE)) >= 0.005
+                if size_changed3:
                     state["guide_size"] = (dw3, mh3)
                     guide_win.set_default_size(dw3, mh3)
                     guide_win.set_size_request(dw3, -1)
                     if gwv is not None:
                         gwv.set_size_request(dw3, -1)
-                if abs(float(dz3) - float(state["guide_zoom"] or LOCKED_GUIDE_SCALE)) >= 0.005:
+                if zoom_changed3:
                     state["guide_zoom"] = dz3
-                    if gwv is not None:
-                        try:
+                if (size_changed3 or zoom_changed3) and gwv is not None:
+                    try:
+                        if zoom_changed3:
                             gwv.set_zoom_level(float(dz3))
-                            gwv.run_javascript(_guide_metrics_js(dw3, mh3, dz3, sm3), None, None, None)
-                        except Exception:
-                            pass
+                        gwv.run_javascript(_guide_metrics_js(dw3, mh3, dz3, sm3), None, None, None)
+                    except Exception:
+                        pass
             elif not g_open and state["guide_vis"]:
                 state["guide_vis"] = False
                 state["guide_anim_gen"] += 1

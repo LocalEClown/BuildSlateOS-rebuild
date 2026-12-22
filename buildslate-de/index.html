@@ -51,17 +51,6 @@
       <div id="info-meta"></div>
     </section>
 
-    <div id="app-crash-banner" class="app-crash-banner hidden" role="alert" aria-live="polite">
-      <div class="app-crash-banner-body">
-        <span class="app-crash-banner-dot" aria-hidden="true"></span>
-        <div class="app-crash-banner-text">
-          <strong id="app-crash-banner-title">Oops, it seems like this app closed unexpectedly.</strong>
-          <span id="app-crash-banner-sub"></span>
-        </div>
-      </div>
-      <button type="button" id="app-crash-banner-dismiss" class="ed-mini">Dismiss</button>
-    </div>
-
     <section id="shelves-viewport">
       <div id="shelves"></div>
     </section>
@@ -104,7 +93,7 @@
       <div class="panel-head">
         <div>
           <h2 id="settings-heading">Settings</h2>
-          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.39</p>
+          <p class="settings-sub" id="settings-version-sub">Customize desktop environment, controls, audio, layout, and libraries · v0.7.40</p>
         </div>
         <div class="panel-head-acts">
           <button type="button" id="settings-to-modern-btn" class="ed-mini">SteamOS View</button>
@@ -126,7 +115,7 @@
       <aside class="s2-sidebar" aria-label="Settings categories">
         <div class="s2-brand">
           <h2 id="s2-heading">Settings</h2>
-          <span class="s2-ver tabular" id="s2-version-badge">v0.7.39</span>
+          <span class="s2-ver tabular" id="s2-version-badge">v0.7.40</span>
         </div>
         <nav id="s2-nav" class="s2-nav" role="tablist"></nav>
         <div id="s2-anim-preview" class="s2-anim-preview hidden" aria-label="Animation preview">
@@ -394,21 +383,17 @@
         <div id="guide-perf-view" class="guide-view hidden">
           <div class="guide-section">
             <div class="guide-sec-head">
-              <h3>Guide Bar Scale &amp; Width</h3>
-              <button type="button" id="guide-scale-reset-btn" class="ed-mini">Reset Default</button>
+              <h3>Quick Guide Bar Width</h3>
+              <span id="guide-width-val" class="guide-sub tabular guide-width-val">380px</span>
             </div>
-            <div class="guide-row">
-              <label for="guide-scale-range">Content Zoom</label>
-              <input type="range" id="guide-scale-range" min="40" max="125" step="5" value="55">
-              <span id="guide-scale-val" class="tabular guide-scale-val">0.55x</span>
+            <div class="guide-row guide-width-row">
+              <input type="range" id="guide-width-range" min="240" max="760" step="20" value="380" aria-label="Quick Guide Bar Width">
+              <button type="button" id="guide-width-reset-btn" class="ed-mini">Reset</button>
             </div>
-            <div class="guide-row">
-              <label for="guide-width-range">Drawer Width</label>
-              <input type="range" id="guide-width-range" min="320" max="720" step="20" value="490">
-              <span id="guide-width-val" class="tabular guide-scale-val">490px</span>
-            </div>
-            <p class="guide-sub">Adjust live to customize Quick Guide size and width.</p>
+            <p class="guide-sub">Adjust width with D-pad Left/Right or slider. Resizes live above apps and games.</p>
           </div>
+
+          <div class="guide-section">
             <div class="guide-sec-head">
               <h3>Live Performance Telemetry</h3>
               <span id="perf-active-title" class="guide-sub">System Idle</span>
@@ -472,7 +457,7 @@
           <div class="guide-section">
             <div class="guide-sec-head">
               <h3>System Updates</h3>
-              <span id="guide-update-ver" class="guide-sub tabular">v0.7.39</span>
+              <span id="guide-update-ver" class="guide-sub tabular">v0.7.40</span>
             </div>
             <div class="guide-update-card">
               <div id="guide-update-title" class="guide-update-title">System Update</div>
@@ -875,19 +860,6 @@
     </div>
   </div>
 
-  <!-- Step 4A-1: Hold-Select 5-second Close Timeout Prompt (Wait / Force Quit) -->
-  <div id="close-timeout-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="close-timeout-title">
-    <div class="panel devmode-panel confirm-action-panel close-timeout-panel">
-      <h2 id="close-timeout-title">App Still Closing</h2>
-      <p id="close-timeout-body" class="devmode-body">This app did not close within 5 seconds. You can wait longer or force quit it now.</p>
-      <p id="close-timeout-warning" class="close-timeout-warning hidden"></p>
-      <div class="devmode-acts">
-        <button type="button" id="close-timeout-wait" class="ed-btn primary">Wait (B)</button>
-        <button type="button" id="close-timeout-force" class="ed-btn danger">Force Quit</button>
-      </div>
-    </div>
-  </div>
-
   <!-- Silent Steam Installer (SteamCMD) Auto-Install & One-Time Login Modal -->
   <div id="steamcmd-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="steamcmd-title">
     <div class="panel devmode-panel helper-setup-panel">
@@ -1246,7 +1218,7 @@
       <aside class="s2-sidebar" aria-label="Desktop system categories">
         <div class="s2-brand">
           <h2 id="de-hub-heading">Control Center</h2>
-          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.39</span>
+          <span class="s2-ver tabular" id="de-hub-version-badge">v0.7.40</span>
         </div>
         <nav id="de-hub-nav" class="s2-nav" role="tablist"></nav>
         <div class="s2-sidebar-foot">

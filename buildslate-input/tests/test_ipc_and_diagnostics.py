@@ -20,8 +20,8 @@ from buildslate_input.ipc_server import IpcClient, IpcServer, _send_all_nonblock
 
 
 class TestIpcNonblockingAndDiagnostics(unittest.TestCase):
-    def test_version_is_v0_7_38(self) -> None:
-        self.assertEqual(INPUT_VERSION, "0.7.38")
+    def test_version_is_v0_7_40(self) -> None:
+        self.assertEqual(INPUT_VERSION, "0.7.40")
 
     def test_send_all_nonblocking_recovers_from_blocking_io_and_partial_writes(self) -> None:
         class _FlakySocket:
