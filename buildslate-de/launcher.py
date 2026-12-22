@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.3"
+VERSION = "0.9.4"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -97,6 +97,7 @@ _SERVER_PORT = 8777
 _SERVER_REF = None
 _SHELL_SWITCH_TARGET = None  # "native" | "legacy" | None
 _SHELL_RESTART_REQUESTED = False
+_LAST_NATIVE_FALLBACK_REASON = ""
 _MOUSE_MODE_ACTIVE = False
 _MOUSE_MODE_SEQ = 0
 _MOUSE_MODE_FORCE_SEQ = 0
@@ -20045,11 +20046,13 @@ def _desktop_ui_mode_info():
         pyside_ok = False
     return {
         "ok": True,
+        "activeShell": "web",
         "mode": _get_ui_mode(),
         "nativeEntryExists": native_exists,
         "pysideAvailable": pyside_ok,
         "nativeReady": _native_qt_ready(),
         "canSwitchToNative": native_exists and pyside_ok,
+        "lastError": _LAST_NATIVE_FALLBACK_REASON,
         "version": VERSION,
     }
 
@@ -20101,8 +20104,10 @@ def _desktop_set_ui_mode(req_body=None):
 
 
 def _try_launch_native_shell(session_mode=False, backend_url="", session_token=""):
+    global _LAST_NATIVE_FALLBACK_REASON
     native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
     if not os.path.isfile(native_entry):
+        _LAST_NATIVE_FALLBACK_REASON = "Native shell files are missing from this install."
         return None
     if os.environ.get("BUILDSLATE_FORCE_LEGACY") == "1":
         return None
@@ -20111,9 +20116,11 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
     try:
         import importlib.util
         if importlib.util.find_spec("PySide6") is None:
+            _LAST_NATIVE_FALLBACK_REASON = "PySide6 is not installed on this PC yet."
             log("Native shell skipped: PySide6 is not installed — falling back to legacy web shell.")
             return None
-    except Exception:
+    except Exception as exc:
+        _LAST_NATIVE_FALLBACK_REASON = "Could not check PySide6: %s" % exc
         return None
 
     env = dict(os.environ)
@@ -20126,20 +20133,49 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
     if session_mode:
         env["BUILDSLATE_DE_SESSION"] = "1"
 
+    _LAST_NATIVE_FALLBACK_REASON = ""
+    log_path = os.path.join(_state_dir(), "native-shell.log")
+    try:
+        os.makedirs(_state_dir(), exist_ok=True)
+    except Exception:
+        pass
     log("Launching Native BuildSlateOS Qt6/QML shell:", native_entry, "(backend:", backend_url or "offline", ")")
     started_at = time.monotonic()
+    log_fh = None
     try:
-        rc = subprocess.call([sys.executable, native_entry], env=env)
+        log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
+        rc = subprocess.call([sys.executable, native_entry], env=env, stdout=log_fh, stderr=log_fh)
     except Exception as e:
+        _LAST_NATIVE_FALLBACK_REASON = "Native shell failed to start: %s" % e
         log("Native shell failed to start (%s) — falling back to legacy web shell." % e)
         return None
+    finally:
+        if log_fh is not None:
+            try:
+                log_fh.close()
+            except Exception:
+                pass
     elapsed = time.monotonic() - started_at
     if rc == 42:
+        _LAST_NATIVE_FALLBACK_REASON = ""
         log("User requested switch back to legacy web shell (v0.7.41 UI).")
         os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
         return None
     if rc != 0 and elapsed < 6.0:
-        log("Native shell exited early (rc=%s after %.1fs) — safely falling back to legacy web shell." % (rc, elapsed))
+        tail_line = ""
+        try:
+            with open(log_path, "r", encoding="utf-8", errors="replace") as rf:
+                lines = [ln.strip() for ln in rf.read().splitlines() if ln.strip()]
+                if lines:
+                    tail_line = lines[-1][:180]
+        except Exception:
+            pass
+        _LAST_NATIVE_FALLBACK_REASON = (
+            "Native shell crashed on startup (code %s): %s" % (rc, tail_line)
+            if tail_line
+            else "Native shell crashed on startup (code %s after %.1fs)." % (rc, elapsed)
+        )
+        log("Native shell exited early (rc=%s after %.1fs) — safely falling back to legacy web shell. %s" % (rc, elapsed, tail_line))
         return None
     return int(rc)
 

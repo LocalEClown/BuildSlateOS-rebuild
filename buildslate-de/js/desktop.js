@@ -36,6 +36,7 @@
     updatePollTimer: null,
     rollbackBusy: false,
     uiModeBusy: false,
+    uiModeInfo: null,
     bootAcked: false,
     configBackups: null,
     selectedBackupId: "",
@@ -593,7 +594,16 @@
   }
 
   async function getUiMode() {
-    return apiGet("/api/desktop/ui-mode");
+    const j = await apiGet("/api/desktop/ui-mode");
+    if (j && j.ok) {
+      state.uiModeInfo = j;
+      notifyUpdateChange();
+    }
+    return j;
+  }
+
+  function getUiModeInfo() {
+    return state.uiModeInfo;
   }
 
   async function switchUiMode(mode, restart = true) {
@@ -2798,10 +2808,13 @@
       }
     });
 
-    Promise.allSettled([refreshSession(), refreshConfigBackups(), refreshNotifications(), refreshWindows()]).then(() => {
+    Promise.allSettled([refreshSession(), refreshConfigBackups(), refreshNotifications(), refreshWindows(), getUiMode()]).then(() => {
       if (!state.bootAcked) {
         state.bootAcked = true;
         apiPost("/api/desktop/boot-ok", {}).catch(() => {});
+      }
+      if (state.uiModeInfo && state.uiModeInfo.lastError) {
+        state.hooks.toast(state.uiModeInfo.lastError);
       }
       if (state.session && state.session.isRecoveryBoot) {
         const rv = String(state.session.runningVersion || currentVersion()).replace(/^v/i, "");
@@ -2843,6 +2856,7 @@
     getRollbackCardUiState,
     runRollback,
     getUiMode,
+    getUiModeInfo,
     switchUiMode,
     getBackupCardUiState,
     getBackupOptions,

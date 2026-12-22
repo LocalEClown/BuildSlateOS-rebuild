@@ -7767,10 +7767,40 @@
     {
       group: "desktop",
       label: "Switch to New Native Version",
-      desc: "Return to the new native BuildSlateOS Qt6/QML home shell and Quick Guide bar",
+      desc: "Currently running: Web Shell. Switch to the native BuildSlateOS Qt6/QML home shell and Quick Guide bar",
+      getDesc: () => {
+        const info = (window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function")
+          ? window.DesktopShell.getUiModeInfo()
+          : null;
+        if (info && info.lastError) return `Currently running: Web Shell. Last native error: ${info.lastError}`;
+        if (info && info.canSwitchToNative === false) {
+          return info.nativeEntryExists === false
+            ? "Currently running: Web Shell. Native shell files are not installed yet."
+            : "Currently running: Web Shell. PySide6 is not installed yet — run System Update to install it automatically.";
+        }
+        return "Currently running: Web Shell. Switch to the native BuildSlateOS Qt6/QML home shell and Quick Guide bar";
+      },
       action: true,
-      getActionVariant: () => "ready",
-      getActionLabel: () => "Switch to Native Shell",
+      getActionVariant: () => {
+        const info = (window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function")
+          ? window.DesktopShell.getUiModeInfo()
+          : null;
+        return (info && info.canSwitchToNative === false) ? "default" : "ready";
+      },
+      isActionDisabled: () => {
+        const info = (window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function")
+          ? window.DesktopShell.getUiModeInfo()
+          : null;
+        return Boolean(info && info.canSwitchToNative === false);
+      },
+      getActionLabel: () => {
+        const info = (window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function")
+          ? window.DesktopShell.getUiModeInfo()
+          : null;
+        if (info && info.canSwitchToNative === false) return "Native Unavailable";
+        if (info && info.lastError) return "Retry Native Shell";
+        return "Switch to Native Shell";
+      },
       run: () => {
         if (window.DesktopShell && typeof window.DesktopShell.switchUiMode === "function") {
           window.DesktopShell.switchUiMode("native", true);
@@ -11084,7 +11114,7 @@
     const verEl = $("#guide-update-ver");
     if (verEl) {
       const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.41").replace(/^v/i, "");
-      verEl.textContent = `v${v}`;
+      verEl.textContent = `Web Shell · v${v}`;
     }
     const titleEl = $("#guide-update-title");
     if (titleEl) titleEl.textContent = u.label || "System Update";
@@ -11116,6 +11146,35 @@
       const showRecheck = !u.disabled && (u.mode === "install" || u.mode === "confirm_unverified");
       recheckBtn.classList.toggle("hidden", !showRecheck);
       recheckBtn.disabled = Boolean(u.disabled);
+    }
+
+    const nativeBtn = $("#guide-switch-native-btn");
+    const nativeNote = $("#guide-native-note");
+    const uiInfo = (window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function")
+      ? window.DesktopShell.getUiModeInfo()
+      : null;
+    if (nativeBtn) {
+      if (uiInfo && uiInfo.canSwitchToNative === false) {
+        nativeBtn.textContent = "Native Shell Unavailable";
+        nativeBtn.disabled = true;
+      } else if (uiInfo && uiInfo.lastError) {
+        nativeBtn.textContent = "Retry Native Shell";
+        nativeBtn.disabled = false;
+      } else {
+        nativeBtn.textContent = "Switch to Native Shell";
+        nativeBtn.disabled = false;
+      }
+    }
+    if (nativeNote) {
+      let noteText = "";
+      if (uiInfo && uiInfo.lastError) noteText = uiInfo.lastError;
+      else if (uiInfo && uiInfo.canSwitchToNative === false) {
+        noteText = uiInfo.nativeEntryExists === false
+          ? "Native shell files are not installed yet."
+          : "PySide6 is not installed yet — run System Update to install it automatically.";
+      }
+      nativeNote.textContent = noteText;
+      nativeNote.classList.toggle("hidden", !noteText);
     }
 
     if (guideOpen && guideSubView === "perf") {
