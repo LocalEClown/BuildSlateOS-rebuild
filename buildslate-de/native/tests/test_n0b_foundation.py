@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.9.2")
+        self.assertEqual(VERSION, "0.9.3")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 
@@ -256,16 +256,16 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
     def test_update_checker_logic(self) -> None:
         from services.updater import check_for_updates
 
-        newer = check_for_updates("0.9.2", fetch_fn=lambda repo, cur: ("0.9.3", ""))
+        newer = check_for_updates("0.9.3", fetch_fn=lambda repo, cur: ("0.9.4", ""))
         self.assertTrue(newer.ok)
         self.assertTrue(newer.update_available)
-        self.assertEqual(newer.latest_version, "0.9.3")
+        self.assertEqual(newer.latest_version, "0.9.4")
 
-        same = check_for_updates("0.9.2", fetch_fn=lambda repo, cur: ("0.9.2", ""))
+        same = check_for_updates("0.9.3", fetch_fn=lambda repo, cur: ("0.9.3", ""))
         self.assertTrue(same.ok)
         self.assertFalse(same.update_available)
 
-        err = check_for_updates("0.9.2", fetch_fn=lambda repo, cur: ("", "offline"))
+        err = check_for_updates("0.9.3", fetch_fn=lambda repo, cur: ("", "offline"))
         self.assertFalse(err.ok)
         self.assertFalse(err.update_available)
         self.assertIn("offline", err.message)
@@ -277,6 +277,10 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
         self.assertIn("def _desktop_set_ui_mode(req_body=None):", launcher_src)
         self.assertIn('os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)', launcher_src)
         self.assertIn('a != "--legacy"', launcher_src)
+        self.assertIn("_SHELL_SWITCH_TARGET = raw_mode", launcher_src)
+        self.assertIn("_SHELL_RESTART_REQUESTED = True", launcher_src)
+        self.assertIn('Switching in-place from legacy web shell to native Qt6/QML shell (no logout).', launcher_src)
+        self.assertIn('Switching in-place from native Qt6/QML shell to legacy web shell (no logout).', launcher_src)
 
         desktop_js = (REPO_ROOT / "js" / "desktop.js").read_text(encoding="utf-8")
         self.assertIn("async function getUiMode()", desktop_js)

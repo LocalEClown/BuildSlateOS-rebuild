@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.2"
+VERSION = "0.9.3"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -95,6 +95,8 @@ _OSD_BANNER_TEXT = ""
 _OSD_BANNER_UNTIL = 0.0
 _SERVER_PORT = 8777
 _SERVER_REF = None
+_SHELL_SWITCH_TARGET = None  # "native" | "legacy" | None
+_SHELL_RESTART_REQUESTED = False
 _MOUSE_MODE_ACTIVE = False
 _MOUSE_MODE_SEQ = 0
 _MOUSE_MODE_FORCE_SEQ = 0
@@ -8690,6 +8692,8 @@ def _perform_power_action(action, target_session="plasma"):
         return True, "Launcher minimized"
     if act == "restart":
         if not DRY_LAUNCH:
+            global _SHELL_RESTART_REQUESTED
+            _SHELL_RESTART_REQUESTED = True
             def _do_restart():
                 time.sleep(0.35)
                 _terminate_launcher_browsers()
@@ -20074,14 +20078,23 @@ def _desktop_set_ui_mode(req_body=None):
         else "Switching to the legacy web shell (v0.7.41 UI)…"
     )
     if want_restart and not DRY_LAUNCH:
-        def _delayed_switch_restart():
-            time.sleep(0.8)
-            _perform_power_action("restart")
-        threading.Thread(target=_delayed_switch_restart, daemon=True, name="ui-mode-restart").start()
+        global _SHELL_SWITCH_TARGET
+        _SHELL_SWITCH_TARGET = raw_mode
+        if raw_mode == "native":
+            def _delayed_switch_to_native():
+                time.sleep(0.3)
+                _terminate_launcher_browsers()
+            threading.Thread(target=_delayed_switch_to_native, daemon=True, name="ui-mode-switch-native").start()
+        else:
+            def _delayed_switch_restart():
+                time.sleep(0.3)
+                _perform_power_action("restart")
+            threading.Thread(target=_delayed_switch_restart, daemon=True, name="ui-mode-restart").start()
     return 200, {
         "ok": True,
         "mode": raw_mode,
         "restarting": bool(want_restart and not DRY_LAUNCH),
+        "switching": bool(want_restart and not DRY_LAUNCH),
         "message": msg if want_restart else ("Saved UI mode: %s" % raw_mode),
         "version": VERSION,
     }
@@ -20233,43 +20246,70 @@ def main():
             _remove_runtime_session_token()
             return 0
 
-    if not args.dry_launch and not args.legacy:
-        native_rc = _try_launch_native_shell(
-            session_mode=bool(args.session),
-            backend_url=url,
-            session_token=SESSION_TOKEN,
-        )
-        if native_rc is not None:
-            _stop_native_overlay_host()
-            _remove_runtime_session_token()
-            server.shutdown()
-            return native_rc
-
-    candidates = shell_candidates(url, session_mode=bool(args.session))
-    if not candidates:
-        _remove_runtime_session_token()
-        alert("No supported shell host or browser found. Install webkitgtk6.0/webkit2gtk4.1, Chromium, or Firefox.")
-        return 1
-
+    global _SHELL_SWITCH_TARGET, _SHELL_RESTART_REQUESTED
+    force_legacy_once = bool(args.legacy)
     last_rc = 0
     try:
-        for idx, (backend_name, cmd) in enumerate(candidates):
-            os.environ["COUCH_DE_SHELL_ACTIVE"] = backend_name
-            log("Opening shell host [%s]" % backend_name)
-            started_at = time.monotonic()
-            shell_env = dict(os.environ)
-            if backend_name in ("webkitgtk", "qtwebengine"):
-                shell_env["BUILDSLATE_DE_API_TOKEN"] = SESSION_TOKEN
-            _LAUNCHER_BROWSER_PROC = subprocess.Popen(cmd, env=shell_env, start_new_session=True)
-            last_rc = _LAUNCHER_BROWSER_PROC.wait()
-            elapsed = time.monotonic() - started_at
-            log("Shell host [%s] exited rc=%s after %.1fs" % (backend_name, last_rc, elapsed))
-            # If the backend returned 42 (unsupported), crashed (< 6s non-zero), OR exited prematurely (< 3s in session mode),
-            # automatically fail over to the next candidate instead of dropping back to SDDM!
-            premature_session_exit = bool(args.session) and elapsed < 3.0
-            if idx + 1 < len(candidates) and (last_rc == 42 or (last_rc != 0 and elapsed < 6.0) or premature_session_exit):
-                log("Failing over from [%s] to next shell candidate..." % backend_name)
+        while True:
+            _SHELL_SWITCH_TARGET = None
+            if not args.dry_launch and not force_legacy_once:
+                native_rc = _try_launch_native_shell(
+                    session_mode=bool(args.session),
+                    backend_url=url,
+                    session_token=SESSION_TOKEN,
+                )
+                if native_rc is not None:
+                    if _SHELL_SWITCH_TARGET == "legacy":
+                        log("Switching in-place from native Qt6/QML shell to legacy web shell (no logout).")
+                        _SHELL_SWITCH_TARGET = None
+                        force_legacy_once = True
+                        os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
+                        continue
+                    if _SHELL_RESTART_REQUESTED:
+                        log("Restart requested — keeping Wayland session alive while relaunching.")
+                        time.sleep(5.0)
+                        continue
+                    return native_rc
+            force_legacy_once = False
+
+            candidates = shell_candidates(url, session_mode=bool(args.session))
+            if not candidates:
+                alert("No supported shell host or browser found. Install webkitgtk6.0/webkit2gtk4.1, Chromium, or Firefox.")
+                return 1
+
+            for idx, (backend_name, cmd) in enumerate(candidates):
+                os.environ["COUCH_DE_SHELL_ACTIVE"] = backend_name
+                log("Opening shell host [%s]" % backend_name)
+                started_at = time.monotonic()
+                shell_env = dict(os.environ)
+                if backend_name in ("webkitgtk", "qtwebengine"):
+                    shell_env["BUILDSLATE_DE_API_TOKEN"] = SESSION_TOKEN
+                _LAUNCHER_BROWSER_PROC = subprocess.Popen(cmd, env=shell_env, start_new_session=True)
+                last_rc = _LAUNCHER_BROWSER_PROC.wait()
+                elapsed = time.monotonic() - started_at
+                log("Shell host [%s] exited rc=%s after %.1fs" % (backend_name, last_rc, elapsed))
+                if _SHELL_SWITCH_TARGET == "native" or _SHELL_RESTART_REQUESTED:
+                    break
+                # If the backend returned 42 (unsupported), crashed (< 6s non-zero), OR exited prematurely (< 3s in session mode),
+                # automatically fail over to the next candidate instead of dropping back to SDDM!
+                premature_session_exit = bool(args.session) and elapsed < 3.0
+                if idx + 1 < len(candidates) and (last_rc == 42 or (last_rc != 0 and elapsed < 6.0) or premature_session_exit):
+                    log("Failing over from [%s] to next shell candidate..." % backend_name)
+                    continue
+                break
+
+            if _SHELL_SWITCH_TARGET == "native":
+                log("Switching in-place from legacy web shell to native Qt6/QML shell (no logout).")
+                _SHELL_SWITCH_TARGET = None
+                _LAUNCHER_BROWSER_PROC = None
+                os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)
                 continue
+
+            if _SHELL_RESTART_REQUESTED:
+                log("Restart requested — keeping Wayland session alive while relaunching.")
+                time.sleep(5.0)
+                continue
+
             break
     finally:
         _stop_native_overlay_host()
