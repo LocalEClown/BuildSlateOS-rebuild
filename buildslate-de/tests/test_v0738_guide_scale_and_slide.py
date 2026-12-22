@@ -39,7 +39,7 @@ overlay_mod = _load_mod("buildslate_overlay_v0738", _OVERLAY_PATH)
 
 class TestV0738GuideScaleAndSlide(unittest.TestCase):
     def test_versions_are_v0_7_40(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.7.41")
+        self.assertEqual(launcher.VERSION, "0.8.0")
 
     def test_locked_055_scale_and_configurable_drawer_width(self) -> None:
         dw_1080, h_1080, zoom_1080 = overlay_mod._compute_drawer_metrics(1920, 1080)
