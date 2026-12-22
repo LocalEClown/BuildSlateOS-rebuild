@@ -11005,7 +11005,7 @@
   }
 
   function renderGuidePerfView() {
-    renderGuideScaleControl();
+    renderGuideWidthControl();
     const cfg = ensurePerformanceHudConfig();
     const p = perfTelemetry || {};
     const activeEl = $("#perf-active-title");

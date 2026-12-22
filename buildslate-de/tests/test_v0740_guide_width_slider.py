@@ -104,6 +104,7 @@ class TestV0740GuideWidthSlider(unittest.TestCase):
         self.assertIn('$("#guide-width-range")?.addEventListener("input"', app_js)
         self.assertIn('$("#guide-width-reset-btn")?.addEventListener("click"', app_js)
         self.assertIn('ov.style.setProperty("--guide-drawer-w"', app_js)
+        self.assertNotIn("renderGuideScaleControl", app_js)
 
 
 if __name__ == "__main__":
