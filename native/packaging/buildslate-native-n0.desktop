@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=BuildSlateOS Native (N0-B Self-Check)
+Comment=Phase N0-B native Qt6/QML skeleton, read-only ProDesk self-check, and LayerShellQt overlay proof
+Exec=/usr/local/bin/buildslate-native-shell
+Icon=preferences-system
+Terminal=false
+Categories=System;Utility;
