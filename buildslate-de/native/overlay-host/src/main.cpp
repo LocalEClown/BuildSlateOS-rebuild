@@ -1,4 +1,4 @@
-// BuildSlateOS Native v0.8.5 — Tiny C++ LayerShellQt Overlay Helper
+// BuildSlateOS Native v0.8.7 — Tiny C++ LayerShellQt Overlay Helper
 //
 // Strictly isolated to Wayland layer-shell windows so all services and the
 // main shell remain pure Python/PySide6.
@@ -19,6 +19,8 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
+#include <QScreen>
+#include <QSize>
 #include <QTimer>
 #include <QUrl>
 
@@ -52,7 +54,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("buildslate-overlay-host"));
-    app.setApplicationVersion(QStringLiteral("0.8.5"));
+    app.setApplicationVersion(QStringLiteral("0.8.7"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("BuildSlateOS Native LayerShellQt overlay helper (Phase N0-B)"));
@@ -95,25 +97,42 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    if (QGuiApplication::platformName() != QStringLiteral("wayland")) {
+        qCritical("buildslate-overlay-host requires Wayland (got platform '%s'). Set QT_QPA_PLATFORM=wayland.",
+                  qPrintable(QGuiApplication::platformName()));
+        return 2;
+    }
+
     // Apply click-through flag before mapping when non-interactive (closed/HUD mode)
     if (!interactive) {
         quickWin->setFlag(Qt::WindowTransparentForInput, true);
     }
     quickWin->setColor(Qt::transparent);
 
-    if (auto *lsWin = LayerShellQt::Window::get(quickWin)) {
-        lsWin->setLayer(LayerShellQt::Window::LayerOverlay);
-        lsWin->setExclusiveZone(-1);
-        lsWin->setScope(QStringLiteral("buildslate-overlay-test"));
-        lsWin->setAnchors(LayerShellQt::Window::Anchors(
-            LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorRight));
-        lsWin->setMargins(QMargins(24, 24, 24, 24));
-        // Never use KeyboardInteractivityExclusive on KWin.
-        lsWin->setKeyboardInteractivity(
-            interactive
-                ? LayerShellQt::Window::KeyboardInteractivityOnDemand
-                : LayerShellQt::Window::KeyboardInteractivityNone);
+    const QSize overlaySize(380, 92);
+    quickWin->resize(overlaySize);
+    if (QScreen *primary = QGuiApplication::primaryScreen()) {
+        quickWin->setScreen(primary);
     }
+
+    auto *lsWin = LayerShellQt::Window::get(quickWin);
+    if (!lsWin) {
+        qCritical("LayerShellQt::Window::get returned null — layer-shell protocol unavailable in this compositor.");
+        return 3;
+    }
+
+    lsWin->setLayer(LayerShellQt::Window::LayerOverlay);
+    lsWin->setExclusiveZone(-1);
+    lsWin->setScope(QStringLiteral("buildslate-overlay-test"));
+    lsWin->setAnchors(LayerShellQt::Window::Anchors(
+        LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorRight));
+    lsWin->setMargins(QMargins(24, 24, 24, 24));
+    lsWin->setDesiredSize(overlaySize);
+    // Never use KeyboardInteractivityExclusive on KWin.
+    lsWin->setKeyboardInteractivity(
+        interactive
+            ? LayerShellQt::Window::KeyboardInteractivityOnDemand
+            : LayerShellQt::Window::KeyboardInteractivityNone);
 
     quickWin->show();
 

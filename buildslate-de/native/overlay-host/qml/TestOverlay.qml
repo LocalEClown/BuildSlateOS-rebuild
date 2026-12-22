@@ -8,6 +8,10 @@ Window {
     id: overlay
     width: 380
     height: 92
+    minimumWidth: 380
+    minimumHeight: 92
+    maximumWidth: 380
+    maximumHeight: 92
     visible: false
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint

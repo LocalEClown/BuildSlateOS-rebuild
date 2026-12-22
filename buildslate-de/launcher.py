@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.8.5"
+VERSION = "0.8.7"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -20005,7 +20005,7 @@ def _native_qt_ready():
     return has_pyside and any(os.path.exists(p) for p in ls_paths)
 
 
-def _try_launch_native_shell(session_mode=False):
+def _try_launch_native_shell(session_mode=False, backend_url="", session_token=""):
     native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
     if not os.path.isfile(native_entry):
         return None
@@ -20024,10 +20024,14 @@ def _try_launch_native_shell(session_mode=False):
     env = dict(os.environ)
     env["BUILDSLATE_DE_HOME"] = APP_DIR
     env["BUILDSLATE_MANAGED_LAUNCH"] = "1"
+    if backend_url:
+        env["BUILDSLATE_BACKEND_URL"] = str(backend_url).rstrip("/")
+    if session_token:
+        env["BUILDSLATE_SESSION_TOKEN"] = str(session_token)
     if session_mode:
         env["BUILDSLATE_DE_SESSION"] = "1"
 
-    log("Launching Native BuildSlateOS Qt6/QML shell:", native_entry)
+    log("Launching Native BuildSlateOS Qt6/QML shell:", native_entry, "(backend:", backend_url or "offline", ")")
     started_at = time.monotonic()
     try:
         rc = subprocess.call([sys.executable, native_entry], env=env)
@@ -20082,11 +20086,6 @@ def main():
         except Exception as e:
             alert("Install failed: %s" % e)
             return 1
-
-    if not args.no_browser and not args.dry_launch and not args.legacy:
-        native_rc = _try_launch_native_shell(session_mode=bool(args.session))
-        if native_rc is not None:
-            return native_rc
 
     cfg = load_config()
     library = Library(args.steam_root)
@@ -20151,6 +20150,18 @@ def main():
             _stop_native_overlay_host()
             _remove_runtime_session_token()
             return 0
+
+    if not args.dry_launch and not args.legacy:
+        native_rc = _try_launch_native_shell(
+            session_mode=bool(args.session),
+            backend_url=url,
+            session_token=SESSION_TOKEN,
+        )
+        if native_rc is not None:
+            _stop_native_overlay_host()
+            _remove_runtime_session_token()
+            server.shutdown()
+            return native_rc
 
     candidates = shell_candidates(url, session_mode=bool(args.session))
     if not candidates:

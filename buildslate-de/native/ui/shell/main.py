@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Phase N0-B (v0.8.5).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.8.7).
 
-Opens as the primary shell after updating to v0.8.5, with:
-- Exact v0.7.41 dark/midnight/black/light tokens
-- Read-only ProDesk Self-Check screen
-- LayerShellQt test overlay launcher
-- Clear Switch Back to Old Version (v0.7.41) button (zero terminal)
-- Real Check for Updates / Install Update button (reusing update-de.sh)
+Connects directly to the existing v0.7.41 launcher.py loopback HTTP backend
+(via BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real
+games, apps, artwork, dock pins, bumper tabs, theme, audio, Wi-Fi, Bluetooth,
+running tasks, updates, and Switch Back to v0.7.41 menu all work immediately.
 """
 
 from __future__ import annotations
@@ -15,15 +13,27 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+import time
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 NATIVE_ROOT = Path(__file__).resolve().parent.parent.parent
 APP_ROOT = NATIVE_ROOT.parent
 if str(NATIVE_ROOT) not in sys.path:
     sys.path.insert(0, str(NATIVE_ROOT))
 
+from services.library_client import (
+    VALID_THEMES,
+    BackendClient,
+    build_dock_items,
+    build_tabs,
+    enrich_item_for_qml,
+    filter_items_for_tab,
+    normalize_theme,
+)
 from services.self_check import run_self_check, summarize_results, to_dict_list
 from services.ui_mode import EXIT_SWITCH_TO_LEGACY, MODE_LEGACY, write_ui_mode
 from services.updater import check_for_updates, find_updater_script
@@ -64,9 +74,10 @@ def _find_legacy_launcher() -> Path | None:
 
 def main() -> int:
     try:
-        from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
-        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+        from PySide6.QtGui import QGuiApplication, QImage
         from PySide6.QtQml import QQmlApplicationEngine
+        from PySide6.QtQuick import QQuickImageProvider
     except ImportError as exc:
         print(
             "PySide6 is not installed. Run the BuildSlateDE updater or install python3-pyside6.",
@@ -79,22 +90,125 @@ def main() -> int:
     app.setApplicationName("BuildSlateOS Native")
     app.setApplicationVersion(VERSION)
 
+    client = BackendClient()
+
+    class ArtImageProvider(QQuickImageProvider):
+        """Fetches real /art/* and /api/local-file images via X-BuildSlate-Token."""
+
+        def __init__(self) -> None:
+            super().__init__(QQuickImageProvider.ImageType.Image)
+
+        def requestImage(self, img_id: str, size, requestedSize):  # noqa: N802
+            raw = client.fetch_art_bytes(img_id)
+            if not raw:
+                return QImage()
+            img = QImage.fromData(raw)
+            if img.isNull():
+                return QImage()
+            if requestedSize.isValid() and (requestedSize.width() > 0 or requestedSize.height() > 0):
+                from PySide6.QtCore import Qt
+
+                img = img.scaled(requestedSize, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            return img
+
     class ShellBridge(QObject):
+        libraryChanged = Signal()
+        visibleItemsChanged = Signal()
+        tabsChanged = Signal()
+        dockChanged = Signal()
+        themeChanged = Signal()
+        clockChanged = Signal()
+        quickStatusChanged = Signal()
+        launchStatusChanged = Signal()
         checksChanged = Signal()
         statusChanged = Signal()
         updateStateChanged = Signal()
+        guideToggleRequested = Signal()
+        inputAction = Signal(str)
+
+        _statusFromThread = Signal(str)
+        _libraryFromThread = Signal(dict)
+        _quickStatusFromThread = Signal(dict)
+        _launchStatusFromThread = Signal(dict, list)
+        _updateStateFromThread = Signal(bool, bool, str, str)
+        _padActionFromThread = Signal(str)
+        _guideToggleFromThread = Signal()
 
         def __init__(self) -> None:
             super().__init__()
+            self._statusFromThread.connect(self._set_status)
+            self._libraryFromThread.connect(self._apply_library_payload)
+            self._quickStatusFromThread.connect(self._apply_quick_status)
+            self._launchStatusFromThread.connect(self._apply_launch_status)
+            self._updateStateFromThread.connect(self._apply_update_state)
+            self._padActionFromThread.connect(self.inputAction.emit)
+            self._guideToggleFromThread.connect(self.guideToggleRequested.emit)
+
+            self._raw_items: List[Dict[str, Any]] = []
+            self._ui_cfg: Dict[str, Any] = {}
+            self._tabs: List[Dict[str, Any]] = [{"id": "recent", "label": "Recent", "count": 0}]
+            self._active_tab_index = 0
+            self._visible_items: List[Dict[str, Any]] = []
+            self._dock_items: List[Dict[str, Any]] = []
+            self._running_ids: set = set()
+            self._library_loading = True
+            self._theme_name = "dark"
+            self._guide_side = "right"
+            self._guide_width = 380
+
+            # Live quick status
+            self._volume = 100
+            self._muted = False
+            self._wifi_available = False
+            self._wifi_enabled = False
+            self._bt_available = False
+            self._bt_enabled = False
+            self._game_mode_enabled = False
+            self._app_running = False
+            self._running_title = ""
+
+            # Clock
+            self._clock_text = ""
+            self._date_text = ""
+            self._update_clock()
+
+            # Diagnostics (secondary optional view)
             self._checks: List[Dict[str, str]] = []
             self._summary: Dict[str, int] = {"PASS": 0, "WARN": 0, "FAIL": 0, "UNSURE": 0}
+
+            # Status / toast
             self._status_message = ""
+            self._toast_timer = QTimer(self)
+            self._toast_timer.setSingleShot(True)
+            self._toast_timer.timeout.connect(self._clear_toast)
+
+            # Update state
             self._update_busy = False
             self._update_available = False
             self._latest_version = ""
             self._update_button_label = "Check for Updates"
-            self.refreshChecks()
 
+            # SSE stop handle
+            self._stop_event = threading.Event()
+
+            # Timers: clock (10s) and quick status/running poll (3.5s)
+            self._clock_timer = QTimer(self)
+            self._clock_timer.timeout.connect(self._update_clock)
+            self._clock_timer.start(10000)
+
+            self._poll_timer = QTimer(self)
+            self._poll_timer.timeout.connect(self._poll_system_async)
+            self._poll_timer.start(3500)
+
+            self.refreshLibrary()
+            if client.configured:
+                self._poll_system_async()
+                self._start_input_sse()
+
+        def shutdown(self) -> None:
+            self._stop_event.set()
+
+        # ---------------- Properties ----------------
         @Property(str, constant=True)
         def version(self) -> str:
             return VERSION
@@ -102,6 +216,86 @@ def main() -> int:
         @Property(str, constant=True)
         def legacyVersion(self) -> str:
             return LEGACY_BASELINE_VERSION
+
+        @Property(bool, constant=True)
+        def backendConnected(self) -> bool:
+            return client.configured
+
+        @Property(bool, notify=libraryChanged)
+        def libraryLoading(self) -> bool:
+            return self._library_loading
+
+        @Property("QVariantList", notify=tabsChanged)
+        def tabs(self) -> List[Dict[str, Any]]:
+            return self._tabs
+
+        @Property(int, notify=tabsChanged)
+        def activeTabIndex(self) -> int:
+            return self._active_tab_index
+
+        @Property("QVariantList", notify=visibleItemsChanged)
+        def visibleItems(self) -> List[Dict[str, Any]]:
+            return self._visible_items
+
+        @Property("QVariantList", notify=dockChanged)
+        def dockItems(self) -> List[Dict[str, Any]]:
+            return self._dock_items
+
+        @Property(str, notify=themeChanged)
+        def themeName(self) -> str:
+            return self._theme_name
+
+        @Property(str, notify=themeChanged)
+        def guideSide(self) -> str:
+            return self._guide_side
+
+        @Property(int, notify=themeChanged)
+        def guideWidth(self) -> int:
+            return self._guide_width
+
+        @Property(str, notify=clockChanged)
+        def clockText(self) -> str:
+            return self._clock_text
+
+        @Property(str, notify=clockChanged)
+        def dateText(self) -> str:
+            return self._date_text
+
+        @Property(int, notify=quickStatusChanged)
+        def volume(self) -> int:
+            return self._volume
+
+        @Property(bool, notify=quickStatusChanged)
+        def muted(self) -> bool:
+            return self._muted
+
+        @Property(bool, notify=quickStatusChanged)
+        def wifiAvailable(self) -> bool:
+            return self._wifi_available
+
+        @Property(bool, notify=quickStatusChanged)
+        def wifiEnabled(self) -> bool:
+            return self._wifi_enabled
+
+        @Property(bool, notify=quickStatusChanged)
+        def bluetoothAvailable(self) -> bool:
+            return self._bt_available
+
+        @Property(bool, notify=quickStatusChanged)
+        def bluetoothEnabled(self) -> bool:
+            return self._bt_enabled
+
+        @Property(bool, notify=quickStatusChanged)
+        def gameModeEnabled(self) -> bool:
+            return self._game_mode_enabled
+
+        @Property(bool, notify=launchStatusChanged)
+        def appRunning(self) -> bool:
+            return self._app_running
+
+        @Property(str, notify=launchStatusChanged)
+        def runningTitle(self) -> str:
+            return self._running_title
 
         @Property("QVariantList", notify=checksChanged)
         def checks(self) -> List[Dict[str, str]]:
@@ -127,18 +321,306 @@ def main() -> int:
         def updateButtonLabel(self) -> str:
             return self._update_button_label
 
-        def _set_status(self, msg: str) -> None:
+        # ---------------- Internal Helpers ----------------
+        def _set_status(self, msg: str, auto_clear_ms: int = 4500) -> None:
             self._status_message = msg
             self.statusChanged.emit()
+            if msg and auto_clear_ms > 0:
+                self._toast_timer.start(auto_clear_ms)
+
+        def _clear_toast(self) -> None:
+            if not self._update_busy and self._status_message:
+                self._status_message = ""
+                self.statusChanged.emit()
+
+        def _update_clock(self) -> None:
+            now = datetime.now()
+            use_24h = bool((self._ui_cfg.get("widgets") or {}).get("clock24h", False)) if isinstance(self._ui_cfg.get("widgets"), dict) else False
+            self._clock_text = now.strftime("%H:%M") if use_24h else now.strftime("%-I:%M %p") if sys.platform != "win32" else now.strftime("%I:%M %p")
+            self._date_text = now.strftime("%a %b %-d") if sys.platform != "win32" else now.strftime("%a %b %d")
+            self.clockChanged.emit()
+
+        def _rebuild_views(self) -> None:
+            prev_tab_id = ""
+            if 0 <= self._active_tab_index < len(self._tabs):
+                prev_tab_id = str(self._tabs[self._active_tab_index].get("id") or "")
+
+            self._tabs = build_tabs(self._raw_items, self._ui_cfg)
+            new_idx = 0
+            for idx, tab in enumerate(self._tabs):
+                if tab.get("id") == prev_tab_id:
+                    new_idx = idx
+                    break
+            self._active_tab_index = new_idx
+            self.tabsChanged.emit()
+
+            cur_tab_id = str(self._tabs[self._active_tab_index].get("id") or "recent")
+            filtered = filter_items_for_tab(self._raw_items, cur_tab_id, self._ui_cfg)
+            self._visible_items = [
+                enrich_item_for_qml(it, self._ui_cfg, self._running_ids, use_art_provider=client.configured)
+                for it in filtered
+            ]
+            self.visibleItemsChanged.emit()
+
+            dock_raw = build_dock_items(self._raw_items, self._ui_cfg)
+            self._dock_items = [
+                enrich_item_for_qml(it, self._ui_cfg, self._running_ids, use_art_provider=client.configured)
+                for it in dock_raw
+            ]
+            self.dockChanged.emit()
+
+        def _apply_library_payload(self, data: Dict[str, Any]) -> None:
+            self._library_loading = False
+            games = data.get("games")
+            self._raw_items = [g for g in games if isinstance(g, dict)] if isinstance(games, list) else []
+            ui = data.get("ui")
+            if isinstance(ui, dict):
+                self._ui_cfg = ui
+                self._theme_name = normalize_theme(ui.get("theme"))
+                gside = str(ui.get("guideSide") or "right").strip().lower()
+                self._guide_side = "left" if gside == "left" else "right"
+                try:
+                    gw = int(ui.get("guideWidth") or 380)
+                except (TypeError, ValueError):
+                    gw = 380
+                self._guide_width = max(240, min(760, gw))
+                self.themeChanged.emit()
+            self._rebuild_views()
+            self.libraryChanged.emit()
+
+        def _apply_quick_status(self, st: Dict[str, Any]) -> None:
+            if not isinstance(st, dict) or st.get("ok") is False:
+                return
+            if "volume" in st:
+                try:
+                    self._volume = int(st.get("volume") or 0)
+                except (TypeError, ValueError):
+                    pass
+            if "muted" in st:
+                self._muted = bool(st.get("muted"))
+            if "wifiAvailable" in st:
+                self._wifi_available = bool(st.get("wifiAvailable"))
+            if "wifiEnabled" in st:
+                self._wifi_enabled = bool(st.get("wifiEnabled"))
+            if "bluetoothAvailable" in st:
+                self._bt_available = bool(st.get("bluetoothAvailable"))
+            if "bluetoothEnabled" in st:
+                self._bt_enabled = bool(st.get("bluetoothEnabled"))
+            if "gameModeEnabled" in st:
+                self._game_mode_enabled = bool(st.get("gameModeEnabled"))
+            self.quickStatusChanged.emit()
+
+        def _apply_launch_status(self, ls: Dict[str, Any], tasks: List[Dict[str, Any]]) -> None:
+            running = bool(ls.get("running")) or bool(tasks)
+            title = str(ls.get("title") or ls.get("focusedTitle") or "")
+            if not title and tasks:
+                title = str(tasks[0].get("title") or tasks[0].get("name") or "")
+            new_ids = {str(t.get("id")) for t in tasks if isinstance(t, dict) and t.get("id")}
+            changed_ids = new_ids != self._running_ids
+            self._running_ids = new_ids
+            self._app_running = running
+            self._running_title = title
+            self.launchStatusChanged.emit()
+            if changed_ids:
+                self._rebuild_views()
+
+        def _apply_update_state(self, busy: bool, avail: bool, latest: str, label: str) -> None:
+            self._update_busy = busy
+            self._update_available = avail
+            self._latest_version = latest
+            self._update_button_label = label
+            self.updateStateChanged.emit()
+
+        def _poll_system_async(self) -> None:
+            if not client.configured:
+                return
+
+            def _worker() -> None:
+                st = client.fetch_quick_status()
+                if st.get("ok") is not False:
+                    self._quickStatusFromThread.emit(st)
+                ls = client.fetch_launch_status()
+                tasks = client.fetch_tasks()
+                self._launchStatusFromThread.emit(ls, tasks)
+
+            threading.Thread(target=_worker, daemon=True, name="native-status-poll").start()
+
+        def _start_input_sse(self) -> None:
+            def _on_sse(ev_name: str, payload: Dict[str, Any]) -> None:
+                if ev_name == "guide_sync":
+                    self._guideToggleFromThread.emit()
+                elif ev_name == "action" and payload.get("pressed", True):
+                    act = str(payload.get("action") or "").strip().lower()
+                    if act:
+                        self._padActionFromThread.emit(act)
+
+            threading.Thread(
+                target=client.stream_input_events,
+                args=(_on_sse, self._stop_event),
+                daemon=True,
+                name="native-input-sse",
+            ).start()
+
+        # ---------------- Slots ----------------
+        @Slot()
+        def refreshLibrary(self) -> None:
+            def _worker() -> None:
+                data = client.fetch_library()
+                self._libraryFromThread.emit(data)
+
+            threading.Thread(target=_worker, daemon=True, name="native-lib-load").start()
+
+        @Slot()
+        def rescanLibrary(self) -> None:
+            self._set_status("Refreshing library…")
+
+            def _worker() -> None:
+                if client.configured:
+                    client.rescan_library()
+                data = client.fetch_library()
+                self._libraryFromThread.emit(data)
+                count = len(data.get("games") or [])
+                self._statusFromThread.emit(f"Library updated ({count} items).")
+
+            threading.Thread(target=_worker, daemon=True, name="native-lib-rescan").start()
+
+        @Slot(int)
+        def selectTab(self, idx: int) -> None:
+            if 0 <= idx < len(self._tabs):
+                self._active_tab_index = idx
+                self.tabsChanged.emit()
+                cur_tab_id = str(self._tabs[idx].get("id") or "recent")
+                filtered = filter_items_for_tab(self._raw_items, cur_tab_id, self._ui_cfg)
+                self._visible_items = [
+                    enrich_item_for_qml(it, self._ui_cfg, self._running_ids, use_art_provider=client.configured)
+                    for it in filtered
+                ]
+                self.visibleItemsChanged.emit()
+
+        @Slot(str)
+        def launchItem(self, item_id: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid:
+                return
+            if not client.configured:
+                self._set_status("Backend is not connected yet. Switch back to v0.7.41 or restart BuildSlateOS.")
+                return
+            self._set_status("Launching…", 2500)
+
+            def _worker() -> None:
+                ok, msg = client.launch_item(iid)
+                self._statusFromThread.emit(msg)
+                if ok:
+                    time.sleep(0.8)
+                    ls = client.fetch_launch_status()
+                    tasks = client.fetch_tasks()
+                    self._launchStatusFromThread.emit(ls, tasks)
+
+            threading.Thread(target=_worker, daemon=True, name="native-launch-item").start()
+
+        @Slot()
+        def resumeRunningApp(self) -> None:
+            threading.Thread(
+                target=lambda: client.focus_running(title=self._running_title),
+                daemon=True,
+                name="native-focus-app",
+            ).start()
+
+        @Slot()
+        def stopRunningApp(self) -> None:
+            def _worker() -> None:
+                ok, msg = client.terminate_running(title=self._running_title)
+                self._statusFromThread.emit(msg or ("Stopped running app." if ok else "Could not stop app."))
+                ls = client.fetch_launch_status()
+                tasks = client.fetch_tasks()
+                self._launchStatusFromThread.emit(ls, tasks)
+
+            threading.Thread(target=_worker, daemon=True, name="native-stop-app").start()
+
+        @Slot()
+        def toggleMute(self) -> None:
+            def _worker() -> None:
+                _, _, st = client.quick_action("mute")
+                self._quickStatusFromThread.emit(st)
+
+            threading.Thread(target=_worker, daemon=True, name="native-mute").start()
+
+        @Slot(int)
+        def stepVolume(self, delta: int) -> None:
+            target = max(0, min(100, self._volume + int(delta)))
+            self._volume = target
+            self.quickStatusChanged.emit()
+
+            def _worker() -> None:
+                ok, st = client.set_volume(target)
+                if ok:
+                    self._quickStatusFromThread.emit(st)
+
+            threading.Thread(target=_worker, daemon=True, name="native-volume").start()
+
+        @Slot()
+        def toggleWifi(self) -> None:
+            def _worker() -> None:
+                _, msg, st = client.quick_action("wifi")
+                self._quickStatusFromThread.emit(st)
+                if msg:
+                    self._statusFromThread.emit(msg)
+
+            threading.Thread(target=_worker, daemon=True, name="native-wifi").start()
+
+        @Slot()
+        def toggleBluetooth(self) -> None:
+            def _worker() -> None:
+                _, msg, st = client.quick_action("bluetooth")
+                self._quickStatusFromThread.emit(st)
+                if msg:
+                    self._statusFromThread.emit(msg)
+
+            threading.Thread(target=_worker, daemon=True, name="native-bt").start()
+
+        @Slot()
+        def toggleGameMode(self) -> None:
+            def _worker() -> None:
+                _, msg, st = client.quick_action("game_mode")
+                self._quickStatusFromThread.emit(st)
+                if msg:
+                    self._statusFromThread.emit(msg)
+
+            threading.Thread(target=_worker, daemon=True, name="native-gamemode").start()
+
+        @Slot()
+        def cycleTheme(self) -> None:
+            idx = VALID_THEMES.index(self._theme_name) if self._theme_name in VALID_THEMES else 0
+            next_theme = VALID_THEMES[(idx + 1) % len(VALID_THEMES)]
+            self._theme_name = next_theme
+            self._ui_cfg["theme"] = next_theme
+            self.themeChanged.emit()
+            if client.configured:
+                threading.Thread(
+                    target=lambda: client.save_ui_patch({"theme": next_theme}),
+                    daemon=True,
+                    name="native-save-theme",
+                ).start()
+
+        @Slot(str)
+        def powerAction(self, action: str) -> None:
+            act = str(action or "").strip().lower()
+            if act not in ("logout", "reboot", "shutdown", "sleep", "suspend"):
+                return
+
+            def _worker() -> None:
+                ok, msg = client.power_action(act, confirmed=True)
+                if not ok:
+                    self._statusFromThread.emit(msg or f"Could not perform {act}.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-power").start()
 
         @Slot()
         def refreshChecks(self) -> None:
             raw = run_self_check()
             self._checks = to_dict_list(raw)
             self._summary = summarize_results(raw)
-            self._status_message = ""
             self.checksChanged.emit()
-            self.statusChanged.emit()
 
         @Slot()
         def launchTestOverlay(self) -> None:
@@ -149,18 +631,65 @@ def main() -> int:
                     "Grab the latest release update via Check for Updates."
                 )
                 return
+            cmd = [binary, "--test-overlay", "--duration", "10"]
+            qml_path = NATIVE_ROOT / "overlay-host" / "qml" / "TestOverlay.qml"
+            if qml_path.is_file():
+                cmd.extend(["--qml", str(qml_path)])
+            env = dict(os.environ)
+            if env.get("WAYLAND_DISPLAY") and not env.get("QT_QPA_PLATFORM"):
+                env["QT_QPA_PLATFORM"] = "wayland"
             try:
-                subprocess.Popen([binary, "--test-overlay"], start_new_session=True)
-                self._set_status(f"Launched test overlay ({binary}). Check above a fullscreen game.")
+                log_fd, log_path = tempfile.mkstemp(prefix="buildslate-overlay-", suffix=".log")
+                log_file = os.fdopen(log_fd, "w+", encoding="utf-8", errors="replace")
+                proc = subprocess.Popen(
+                    cmd,
+                    env=env,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                log_file.close()
+                self._set_status(f"Starting test overlay ({binary})…")
+
+                def _watch() -> None:
+                    try:
+                        proc.wait(timeout=0.9)
+                    except subprocess.TimeoutExpired:
+                        self._statusFromThread.emit(
+                            "Test overlay is running — look in the top-right corner for 10 seconds."
+                        )
+                        return
+                    rc = proc.returncode
+                    detail = ""
+                    try:
+                        detail = Path(log_path).read_text(encoding="utf-8", errors="replace").strip()
+                    except OSError:
+                        pass
+                    finally:
+                        try:
+                            os.unlink(log_path)
+                        except OSError:
+                            pass
+                    tail = detail.splitlines()[-1] if detail else f"exit code {rc}"
+                    if rc == 0:
+                        self._statusFromThread.emit(
+                            f"Test overlay closed immediately ({tail})."
+                        )
+                    else:
+                        self._statusFromThread.emit(
+                            f"Overlay failed (code {rc}): {tail}"
+                        )
+
+                threading.Thread(target=_watch, daemon=True, name="overlay-watch").start()
             except OSError as exc:
                 self._set_status(f"Failed to launch overlay helper: {exc}")
 
         @Slot()
         def switchToLegacy(self) -> None:
+            self._stop_event.set()
             write_ui_mode(MODE_LEGACY)
             managed = os.environ.get("BUILDSLATE_MANAGED_LAUNCH") == "1"
             if managed:
-                # Exit code 42 tells launcher.py / buildslate-de-inner to launch legacy UI immediately
                 app.exit(EXIT_SWITCH_TO_LEGACY)
                 return
             launcher = _find_legacy_launcher()
@@ -190,22 +719,14 @@ def main() -> int:
                 self._start_check_update()
 
         def _start_check_update(self) -> None:
-            self._update_busy = True
-            self._update_button_label = "Checking…"
-            self.updateStateChanged.emit()
-            self._set_status("Checking GitHub for updates…")
+            self._apply_update_state(True, False, self._latest_version, "Checking…")
+            self._set_status("Checking GitHub for updates…", 0)
 
             def _worker() -> None:
                 res = check_for_updates(VERSION)
-                self._update_busy = False
-                self._update_available = res.update_available
-                self._latest_version = res.latest_version
-                if res.update_available:
-                    self._update_button_label = f"Install Update (v{res.latest_version})"
-                else:
-                    self._update_button_label = "Check for Updates"
-                self.updateStateChanged.emit()
-                self._set_status(res.message)
+                label = f"Install Update (v{res.latest_version})" if res.update_available else "Check for Updates"
+                self._updateStateFromThread.emit(False, res.update_available, res.latest_version, label)
+                self._statusFromThread.emit(res.message)
 
             threading.Thread(target=_worker, daemon=True, name="native-update-check").start()
 
@@ -215,10 +736,8 @@ def main() -> int:
                 self._set_status("Could not find update-de.sh to install the update.")
                 return
             target_label = f"v{self._latest_version}" if self._latest_version else "latest"
-            self._update_busy = True
-            self._update_button_label = f"Updating to {target_label}…"
-            self.updateStateChanged.emit()
-            self._set_status(f"Downloading & installing {target_label} (enter your password if prompted)…")
+            self._apply_update_state(True, True, self._latest_version, f"Updating to {target_label}…")
+            self._set_status(f"Downloading & installing {target_label} (enter your password if prompted)…", 0)
 
             def _worker() -> None:
                 cmd = ["pkexec", "bash", str(updater), "--online"]
@@ -227,32 +746,27 @@ def main() -> int:
                 try:
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
                     if proc.returncode == 0:
-                        self._update_busy = False
-                        self._update_available = False
-                        self._update_button_label = "Updated — Restart App"
-                        self.updateStateChanged.emit()
-                        self._set_status(
+                        self._updateStateFromThread.emit(False, False, self._latest_version, "Updated — Restart App")
+                        self._statusFromThread.emit(
                             f"Updated cleanly to {target_label}! Close and reopen (or log out/in) to launch {target_label}."
                         )
                     else:
                         err = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
                         tail = err.splitlines()[-1] if err else f"exit code {proc.returncode}"
-                        self._update_busy = False
-                        self._update_button_label = f"Retry Update ({target_label})"
-                        self.updateStateChanged.emit()
-                        self._set_status(f"Update failed: {tail}")
+                        self._updateStateFromThread.emit(False, True, self._latest_version, f"Retry Update ({target_label})")
+                        self._statusFromThread.emit(f"Update failed: {tail}")
                 except Exception as exc:
-                    self._update_busy = False
-                    self._update_button_label = f"Retry Update ({target_label})"
-                    self.updateStateChanged.emit()
-                    self._set_status(f"Update failed: {exc}")
+                    self._updateStateFromThread.emit(False, True, self._latest_version, f"Retry Update ({target_label})")
+                    self._statusFromThread.emit(f"Update failed: {exc}")
 
             threading.Thread(target=_worker, daemon=True, name="native-update-install").start()
 
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(NATIVE_ROOT / "ui"))
+    engine.addImageProvider("art", ArtImageProvider())
 
     bridge = ShellBridge()
+    app.aboutToQuit.connect(bridge.shutdown)
     engine.rootContext().setContextProperty("bridge", bridge)
 
     qml_file = Path(__file__).resolve().parent / "Main.qml"

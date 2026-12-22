@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.8.5")
+        self.assertEqual(VERSION, "0.8.7")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 
@@ -200,6 +200,8 @@ class TestOverlayAndPortalRules(unittest.TestCase):
         self.assertIn("KeyboardInteractivityNone", cpp)
         self.assertIn("Qt::WindowTransparentForInput", cpp)
         self.assertIn("#include <QFileInfo>", cpp)
+        self.assertIn("#include <QSize>", cpp)
+        self.assertIn("setDesiredSize(", cpp)
         self.assertIn("/opt/buildslate-de/native/overlay-host/qml/TestOverlay.qml", cpp)
         # Ensure we never call setKeyboardInteractivity(...Exclusive)
         self.assertIsNone(re.search(r"setKeyboardInteractivity\([^)]*Exclusive", cpp))
@@ -254,16 +256,16 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
     def test_update_checker_logic(self) -> None:
         from services.updater import check_for_updates
 
-        newer = check_for_updates("0.8.5", fetch_fn=lambda repo, cur: ("0.8.6", ""))
+        newer = check_for_updates("0.8.7", fetch_fn=lambda repo, cur: ("0.8.8", ""))
         self.assertTrue(newer.ok)
         self.assertTrue(newer.update_available)
-        self.assertEqual(newer.latest_version, "0.8.6")
+        self.assertEqual(newer.latest_version, "0.8.8")
 
-        same = check_for_updates("0.8.5", fetch_fn=lambda repo, cur: ("0.8.5", ""))
+        same = check_for_updates("0.8.7", fetch_fn=lambda repo, cur: ("0.8.7", ""))
         self.assertTrue(same.ok)
         self.assertFalse(same.update_available)
 
-        err = check_for_updates("0.8.5", fetch_fn=lambda repo, cur: ("", "offline"))
+        err = check_for_updates("0.8.7", fetch_fn=lambda repo, cur: ("", "offline"))
         self.assertFalse(err.ok)
         self.assertFalse(err.update_available)
         self.assertIn("offline", err.message)
@@ -294,6 +296,174 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
         self.assertIn("Switch Back to Old Version", main_qml)
         self.assertIn("bridge.checkOrInstallUpdate()", main_qml)
         self.assertIn("bridge.switchToLegacy()", main_qml)
+        self.assertIn("TopBar {", main_qml)
+        self.assertIn("DockBar {", main_qml)
+        self.assertIn("GuideBar {", main_qml)
+        self.assertIn("GameCard {", main_qml)
+
+        guide_qml = (NATIVE_ROOT / "ui" / "shell" / "GuideBar.qml").read_text(encoding="utf-8")
+        self.assertIn("Switch Back to Old Version", guide_qml)
+        self.assertIn("switchLegacyRequested()", guide_qml)
+
+        # Ensure launcher.py starts ThreadingHTTPServer BEFORE _try_launch_native_shell
+        srv_pos = launcher_src.find("server.serve_forever")
+        nat_pos = launcher_src.find("native_rc = _try_launch_native_shell(")
+        self.assertGreater(srv_pos, 0)
+        self.assertGreater(nat_pos, srv_pos)
+        self.assertIn('env["BUILDSLATE_BACKEND_URL"]', launcher_src)
+        self.assertIn('env["BUILDSLATE_SESSION_TOKEN"]', launcher_src)
+
+        main_py = (NATIVE_ROOT / "ui" / "shell" / "main.py").read_text(encoding="utf-8")
+        self.assertIn('env["QT_QPA_PLATFORM"] = "wayland"', main_py)
+        self.assertIn('"--qml"', main_py)
+        self.assertIn("_statusFromThread", main_py)
+        self.assertIn("ArtImageProvider", main_py)
+
+
+class TestV087NativeLibraryClient(unittest.TestCase):
+    def test_tabs_filtering_dock_and_enrichment(self) -> None:
+        from services.library_client import (
+            build_dock_items,
+            build_tabs,
+            enrich_item_for_qml,
+            filter_items_for_tab,
+            format_playtime,
+            resolve_art_url,
+        )
+
+        items = [
+            {
+                "id": "steam:440",
+                "title": "Team Fortress 2",
+                "type": "game",
+                "source": "Steam",
+                "installed": True,
+                "playtimeMinutes": 135,
+                "grid": "art/steam:440/grid?v=1",
+            },
+            {
+                "id": "app:firefox",
+                "title": "Firefox",
+                "type": "app",
+                "source": "App",
+                "installed": True,
+            },
+            {
+                "id": "gog:123",
+                "title": "Hollow Knight",
+                "type": "game",
+                "source": "GOG",
+                "installed": True,
+                "playtimeMinutes": 45,
+            },
+        ]
+        ui_cfg = {
+            "favs": ["gog:123"],
+            "dockPinnedIds": ["steam:440", "app:firefox"],
+            "recentLaunchedIds": ["gog:123", "steam:440"],
+        }
+
+        tabs = build_tabs(items, ui_cfg)
+        tab_ids = [t["id"] for t in tabs]
+        self.assertIn("recent", tab_ids)
+        self.assertIn("games", tab_ids)
+        self.assertIn("apps", tab_ids)
+        self.assertIn("steam", tab_ids)
+        self.assertIn("gog", tab_ids)
+        self.assertNotIn("epic", tab_ids)  # empty non-core tab hidden cleanly
+
+        recent = filter_items_for_tab(items, "recent", ui_cfg)
+        self.assertEqual([i["id"] for i in recent][:2], ["gog:123", "steam:440"])
+        self.assertEqual([i["id"] for i in filter_items_for_tab(items, "apps", ui_cfg)], ["app:firefox"])
+        self.assertEqual([i["id"] for i in filter_items_for_tab(items, "favorites", ui_cfg)], ["gog:123"])
+
+        dock = build_dock_items(items, ui_cfg)
+        self.assertEqual([i["id"] for i in dock], ["steam:440", "app:firefox", "gog:123"])
+
+        self.assertEqual(format_playtime(0), "")
+        self.assertEqual(format_playtime(45), "45 min")
+        self.assertEqual(format_playtime(135), "2.2 hrs")
+        self.assertTrue(resolve_art_url("art/steam:440/grid?v=1").startswith("image://art/"))
+
+        enriched = enrich_item_for_qml(items[0], ui_cfg, running_ids={"steam:440"})
+        self.assertTrue(enriched["running"])
+        self.assertTrue(enriched["hasArt"])
+        self.assertEqual(enriched["initial"], "T")
+
+    def test_offline_config_fallback_never_invents_dummy_games(self) -> None:
+        import json
+        from services.library_client import load_offline_library
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = load_offline_library(Path(tmp) / "nope.json")
+            self.assertFalse(missing["live"])
+            self.assertEqual(missing["games"], [])
+
+            cfg_file = Path(tmp) / "config.json"
+            cfg_file.write_text(
+                json.dumps(
+                    {
+                        "ui": {"theme": "midnight"},
+                        "hidden": ["app:skip"],
+                        "custom_games": [{"id": "cg:1", "title": "Celeste", "path": "/usr/bin/celeste"}],
+                        "apps": [
+                            {"id": "app:skip", "title": "Hidden App"},
+                            {"id": "app:mpv", "title": "MPV Player", "path": "/usr/bin/mpv"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            loaded = load_offline_library(cfg_file)
+            self.assertFalse(loaded["live"])
+            self.assertEqual(loaded["ui"]["theme"], "midnight")
+            self.assertEqual([g["id"] for g in loaded["games"]], ["cg:1", "app:mpv"])
+
+    def test_backend_client_sends_token_and_blocks_ssrf_in_fetch_art(self) -> None:
+        import json
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+        from services.library_client import BackendClient
+
+        seen_headers = {}
+
+        class FakeHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # noqa: A002
+                pass
+
+            def do_GET(self):
+                seen_headers["token"] = self.headers.get("X-BuildSlate-Token")
+                if self.path == "/api/library":
+                    body = json.dumps({"live": True, "games": [{"id": "g1", "title": "Portal"}], "ui": {}}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path.startswith("/art/"):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"PNGDATA")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        srv = HTTPServer(("127.0.0.1", 0), FakeHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            cli = BackendClient(backend_url=f"http://127.0.0.1:{port}", session_token="secret-tok")
+            lib = cli.fetch_library()
+            self.assertTrue(lib["live"])
+            self.assertEqual(lib["games"][0]["title"], "Portal")
+            self.assertEqual(seen_headers["token"], "secret-tok")
+            self.assertEqual(cli.fetch_art_bytes("art/g1/grid?v=1"), b"PNGDATA")
+            # Must block non-art paths / external attempts
+            self.assertEqual(cli.fetch_art_bytes("https://evil.example/a.png"), b"")
+            self.assertEqual(cli.fetch_art_bytes("api/config"), b"")
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateOS Native (v0.8.5) Installer, Updater, Rollback & Uninstaller
+# BuildSlateOS Native (v0.8.7) Installer, Updater, Rollback & Uninstaller
 # Installs into /opt/buildslate-native alongside legacy /opt/buildslate-de (v0.7.41),
 # which is NEVER modified or removed.
 # Supports .prev folder-swap rollback and writes a pending-update marker for the
@@ -201,7 +201,7 @@ mv "$STAGE_TMP" "$INSTALL_ROOT"
 echo "[3/3] Registering launcher and KDE-preferred portal config..."
 sync_symlinks_and_desktop
 
-NEW_VER="$(read_native_version "$INSTALL_ROOT/version.py" || echo 0.8.5)"
+NEW_VER="$(read_native_version "$INSTALL_ROOT/version.py" || echo 0.8.7)"
 if [[ "$CREATED_PREV" -eq 1 ]]; then
   write_pending_update_marker "$NEW_VER" "$PREV_VER"
 fi
