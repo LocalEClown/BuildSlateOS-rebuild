@@ -7733,7 +7733,8 @@
         if (!window.DesktopShell) return;
         const u = getSettingsUpdateUi();
         if (u.disabled) return;
-        if (u.mode === "confirm_unverified") promptUnverifiedUpdateConfirm(u.updateStatus);
+        if (u.mode === "cancel") window.DesktopShell.cancelUpdate();
+        else if (u.mode === "confirm_unverified") promptUnverifiedUpdateConfirm(u.updateStatus);
         else if (u.mode === "install") window.DesktopShell.launchUpdate();
         else window.DesktopShell.checkUpdates();
       },
@@ -17773,7 +17774,8 @@
       if (!window.DesktopShell) return;
       const u = getSettingsUpdateUi();
       if (u.disabled) return;
-      if (u.mode === "confirm_unverified") promptUnverifiedUpdateConfirm(u.updateStatus);
+      if (u.mode === "cancel") window.DesktopShell.cancelUpdate();
+      else if (u.mode === "confirm_unverified") promptUnverifiedUpdateConfirm(u.updateStatus);
       else if (u.mode === "install") window.DesktopShell.launchUpdate();
       else window.DesktopShell.checkUpdates();
     });

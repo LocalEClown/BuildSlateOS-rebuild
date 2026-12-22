@@ -1,4 +1,4 @@
-// BuildSlateOS Native v0.8.3 — Tiny C++ LayerShellQt Overlay Helper
+// BuildSlateOS Native v0.8.4 — Tiny C++ LayerShellQt Overlay Helper
 //
 // Strictly isolated to Wayland layer-shell windows so all services and the
 // main shell remain pure Python/PySide6.
@@ -52,7 +52,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("buildslate-overlay-host"));
-    app.setApplicationVersion(QStringLiteral("0.8.3"));
+    app.setApplicationVersion(QStringLiteral("0.8.4"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("BuildSlateOS Native LayerShellQt overlay helper (Phase N0-B)"));

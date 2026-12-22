@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.8.3"
+VERSION = "0.8.4"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -9092,6 +9092,8 @@ def _desktop_parse_semver(tag):
 
 
 _DE_UPDATE_LOCK = threading.Lock()
+_DE_UPDATE_RUN_ID = 0
+_DE_UPDATE_CANCEL_EVENT = threading.Event()
 _DE_UPDATE_STATE = {
     "ok": True,
     "running": False,
@@ -9997,6 +9999,13 @@ def _desktop_apply_update(req_body=None):
     allow_unverified = body.get("allowUnverified") is True
     confirmed_sha256 = str(body.get("confirmedSha256") or "").strip().lower()
 
+    global _DE_UPDATE_RUN_ID, _DE_UPDATE_CANCEL_EVENT
+    cancel_event = threading.Event()
+    with _DE_UPDATE_LOCK:
+        _DE_UPDATE_RUN_ID += 1
+        run_id = _DE_UPDATE_RUN_ID
+        _DE_UPDATE_CANCEL_EVENT = cancel_event
+
     _set_de_update_state(
         ok=True,
         running=True,
@@ -10017,9 +10026,15 @@ def _desktop_apply_update(req_body=None):
         shouldReloadShell=False,
     )
 
+    def _is_cancelled():
+        with _DE_UPDATE_LOCK:
+            return cancel_event.is_set() or run_id != _DE_UPDATE_RUN_ID
+
     def _run_update():
         tmp_dir = None
         try:
+            if _is_cancelled():
+                return
             tmp_dir = tempfile.mkdtemp(prefix="buildslate-de-upd-")
             archive_path = os.path.join(tmp_dir, "update.tar.gz")
             extract_dir = os.path.join(tmp_dir, "extracted")
@@ -10034,6 +10049,9 @@ def _desktop_apply_update(req_body=None):
                 downloaded = 0
                 last_pct = 10
                 while True:
+                    if _is_cancelled():
+                        log("Update download cancelled for %s" % target_version)
+                        return
                     chunk = resp.read(65536)
                     if not chunk:
                         break
@@ -10066,6 +10084,8 @@ def _desktop_apply_update(req_body=None):
                                 message="Downloading %s… (%.1f MB)" % (target_version, downloaded / (1024.0 * 1024.0)),
                             )
 
+            if _is_cancelled():
+                return
             _set_de_update_state(
                 stage="verifying",
                 stageLabel="Verifying SHA-256",
@@ -10079,6 +10099,8 @@ def _desktop_apply_update(req_body=None):
                 allow_unverified=allow_unverified,
                 confirmed_sha256=confirmed_sha256,
             )
+            if _is_cancelled():
+                return
             if not chk["ok"]:
                 if chk.get("requiresConfirm"):
                     log("Update paused: missing SHA-256 checksum for %s (computed=%s)" % (target_version, chk.get("computedSha256", "")))
@@ -10143,6 +10165,8 @@ def _desktop_apply_update(req_body=None):
                 raise RuntimeError("Downloaded package did not contain buildslate-de runtime files.")
             new_ver = _read_launcher_version(os.path.join(src_de, "launcher.py")) or target_version
 
+            if _is_cancelled():
+                return
             _set_de_update_state(
                 stage="installing",
                 stageLabel="Installing",
@@ -10246,6 +10270,8 @@ def _desktop_apply_update(req_body=None):
                     _perform_power_action(action_mode)
                 threading.Thread(target=_delayed_relogin, daemon=True).start()
         except Exception as exc:
+            if _is_cancelled():
+                return
             _set_de_update_state(
                 ok=False,
                 running=False,
@@ -10265,6 +10291,33 @@ def _desktop_apply_update(req_body=None):
 
     threading.Thread(target=_run_update, daemon=True).start()
     return _desktop_update_status()
+
+
+def _desktop_cancel_update():
+    """Cancel an in-flight or stuck update and unlock the updater UI safely."""
+    global _DE_UPDATE_RUN_ID
+    with _DE_UPDATE_LOCK:
+        stage = str(_DE_UPDATE_STATE.get("stage") or "idle")
+        if stage in ("restarting", "done"):
+            return dict(_DE_UPDATE_STATE)
+        _DE_UPDATE_RUN_ID += 1
+        _DE_UPDATE_CANCEL_EVENT.set()
+        _DE_UPDATE_STATE.update({
+            "ok": True,
+            "running": False,
+            "stage": "cancelled",
+            "stageLabel": "Cancelled",
+            "progressPct": 0,
+            "downloadedBytes": 0,
+            "totalBytes": 0,
+            "error": "",
+            "message": "Update cancelled. Press Check for Updates or Install and Update to try again.",
+            "requiresChecksumConfirm": False,
+            "shouldReloadShell": False,
+        })
+        snap = dict(_DE_UPDATE_STATE)
+    log("Update cancelled by user (previous stage=%s)" % stage)
+    return snap
 
 
 def _desktop_list_displays():
@@ -17697,6 +17750,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "message": msg, **info})
         if path == "/api/desktop/update/apply":
             return self._json(200, _desktop_apply_update(req))
+        if path == "/api/desktop/update/cancel":
+            return self._json(200, _desktop_cancel_update())
 
         if path == "/api/desktop/network/wifi-toggle":
             if shutil.which("nmcli"):

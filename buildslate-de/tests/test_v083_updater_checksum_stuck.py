@@ -37,8 +37,8 @@ class _FakeResp(io.BytesIO):
 
 
 class TestUpdaterChecksumStuckFix(unittest.TestCase):
-    def test_version_is_083(self):
-        self.assertEqual(launcher.VERSION, "0.8.3")
+    def test_version_is_084(self):
+        self.assertEqual(launcher.VERSION, "0.8.4")
 
     def test_desktop_js_accepts_ok_false_stage_states(self):
         js = DESKTOP_JS_PATH.read_text(encoding="utf-8")
@@ -129,6 +129,55 @@ class TestUpdaterChecksumStuckFix(unittest.TestCase):
 
         self.assertEqual(st["assetUrl"], release_asset)
         self.assertEqual(st["checksumUrl"], release_sha)
+
+    def test_cancel_update_resets_state_and_stops_pending_thread(self):
+        captured = {}
+
+        class _NoopThread:
+            def __init__(self, target=None, daemon=None):
+                captured["target"] = target
+
+            def start(self):
+                pass
+
+        with (
+            mock.patch.object(launcher, "_desktop_check_update", return_value={
+                "latestVersion": "v0.8.4",
+                "assetUrl": "https://github.com/LocalEClown/BuildSlateOS-rebuild/archive/refs/heads/main.tar.gz",
+                "checksumUrl": "",
+            }),
+            mock.patch.object(launcher.threading, "Thread", _NoopThread),
+        ):
+            started = launcher._desktop_apply_update({"latestVersion": "v0.8.4"})
+            self.assertTrue(started["running"])
+
+            cancelled = launcher._desktop_cancel_update()
+            self.assertTrue(cancelled["ok"])
+            self.assertFalse(cancelled["running"])
+            self.assertEqual(cancelled["stage"], "cancelled")
+            self.assertEqual(cancelled["progressPct"], 0)
+
+            # Even if the background thread wakes up afterwards, it must exit cleanly
+            # without overwriting the cancelled state or touching the filesystem.
+            captured["target"]()
+            after = launcher._desktop_update_status()
+            self.assertFalse(after["running"])
+            self.assertEqual(after["stage"], "cancelled")
+
+    def test_cancel_update_does_not_abort_restarting_state(self):
+        launcher._set_de_update_state(ok=True, running=False, stage="restarting", progressPct=100)
+        res = launcher._desktop_cancel_update()
+        self.assertEqual(res["stage"], "restarting")
+        launcher._set_de_update_state(ok=True, running=False, stage="idle", progressPct=0)
+
+    def test_cancel_update_wired_in_desktop_and_app_js(self):
+        js = DESKTOP_JS_PATH.read_text(encoding="utf-8")
+        app_js = (DE_ROOT / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("async function cancelUpdate()", js)
+        self.assertIn("/api/desktop/update/cancel", js)
+        self.assertIn('mode: canCancel ? "cancel" : "busy"', js)
+        self.assertIn("cancelUpdate,", js)
+        self.assertGreaterEqual(app_js.count('u.mode === "cancel"'), 2)
 
 
 if __name__ == "__main__":

@@ -357,18 +357,25 @@
         restarting: `Installed ${targetVer} · Restarting…`,
         done: `Installed ${targetVer} · Complete`,
       };
+      const canCancel = stage === "checking"
+        || stage === "starting"
+        || stage === "downloading"
+        || stage === "verifying"
+        || stage === "extracting";
       const actionLabel = stage === "checking"
-        ? "Checking…"
+        ? "Cancel"
         : (stage === "restarting" || stage === "done")
           ? "Restarting…"
-          : `Updating… ${pct}%`;
+          : canCancel
+            ? "Cancel Update"
+            : `Updating… ${pct}%`;
       return {
-        mode: "busy",
+        mode: canCancel ? "cancel" : "busy",
         label: stage === "checking" ? "Checking for Updates" : `Updating BuildSlateDE (${targetVer})`,
         desc: String((ust && ust.message) || stageWords[stage] || "Updating BuildSlateDE…"),
         actionLabel,
-        actionVariant: "busy",
-        disabled: true,
+        actionVariant: canCancel ? "default" : "busy",
+        disabled: !canCancel,
         progressPct: pct,
         progressLabel: `${stageWords[stage] || "Updating…"} (${pct}%)`,
       };
@@ -812,8 +819,34 @@
     return st;
   }
 
+  let updateActionSeq = 0;
+
+  async function cancelUpdate() {
+    updateActionSeq += 1;
+    stopUpdatePoller();
+    state.updateStatus = {
+      ok: true,
+      running: false,
+      stage: "cancelled",
+      stageLabel: "Cancelled",
+      progressPct: 0,
+      error: "",
+      message: "Update cancelled. Press Check for Updates or Install and Update to try again.",
+      requiresChecksumConfirm: false,
+      shouldReloadShell: false,
+    };
+    notifyUpdateChange();
+    state.hooks.toast("Update cancelled");
+    const r = await apiPost("/api/desktop/update/cancel", {});
+    if (r.ok && r.data && typeof r.data.stage === "string" && !r.data.running) {
+      state.updateStatus = r.data;
+      notifyUpdateChange();
+    }
+  }
+
   async function checkUpdates() {
     if (state.updateStatus && state.updateStatus.running) return;
+    const seq = ++updateActionSeq;
     const activeRepo = currentUpdateRepo();
     state.updateStatus = {
       ok: true,
@@ -824,6 +857,7 @@
     };
     notifyUpdateChange();
     const res = await apiGet("/api/desktop/update/check");
+    if (seq !== updateActionSeq) return;
     if (res && res.ok) {
       if (res.repo && state.session) {
         state.session.updateRepo = res.repo;
@@ -868,6 +902,7 @@
 
   async function launchUpdate(opts = {}) {
     if (state.updateStatus && state.updateStatus.running) return;
+    const seq = ++updateActionSeq;
     const allowUnverified = Boolean(opts && opts.allowUnverified);
     const confirmedSha256 = String((opts && opts.confirmedSha256) || "");
     const assetUrl = String((opts && opts.assetUrl) || (state.updateInfo && state.updateInfo.assetUrl) || "");
@@ -894,6 +929,7 @@
       allowUnverified,
       confirmedSha256,
     });
+    if (seq !== updateActionSeq) return;
     const hasStageState = Boolean(r.data && typeof r.data === "object" && typeof r.data.stage === "string" && r.status === 200);
     if (r.ok || hasStageState) {
       state.updateStatus = r.data;
@@ -1043,7 +1079,9 @@
           getActionLabel: () => updUi.actionLabel,
           run: () => {
             if (updUi.disabled) return;
-            if (updUi.mode === "confirm_unverified") {
+            if (updUi.mode === "cancel") {
+              cancelUpdate();
+            } else if (updUi.mode === "confirm_unverified") {
               if (typeof state.hooks.confirmUnverifiedUpdate === "function") {
                 state.hooks.confirmUnverifiedUpdate(updUi.updateStatus || state.updateStatus);
               }
@@ -2757,6 +2795,7 @@
     showNotifPopup,
     checkUpdates,
     launchUpdate,
+    cancelUpdate,
     syncUpdateStatus,
     getUpdateRepoInfo,
     setUpdateRepo,
