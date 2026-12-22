@@ -39,8 +39,8 @@ overlay_mod = _load_mod("buildslate_overlay_v0740", _OVERLAY_PATH)
 
 
 class TestV0740GuideWidthSlider(unittest.TestCase):
-    def test_version_is_v0_7_40_and_v0_7_39_removed(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.7.40")
+    def test_version_is_v0_7_41_and_v0_7_39_removed(self) -> None:
+        self.assertEqual(launcher.VERSION, "0.7.41")
         launcher_src = _LAUNCHER_PATH.read_text(encoding="utf-8")
         index_html = _INDEX_PATH.read_text(encoding="utf-8")
         app_js = _APP_PATH.read_text(encoding="utf-8")

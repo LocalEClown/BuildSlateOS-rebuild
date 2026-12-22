@@ -1,7 +1,7 @@
-COUCH DE v0.7.40  -  Native Linux Desktop Environment & 10-Foot Shell
+COUCH DE v0.7.41  -  Native Linux Desktop Environment & 10-Foot Shell
 
 OPTION A: INSTALL AS A FULL NATIVE LINUX DESKTOP ENVIRONMENT (WAYLAND / X11)
-1. Right-click buildslate-de-v0.7.40-linux.tar.gz and choose "Extract here".
+1. Right-click buildslate-de-v0.7.41-linux.tar.gz and choose "Extract here".
 2. Open the extracted buildslate-de folder and double-click "Install Desktop Environment"
    — or run in terminal:
      sudo ./install-de.sh
@@ -25,7 +25,7 @@ REQUIREMENTS
 - WebKitGTK 6.0 / 4.1 (python3-gobject + webkitgtk6.0/webkit2gtk4.1) or Chromium / Firefox, plus PipeWire, NetworkManager, and BlueZ.
 - Optional native overlay layers: gtk4-layer-shell / gtk-layer-shell (auto-installed by install-de.sh) and mangohud.
 
-NEW IN v0.7.40 — ADJUSTABLE QUICK GUIDE BAR WIDTH SLIDER (SKIPPED v0.7.39)
+NEW IN v0.7.41 — ADJUSTABLE QUICK GUIDE BAR WIDTH SLIDER (SKIPPED v0.7.39)
 - Adjustable Quick Guide Bar Width Slider: added a controller-friendly Width slider (240px–760px, step 20px, default 380px) with live readout and Reset button inside Quick Guide → System and Settings → Layout (right under Quick Guide Bar Position). Adjusts live on both the Wayland layer-shell overlay and fallback launcher while keeping the crisp 0.55x text/control zoom locked.
 - Clean Rollback Baseline: skipped v0.7.39 completely and built directly on top of v0.7.38.
 

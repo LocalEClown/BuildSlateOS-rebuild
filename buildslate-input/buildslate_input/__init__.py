@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict
 
-VERSION = "0.7.40"
+VERSION = "0.7.41"
 PROTOCOL_VERSION = 1
 
 DEFAULT_INPUT_CONFIG: Dict[str, Any] = {

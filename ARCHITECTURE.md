@@ -2,7 +2,7 @@
 
 > **Read this file first in every chat.** Trust only the files in this repository — ignore assumptions from earlier chats.
 >
-> - **Current version in files**: `v0.7.40`
+> - **Current version in files**: `v0.7.41`
 > - **GitHub repository**: `LocalEClown/BuildSlateOS-rebuild`
 > - **Target machine**: HP ProDesk mini PC (Intel i5, 12 GB RAM, Intel integrated graphics) connected to a projector
 > - **Operating system**: Fedora KDE (Wayland, KWin)
@@ -246,9 +246,9 @@ launcher.py --session  (Local HTTP server + API on http://127.0.0.1:8777)
 
 ## 6. Changelog
 
-### `v0.7.40` — Rollback to `v0.7.38` Baseline & Adjustable Quick Guide Bar Width Slider (Skipped `v0.7.39`)
+### `v0.7.41` — Rollback to `v0.7.38` Baseline & Adjustable Quick Guide Bar Width Slider (Skipped `v0.7.39`)
 - **Removed all `v0.7.39` changes**:
-  - Restored `buildslate-de/` cleanly from `buildslate-de-v0.7.38-linux.tar.gz`, deleted `buildslate-de-v0.7.39-linux.tar.gz` and its `.sha256` / tests, and skipped directly to `v0.7.40`. Nothing from `v0.7.39` (`systemd-run` scopes, `/api/close-item`, crash banner, close-timeout modal, or red running dots) remains.
+  - Restored `buildslate-de/` cleanly from `buildslate-de-v0.7.38-linux.tar.gz`, deleted `buildslate-de-v0.7.39-linux.tar.gz` and its `.sha256` / tests, and skipped directly to `v0.7.41`. Nothing from `v0.7.39` (`systemd-run` scopes, `/api/close-item`, crash banner, close-timeout modal, or red running dots) remains.
 - **Adjustable Quick Guide Bar Width Slider (`240px`–`760px`, step `20px`, default `380px`)**:
   - Keeps text/controls crisp at the locked `0.55x` zoom while letting you resize the drawer's on-screen width smoothly with D-pad Left/Right, mouse, or touch.
   - Added **Quick Guide Bar Width** slider (`#guide-width-range`), live readout (`#guide-width-val`), and **Reset** button (`#guide-width-reset-btn`) inside **Quick Guide → System**, plus a matching **Quick Guide Bar Width** option inside **Settings → Layout** (right below **Quick Guide Bar Position**).
@@ -256,7 +256,7 @@ launcher.py --session  (Local HTTP server + API on http://127.0.0.1:8777)
 - **Fixed in-app FPS counter & removed fake `60.0 FPS` fallback**:
   - Removed `blacklist=` from the comma-separated `MANGOHUD_CONFIG` env string (keeping it only in newline-separated `MangoHud.conf` where commas are valid), passed `MANGOHUD_CONFIGFILE` (plus read-only Flatpak config mount), and woke `buildslate-de-overlay.py` when launching apps with the HUD enabled.
   - Replaced the hardcoded `return 60.0, 16.7` in `_read_live_fps_telemetry()` with `return None, None` so the home screen, browsers, and non-3D apps truthfully display `-- FPS` instead of a fake `60 FPS`.
-- **Release package**: Bumped version to `0.7.40` and built `buildslate-de-v0.7.40-linux.tar.gz` + `.sha256` (kept `v0.7.38` intact for rollback).
+- **Release package**: Bumped version to `0.7.41` and built `buildslate-de-v0.7.41-linux.tar.gz` + `.sha256` (kept `v0.7.38` intact for rollback).
 
 ### `v0.7.21` — Step 3B: Connect `launcher.py` & Web UI to `buildslate-input` via Event-Driven SSE Stream
 - **Event-Driven Input Streaming & Seamless Legacy Fallback**:

@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.40 application runtime */
+/* Main BuildSlateDE v0.7.41 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -7579,7 +7579,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.40";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.41";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7608,7 +7608,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.40";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.41";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8821,12 +8821,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.40"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.40"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.41"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.41"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.40";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.41";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8841,7 +8841,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.40"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.41"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -9282,7 +9282,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.40");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.41");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -11069,7 +11069,7 @@
     const u = getSettingsUpdateUi();
     const verEl = $("#guide-update-ver");
     if (verEl) {
-      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.40").replace(/^v/i, "");
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.41").replace(/^v/i, "");
       verEl.textContent = `v${v}`;
     }
     const titleEl = $("#guide-update-title");
@@ -13307,7 +13307,7 @@
 
     const verBadge = document.createElement("div");
     verBadge.className = "splash-version-badge tabular";
-    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.40").replace(/^v/i, "");
+    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.41").replace(/^v/i, "");
     verBadge.textContent = `v${splashVer}`;
     el.appendChild(verBadge);
 
@@ -15398,7 +15398,7 @@
       : Boolean(window.LIBRARY && window.LIBRARY.live);
     if (!canStream) return;
     if (IS_GUIDE_OVERLAY_ONLY && (!window.LIBRARY || !window.LIBRARY.live)) {
-      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.40" }, window.LIBRARY || {}, { live: true });
+      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.41" }, window.LIBRARY || {}, { live: true });
     }
     if (inputStreamAbort) {
       try { inputStreamAbort.abort(); } catch (e) {}
