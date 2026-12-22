@@ -37,6 +37,7 @@ jobs:
 
   release:
     needs: build-overlay
+    if: always() && (needs.build-overlay.result == 'success' || needs.build-overlay.result == 'failure')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -55,6 +56,7 @@ jobs:
           npm run build
 
       - name: Download compiled LayerShellQt overlay helper
+        if: needs.build-overlay.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: buildslate-overlay-host-linux
@@ -68,7 +70,7 @@ jobs:
         id: ver
         run: |
           APP_VER="$(sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' buildslate-de/launcher.py | head -n 1)"
-          APP_VER="${APP_VER:-0.8.4}"
+          APP_VER="${APP_VER:-0.8.5}"
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
           echo "Resolved BuildSlateDE version: v$APP_VER"
 
@@ -90,7 +92,6 @@ jobs:
             buildslate-de/session/buildslate-de-overlay.py \
             buildslate-de/session/buildslate-de-recovery.py \
             buildslate-de/native/ui/shell/main.py \
-            buildslate-de/native/bin/buildslate-overlay-host \
             buildslate-de/native/packaging/install-native.sh \
             buildslate-de/native/packaging/install-gui.py \
             "buildslate-de/native/packaging/Install Native BuildSlateOS" \
@@ -98,6 +99,9 @@ jobs:
             buildslate-input/buildslate-input \
             buildslate-input/install-gui.py \
             buildslate-input/install-input-system.sh
+          if [ -f buildslate-de/native/bin/buildslate-overlay-host ]; then
+            chmod +x buildslate-de/native/bin/buildslate-overlay-host
+          fi
           TAR_NAME="buildslate-de-v${APP_VER}-linux.tar.gz"
           tar --exclude='__pycache__' --exclude='*.pyc' --exclude='buildslate-de/native/overlay-host/build' \
             -czf "$TAR_NAME" buildslate-de buildslate-input install.sh package.json server.ts dist

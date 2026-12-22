@@ -68,7 +68,7 @@ class TestV0737GuideFlashAndInputFreeze(unittest.TestCase):
             bridge._sse_clients.clear()
 
     def test_version_is_v0_7_40(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.8.4")
+        self.assertEqual(launcher.VERSION, "0.8.5")
 
     def test_overlay_keyboard_mode_never_uses_exclusive_seat_grab(self) -> None:
         self.assertEqual(overlay_mod.plan_guide_layer_keyboard_mode(True), "ON_DEMAND")
