@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.8.7).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.1).
 
 Connects directly to the existing v0.7.41 launcher.py loopback HTTP backend
 (via BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real
@@ -120,6 +120,7 @@ def main() -> int:
         clockChanged = Signal()
         quickStatusChanged = Signal()
         launchStatusChanged = Signal()
+        telemetryChanged = Signal()
         checksChanged = Signal()
         statusChanged = Signal()
         updateStateChanged = Signal()
@@ -130,6 +131,7 @@ def main() -> int:
         _libraryFromThread = Signal(dict)
         _quickStatusFromThread = Signal(dict)
         _launchStatusFromThread = Signal(dict, list)
+        _telemetryFromThread = Signal(bool, str, bool)
         _updateStateFromThread = Signal(bool, bool, str, str)
         _padActionFromThread = Signal(str)
         _guideToggleFromThread = Signal()
@@ -140,6 +142,7 @@ def main() -> int:
             self._libraryFromThread.connect(self._apply_library_payload)
             self._quickStatusFromThread.connect(self._apply_quick_status)
             self._launchStatusFromThread.connect(self._apply_launch_status)
+            self._telemetryFromThread.connect(self._apply_telemetry)
             self._updateStateFromThread.connect(self._apply_update_state)
             self._padActionFromThread.connect(self.inputAction.emit)
             self._guideToggleFromThread.connect(self.guideToggleRequested.emit)
@@ -156,7 +159,7 @@ def main() -> int:
             self._guide_side = "right"
             self._guide_width = 380
 
-            # Live quick status
+            # Live quick status & real telemetry
             self._volume = 100
             self._muted = False
             self._wifi_available = False
@@ -164,6 +167,9 @@ def main() -> int:
             self._bt_available = False
             self._bt_enabled = False
             self._game_mode_enabled = False
+            self._fps_hud_enabled = False
+            self._performance_pill_text = ""
+            self._gamepad_connected = False
             self._app_running = False
             self._running_title = ""
 
@@ -289,6 +295,18 @@ def main() -> int:
         def gameModeEnabled(self) -> bool:
             return self._game_mode_enabled
 
+        @Property(bool, notify=telemetryChanged)
+        def fpsHudEnabled(self) -> bool:
+            return self._fps_hud_enabled
+
+        @Property(str, notify=telemetryChanged)
+        def performancePillText(self) -> str:
+            return self._performance_pill_text
+
+        @Property(bool, notify=telemetryChanged)
+        def gamepadConnected(self) -> bool:
+            return self._gamepad_connected
+
         @Property(bool, notify=launchStatusChanged)
         def appRunning(self) -> bool:
             return self._app_running
@@ -408,7 +426,16 @@ def main() -> int:
                 self._bt_enabled = bool(st.get("bluetoothEnabled"))
             if "gameModeEnabled" in st:
                 self._game_mode_enabled = bool(st.get("gameModeEnabled"))
+            if "fpsHudEnabled" in st:
+                self._fps_hud_enabled = bool(st.get("fpsHudEnabled"))
+                self.telemetryChanged.emit()
             self.quickStatusChanged.emit()
+
+        def _apply_telemetry(self, enabled: bool, pill_text: str, pad_connected: bool) -> None:
+            self._fps_hud_enabled = enabled
+            self._performance_pill_text = pill_text
+            self._gamepad_connected = pad_connected
+            self.telemetryChanged.emit()
 
         def _apply_launch_status(self, ls: Dict[str, Any], tasks: List[Dict[str, Any]]) -> None:
             running = bool(ls.get("running")) or bool(tasks)
@@ -434,14 +461,31 @@ def main() -> int:
         def _poll_system_async(self) -> None:
             if not client.configured:
                 return
+            initial_hud_on = bool(self._fps_hud_enabled)
 
             def _worker() -> None:
                 st = client.fetch_quick_status()
+                hud_on = initial_hud_on
                 if st.get("ok") is not False:
+                    hud_on = bool(st.get("fpsHudEnabled", hud_on))
                     self._quickStatusFromThread.emit(st)
                 ls = client.fetch_launch_status()
                 tasks = client.fetch_tasks()
                 self._launchStatusFromThread.emit(ls, tasks)
+                ist = client.fetch_input_state()
+                pad_ok = int(ist.get("gamepadCount") or 0) > 0 if ist.get("ok") else False
+                pill = ""
+                if hud_on:
+                    perf = client.fetch_performance()
+                    if perf.get("ok"):
+                        fps_v = perf.get("fps")
+                        fps_s = f"{int(round(float(fps_v)))}" if isinstance(fps_v, (int, float)) and fps_v > 0 else "--"
+                        cpu_s = f"{int(round(float(perf.get('cpuPct') or 0)))}%"
+                        gpu_s = f"{int(round(float(perf.get('gpuPct') or 0)))}%"
+                        temp_raw = float(perf.get("gpuTempC") or perf.get("cpuTempC") or 0)
+                        temp_s = f"   {int(round(temp_raw))}°C" if temp_raw > 5 else ""
+                        pill = f"FPS {fps_s}   CPU {cpu_s}   GPU {gpu_s}{temp_s}"
+                self._telemetryFromThread.emit(hud_on, pill, pad_ok)
 
             threading.Thread(target=_worker, daemon=True, name="native-status-poll").start()
 

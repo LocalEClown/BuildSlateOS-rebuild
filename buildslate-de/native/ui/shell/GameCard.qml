@@ -1,47 +1,47 @@
 import QtQuick
 import "../tokens"
 
-// Game / App Card matching buildslate-de/styles.css (.tile, .tile-frame, .tile.focus)
+// Game / App Poster Card matching screenshot v0.5.8__1__ (Balatro carousel).
+// Clean 2:3 poster artwork, cyan glow halo on focused card, subtle playtime line ONLY
+// (no redundant text title below art cards!).
 Item {
     id: root
     property var itemData: ({})
     property bool focused: false
-    property int cardWidth: 166
-    property int cardHeight: Theme.cardHeight
+    property int cardWidth: 196
+    property int cardHeight: 294
 
     signal activated()
     signal hovered()
 
     width: cardWidth
-    height: cardHeight + 34
-    z: focused ? 10 : 1
+    height: cardHeight + 30
+    z: focused ? 20 : 1
 
-    opacity: focused ? 1.0 : Theme.unfocusedDim
-    scale: focused ? Theme.focusScale : 0.95
+    opacity: focused ? 1.0 : 0.62
+    scale: focused ? 1.09 : 0.94
 
-    Behavior on scale { NumberAnimation { duration: 190; easing.type: Easing.OutCubic } }
-    Behavior on opacity { NumberAnimation { duration: 180 } }
+    Behavior on scale { NumberAnimation { duration: 210; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: 190 } }
 
-    // Outer subtle cyan glow ring (pure QtQuick, no extra Qt5Compat dependency)
+    // Layered soft cyan halo matching Balatro's neon border glow in screenshot
+    Rectangle {
+        visible: root.focused
+        anchors.fill: frameRect
+        anchors.margins: -12
+        radius: Theme.cardRadius + 10
+        color: "transparent"
+        border.width: 5
+        border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.11)
+    }
     Rectangle {
         visible: root.focused
         anchors.fill: frameRect
         anchors.margins: -6
-        radius: Theme.cardRadius + 5
+        radius: Theme.cardRadius + 6
         color: "transparent"
         border.width: 4
         border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.28)
-    }
-
-    // Secondary soft ambient outer aura
-    Rectangle {
-        visible: root.focused
-        anchors.fill: frameRect
-        anchors.margins: -11
-        radius: Theme.cardRadius + 9
-        color: "transparent"
-        border.width: 4
-        border.color: Qt.rgba(Theme.accent2.r, Theme.accent2.g, Theme.accent2.b, 0.14)
     }
 
     Rectangle {
@@ -50,27 +50,27 @@ Item {
         height: root.cardHeight
         radius: Theme.cardRadius
         clip: true
-        border.width: root.focused ? Theme.focusBorderWidth : 1
-        border.color: root.focused ? Theme.focusBorderColor : Theme.glassBorder
+        border.width: root.focused ? 3 : 1
+        border.color: root.focused ? Theme.accent : Qt.rgba(1, 1, 1, 0.10)
 
         gradient: Gradient {
             GradientStop { position: 0.0; color: root.itemData.color || "#283655" }
             GradientStop { position: 1.0; color: "#0b0e16" }
         }
 
-        // Initial monogram shown when cover art is absent or still loading
+        // Initial monogram fallback only when art is missing or still loading
         Text {
             anchors.centerIn: parent
-            anchors.verticalCenterOffset: -10
+            anchors.verticalCenterOffset: -12
             visible: coverImg.status !== Image.Ready
             text: root.itemData.initial || "?"
             color: Qt.rgba(1, 1, 1, 0.28)
             font.family: Theme.fontMain
-            font.pixelSize: 70
+            font.pixelSize: 72
             font.weight: Font.ExtraBold
         }
 
-        // Real cover art from launcher.py backend (/art/* or remote URL)
+        // Real cover art fetched from launcher.py backend (/art/* or URL)
         Image {
             id: coverImg
             anchors.fill: parent
@@ -80,10 +80,10 @@ Item {
             cache: true
             smooth: true
             opacity: status === Image.Ready ? 1.0 : 0.0
-            Behavior on opacity { NumberAnimation { duration: 220 } }
+            Behavior on opacity { NumberAnimation { duration: 240 } }
         }
 
-        // Subtle bottom scrim so title & badges stay legible on art-less tiles
+        // Bottom scrim only when there is no artwork (keeps real cover art clean)
         Rectangle {
             visible: coverImg.status !== Image.Ready
             anchors.left: parent.left
@@ -96,16 +96,16 @@ Item {
             }
         }
 
-        // Source / App badge matching .tile .badge
+        // Small dark translucent source badge top-left ("STEAM", "GOG", etc.)
         Rectangle {
             visible: Boolean(root.itemData.source)
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.margins: 10
-            implicitWidth: badgeText.implicitWidth + 14
-            implicitHeight: 20
+            implicitWidth: badgeText.implicitWidth + 16
+            implicitHeight: 22
             radius: 6
-            color: Qt.rgba(9 / 255, 12 / 255, 18 / 255, 0.80)
+            color: Qt.rgba(12 / 255, 16 / 255, 24 / 255, 0.76)
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.14)
 
@@ -113,15 +113,15 @@ Item {
                 id: badgeText
                 anchors.centerIn: parent
                 text: String(root.itemData.source || "").toUpperCase()
-                color: (root.itemData.type === "app") ? Theme.accent : "#ffffff"
+                color: (root.itemData.type === "app") ? Theme.accent : "#f2f4f8"
                 font.family: Theme.fontMain
-                font.pixelSize: 9
+                font.pixelSize: 10
                 font.weight: Font.Bold
-                font.letterSpacing: 0.9
+                font.letterSpacing: 0.8
             }
         }
 
-        // Favorite star or Running dot
+        // Running dot / favorite star top-right
         Row {
             anchors.top: parent.top
             anchors.right: parent.right
@@ -137,16 +137,15 @@ Item {
                 border.width: 1
                 border.color: "#090c12"
             }
-
             Text {
                 visible: Boolean(root.itemData.favorite)
                 text: "★"
                 color: "#fbbf24"
-                font.pixelSize: 15
+                font.pixelSize: 14
             }
         }
 
-        // Title inside card when there is no cover artwork
+        // Fallback title inside card only when art is missing
         Text {
             visible: coverImg.status !== Image.Ready
             anchors.left: parent.left
@@ -156,7 +155,7 @@ Item {
             text: root.itemData.title || ""
             color: "#ffffff"
             font.family: Theme.fontMain
-            font.pixelSize: 14
+            font.pixelSize: 15
             font.weight: Font.Bold
             wrapMode: Text.WordWrap
             maximumLineCount: 2
@@ -164,19 +163,18 @@ Item {
         }
     }
 
-    // Crisp caption beneath card matching v0.7.41 card focus feel
+    // Subtle playtime line ONLY beneath art cards (matches "11h played" under Ballionaire)
     Text {
+        visible: Boolean(root.itemData.playtimeShort)
         anchors.top: frameRect.bottom
-        anchors.topMargin: 9
-        anchors.left: parent.left
-        anchors.right: parent.right
-        text: root.itemData.title || ""
-        color: root.focused ? Theme.fg : Theme.fg2
+        anchors.topMargin: 10
+        anchors.horizontalCenter: parent.horizontalCenter
+        text: root.itemData.playtimeShort || ""
+        color: Theme.fg2
         font.family: Theme.fontMain
-        font.pixelSize: 13
-        font.weight: root.focused ? Font.Bold : Theme.fontWeight
-        elide: Text.ElideRight
-        maximumLineCount: 1
+        font.pixelSize: 12.5
+        font.weight: Font.Medium
+        opacity: root.focused ? 0.92 : 0.72
     }
 
     MouseArea {

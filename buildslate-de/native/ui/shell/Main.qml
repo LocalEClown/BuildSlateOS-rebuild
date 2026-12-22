@@ -3,10 +3,15 @@ import QtQuick.Layouts
 import QtQuick.Window
 import "../tokens"
 
-// BuildSlateOS Native v0.8.7 Home Shell + Quick Guide Bar.
-// Connects directly to the existing v0.7.41 launcher.py backend & config.json
-// so real Steam, GOG, Epic, emulator, streaming, and custom games/apps appear immediately.
-// Visual tokens match v0.7.41 1:1 via Theme.qml.
+// BuildSlateOS Native v0.9.1 Home Shell + Quick Guide Bar.
+// Visually matched 1:1 to the reference screenshots (v0.5.8__1__ / v0.5.8__2__):
+// - Auto-revealing clean pill TopBar with clock, date, gamepad, audio, gear & power
+// - Optional top-center live telemetry pill (only when enabled in user config)
+// - Clean pure game logo at top-left (no clutter underneath)
+// - Vertically & horizontally centered 2:3 poster carousel with cyan glow on focused card
+// - Centered floating circular glass DockBar with cyan-purple utility circles
+// - Soft dim veil when TopBar is focused
+// - Slide-in Native Quick Guide Bar with Switch Back to Old Version (v0.7.41)
 Window {
     id: win
     visible: true
@@ -24,7 +29,11 @@ Window {
     property bool guideOpen: false
     property bool diagnosticsOpen: false
 
-    // Focused game/app drives hero backdrop, title, metadata & logo
+    // Responsive 2:3 poster sizing so 5-6 cards fit cleanly across 720p/1080p/projector
+    readonly property int cardH: Math.round(Math.max(226, Math.min(340, win.height * 0.365)))
+    readonly property int cardW: Math.round(cardH * 0.667)
+
+    // Focused game/app drives ambient backdrop & pure hero logo
     readonly property var focusedItem: {
         var list = bridge.visibleItems
         if (!list || list.length === 0) return null
@@ -32,7 +41,6 @@ Window {
         return list[idx]
     }
 
-    // Keep theme synced with user's v0.7.41 config.json
     Connections {
         target: bridge
         function onThemeChanged() {
@@ -45,7 +53,7 @@ Window {
                 win.gridIndex = bridge.visibleItems.length - 1
             }
             if (shelfList.count > 0 && win.gridIndex < shelfList.count) {
-                shelfList.positionViewAtIndex(win.gridIndex, ListView.Contain)
+                shelfList.currentIndex = win.gridIndex
             }
         }
         function onGuideToggleRequested() {
@@ -59,6 +67,12 @@ Window {
     Component.onCompleted: {
         Theme.themeName = bridge.themeName
         win.topbarFocusIndex = bridge.activeTabIndex
+    }
+
+    onGridIndexChanged: {
+        if (shelfList.count > 0 && gridIndex >= 0 && gridIndex < shelfList.count) {
+            shelfList.currentIndex = gridIndex
+        }
     }
 
     function openGuide() {
@@ -93,7 +107,7 @@ Window {
         win.gridIndex = 0
     }
 
-    // Dynamic ambient hero backdrop matching v0.7.41 (#bg + .hero + #scrim)
+    // Dynamic ambient full-bleed backdrop matching screenshot #bg + #scrim
     Item {
         anchors.fill: parent
 
@@ -108,33 +122,32 @@ Window {
         Image {
             id: heroBg
             anchors.fill: parent
+            anchors.margins: -18
             source: (win.focusedItem && win.focusedItem.heroUrl) ? win.focusedItem.heroUrl : ""
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: true
-            opacity: status === Image.Ready ? 0.56 : 0.0
+            opacity: status === Image.Ready ? 0.58 : 0.0
             Behavior on opacity { NumberAnimation { duration: 480; easing.type: Easing.OutCubic } }
         }
 
-        // Left-to-right obsidian scrim matching styles.css #scrim
+        // Rich atmospheric vignette scrim so artwork colors glow behind the cards
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.92) }
-                GradientStop { position: 0.55; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.48) }
-                GradientStop { position: 1.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.25) }
+                GradientStop { position: 0.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.78) }
+                GradientStop { position: 0.45; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.34) }
+                GradientStop { position: 1.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.46) }
             }
         }
-
-        // Bottom vertical scrim for crisp shelf & dock contrast
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.48) }
-                GradientStop { position: 0.35; color: "transparent" }
-                GradientStop { position: 0.72; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.65) }
-                GradientStop { position: 1.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.94) }
+                GradientStop { position: 0.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.50) }
+                GradientStop { position: 0.35; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.14) }
+                GradientStop { position: 0.74; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.48) }
+                GradientStop { position: 1.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.88) }
             }
         }
     }
@@ -173,10 +186,7 @@ Window {
                 return
             }
             if (win.focusZone === "grid") {
-                if (win.gridIndex > 0) {
-                    win.gridIndex -= 1
-                    shelfList.positionViewAtIndex(win.gridIndex, ListView.Contain)
-                }
+                if (win.gridIndex > 0) win.gridIndex -= 1
                 return
             }
             if (win.focusZone === "dock") {
@@ -188,15 +198,11 @@ Window {
             if (win.focusZone === "guide") { guideBar.handleRight(); return }
             if (win.focusZone === "selfcheck") { selfCheckModal.handleRight(); return }
             if (win.focusZone === "topbar") {
-                // Allow moving across all tabs + right-hand Menu button
-                if (win.topbarFocusIndex < bridge.tabs.length) win.topbarFocusIndex += 1
+                if (win.topbarFocusIndex < topBar.maxFocusIndex) win.topbarFocusIndex += 1
                 return
             }
             if (win.focusZone === "grid") {
-                if (win.gridIndex < bridge.visibleItems.length - 1) {
-                    win.gridIndex += 1
-                    shelfList.positionViewAtIndex(win.gridIndex, ListView.Contain)
-                }
+                if (win.gridIndex < bridge.visibleItems.length - 1) win.gridIndex += 1
                 return
             }
             if (win.focusZone === "dock") {
@@ -258,9 +264,12 @@ Window {
                 } else if (win.dockIndex === n) {
                     win.openGuide()
                 } else if (win.dockIndex === n + 1) {
+                    win.openGuide()
                     bridge.checkOrInstallUpdate()
-                } else {
+                } else if (win.dockIndex === n + 2) {
                     bridge.switchToLegacy()
+                } else {
+                    win.openGuide()
                 }
             }
         }
@@ -301,162 +310,78 @@ Window {
             }
         }
 
-        // Top Bar with bumper tabs
-        TopBar {
-            id: topBar
+        // Pure Hero Logo (top-left, matching Balatro logo placement in screenshot — zero clutter below!)
+        Item {
+            id: heroLogoZone
+            anchors.left: parent.left
+            anchors.leftMargin: Math.round(win.width * 0.095)
             anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.topMargin: 12
-            tabs: bridge.tabs
-            activeTabIndex: bridge.activeTabIndex
-            focusTabIndex: win.topbarFocusIndex
-            focusActive: win.focusZone === "topbar"
-            clockText: bridge.clockText
-            dateText: bridge.dateText
-            wifiAvailable: bridge.wifiAvailable
-            wifiEnabled: bridge.wifiEnabled
-            bluetoothAvailable: bridge.bluetoothAvailable
-            bluetoothEnabled: bridge.bluetoothEnabled
-            muted: bridge.muted
-            volume: bridge.volume
-            guideOpen: win.guideOpen
-            versionText: bridge.version
+            anchors.topMargin: Math.round(win.height * 0.13)
+            width: Math.min(440, win.width * 0.36)
+            height: 110
+            opacity: win.focusZone === "topbar" ? 0.36 : 1.0
+            Behavior on opacity { NumberAnimation { duration: 220 } }
 
-            onTabSelected: (idx) => {
-                win.topbarFocusIndex = idx
-                bridge.selectTab(idx)
-                win.gridIndex = 0
-                if (bridge.visibleItems.length > 0) win.focusZone = "grid"
-            }
-            onGuideRequested: win.toggleGuide()
-        }
-
-        // Hero Game / App Spotlight Info matching #info
-        ColumnLayout {
-            id: heroSection
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: topBar.bottom
-            anchors.topMargin: 34
-            anchors.leftMargin: Theme.marginLeft
-            anchors.rightMargin: Theme.marginLeft
-            spacing: 10
-
-            // Optional transparent PNG logo from backend
             Image {
-                visible: Boolean(win.focusedItem && win.focusedItem.logoUrl) && status === Image.Ready
+                id: heroLogoImg
+                visible: Boolean(win.focusedItem && win.focusedItem.logoUrl)
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
                 source: (win.focusedItem && win.focusedItem.logoUrl) ? win.focusedItem.logoUrl : ""
-                Layout.maximumWidth: 420
-                Layout.preferredHeight: 88
+                width: parent.width
+                height: 92
                 fillMode: Image.PreserveAspectFit
                 horizontalAlignment: Image.AlignLeft
                 asynchronous: true
                 cache: true
             }
 
-            // Crisp title heading when no logo is available
+            // Clean fallback title only when logo image is absent or still loading
             Text {
-                visible: !(win.focusedItem && win.focusedItem.logoUrl)
+                visible: !(win.focusedItem && win.focusedItem.logoUrl && heroLogoImg.status === Image.Ready)
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
                 text: win.focusedItem
                       ? win.focusedItem.title
-                      : (bridge.libraryLoading ? "Loading your library…" : "No items in this tab")
+                      : (bridge.libraryLoading ? "Loading…" : "No items in this tab")
                 color: Theme.fg
                 font.family: Theme.fontMain
-                font.pixelSize: Theme.hudHeroInfoFontSize
+                font.pixelSize: Math.round(Math.max(34, Math.min(54, win.height * 0.056)))
                 font.weight: Font.Bold
                 elide: Text.ElideRight
-                Layout.fillWidth: true
-                Layout.maximumWidth: 880
-            }
-
-            // Metadata chips row (source, playtime, running status, A to Launch)
-            Row {
-                spacing: 12
-                visible: Boolean(win.focusedItem)
-
-                Rectangle {
-                    implicitWidth: srcChip.implicitWidth + 18
-                    implicitHeight: 26
-                    radius: 8
-                    color: Theme.glass
-                    border.width: 1
-                    border.color: Theme.glassBorder
-                    Text {
-                        id: srcChip
-                        anchors.centerIn: parent
-                        text: win.focusedItem ? String(win.focusedItem.source || "").toUpperCase() : ""
-                        color: Theme.accent
-                        font.family: Theme.fontMain
-                        font.pixelSize: 11
-                        font.weight: Font.Bold
-                    }
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: Boolean(win.focusedItem && win.focusedItem.playtime)
-                    text: win.focusedItem ? win.focusedItem.playtime : ""
-                    color: Theme.fg2
-                    font.family: Theme.fontMain
-                    font.pixelSize: 14
-                    font.weight: Theme.fontWeight
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: Boolean(win.focusedItem && win.focusedItem.running)
-                    text: "● Running"
-                    color: Theme.statusPass
-                    font.family: Theme.fontMain
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Press A / Enter to Launch"
-                    color: Theme.fg2
-                    font.family: Theme.fontMain
-                    font.pixelSize: 13
-                }
-            }
-
-            Text {
-                visible: Boolean(win.focusedItem && win.focusedItem.description)
-                text: win.focusedItem ? win.focusedItem.description : ""
-                color: Theme.fg2
-                font.family: Theme.fontMain
-                font.pixelSize: 15
-                font.weight: Font.Normal
-                wrapMode: Text.WordWrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                Layout.maximumWidth: 680
+                width: Math.min(720, win.width * 0.6)
             }
         }
 
-        // Main horizontal Game / App Shelf matching v0.7.41 #shelves
+        // Vertically & horizontally centered 2:3 Game Poster Carousel (Balatro centered in spotlight!)
         ListView {
             id: shelfList
             visible: bridge.visibleItems.length > 0
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: dockBar.top
-            anchors.bottomMargin: 36
-            height: Theme.cardHeight + 84
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: Math.round(win.height * 0.02)
+            height: win.cardH + 74
             orientation: ListView.Horizontal
-            spacing: Theme.cardGap
-            leftMargin: Theme.marginLeft
-            rightMargin: Theme.marginLeft
+            spacing: Math.round(Theme.cardGap * 1.15)
             clip: false
             boundsBehavior: Flickable.StopAtBounds
             model: bridge.visibleItems
+            opacity: win.focusZone === "topbar" ? 0.34 : 1.0
+            Behavior on opacity { NumberAnimation { duration: 220 } }
+
+            // Center the active/focused card smoothly in the screen just like screenshot v0.5.8__1__
+            preferredHighlightBegin: Math.round((width - win.cardW) / 2)
+            preferredHighlightEnd: Math.round((width + win.cardW) / 2)
+            highlightRangeMode: ListView.ApplyRange
+            highlightMoveDuration: 240
 
             delegate: GameCard {
                 required property var modelData
                 required property int index
                 anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                cardWidth: win.cardW
+                cardHeight: win.cardH
                 itemData: modelData
                 focused: win.focusZone === "grid" && win.gridIndex === index
 
@@ -477,16 +402,15 @@ Window {
         // Honest empty state (zero fake/dummy games)
         Rectangle {
             visible: !bridge.libraryLoading && bridge.visibleItems.length === 0
-            anchors.left: parent.left
-            anchors.leftMargin: Theme.marginLeft
-            anchors.bottom: dockBar.top
-            anchors.bottomMargin: 52
-            width: Math.min(620, parent.width - Theme.marginLeft * 2)
-            height: 164
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(580, parent.width - Theme.marginLeft * 2)
+            height: 156
             radius: Theme.cardRadius
             color: Theme.panel
             border.width: 1
             border.color: Theme.glassBorder
+            opacity: win.focusZone === "topbar" ? 0.34 : 1.0
 
             ColumnLayout {
                 anchors.fill: parent
@@ -503,7 +427,7 @@ Window {
                     font.weight: Font.Bold
                 }
                 Text {
-                    text: "Switch tabs with LB / RB, press Rescan Library in the Menu, or open v" + bridge.legacyVersion + " anytime to add games and apps."
+                    text: "Press Up to switch tabs, use Rescan Library in the menu, or switch back to v" + bridge.legacyVersion + " anytime."
                     color: Theme.fg2
                     font.family: Theme.fontMain
                     font.pixelSize: 14
@@ -556,19 +480,81 @@ Window {
             }
         }
 
-        // Subtle status toast banner
+        // Soft dimming veil across hero & shelf when TopBar is focused (matches screenshot v0.5.8__2__)
+        Rectangle {
+            anchors.fill: parent
+            z: 14
+            color: Qt.rgba(5 / 255, 8 / 255, 16 / 255, win.focusZone === "topbar" ? 0.56 : 0.0)
+            Behavior on color { ColorAnimation { duration: 210 } }
+        }
+
+        // Auto-revealing Top Bar matching screenshot v0.5.8__2__
+        TopBar {
+            id: topBar
+            z: 18
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            tabs: bridge.tabs
+            activeTabIndex: bridge.activeTabIndex
+            focusTabIndex: win.topbarFocusIndex
+            focusActive: win.focusZone === "topbar"
+            revealed: win.focusZone === "topbar" || win.guideOpen
+            clockText: bridge.clockText
+            dateText: bridge.dateText
+            gamepadConnected: bridge.gamepadConnected
+            muted: bridge.muted
+            guideOpen: win.guideOpen
+
+            onTabSelected: (idx) => {
+                win.topbarFocusIndex = idx
+                bridge.selectTab(idx)
+                win.gridIndex = 0
+                if (bridge.visibleItems.length > 0) win.focusZone = "grid"
+            }
+            onAudioClicked: bridge.toggleMute()
+            onSettingsRequested: win.toggleGuide()
+            onPowerRequested: win.openGuide()
+        }
+
+        // Optional top-center Performance HUD pill matching screenshot (only shown when enabled in config & real telemetry available)
+        Rectangle {
+            visible: bridge.fpsHudEnabled && bridge.performancePillText.length > 0
+            z: 22
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: 16
+            implicitWidth: perfLbl.implicitWidth + 28
+            implicitHeight: 30
+            radius: 11
+            color: Qt.rgba(10 / 255, 14 / 255, 24 / 255, 0.84)
+            border.width: 1
+            border.color: Qt.rgba(140 / 255, 175 / 255, 255 / 255, 0.28)
+
+            Text {
+                id: perfLbl
+                anchors.centerIn: parent
+                text: bridge.performancePillText
+                color: Theme.fg
+                font.family: Theme.fontMain
+                font.pixelSize: 12
+                font.weight: Font.Bold
+            }
+        }
+
+        // Subtle floating status toast banner
         Rectangle {
             visible: bridge.statusMessage.length > 0 && !win.guideOpen && !win.diagnosticsOpen
+            z: 28
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: topBar.bottom
-            anchors.topMargin: 8
+            anchors.bottom: dockBar.top
+            anchors.bottomMargin: 18
             implicitWidth: Math.min(720, toastLbl.implicitWidth + 36)
             implicitHeight: 38
             radius: 19
             color: Theme.panelSolid
             border.width: 1
             border.color: Theme.accent
-            z: 25
 
             Text {
                 id: toastLbl
@@ -582,12 +568,13 @@ Window {
             }
         }
 
-        // Centered floating bottom Dock matching #dock
+        // Centered floating bottom circular glass DockBar
         DockBar {
             id: dockBar
+            z: 20
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 24
+            anchors.bottomMargin: Math.round(Math.max(22, win.height * 0.036))
             dockItems: bridge.dockItems
             focusActive: win.focusZone === "dock"
             focusIndex: win.dockIndex

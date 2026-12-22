@@ -1,40 +1,42 @@
 import QtQuick
 import "../tokens"
 
-// Bottom Favorites Dock matching buildslate-de/styles.css (#dock, .dk, .dk.focus)
+// Bottom Centered Glass Dock matching screenshots v0.5.8__1__ / v0.5.8__2__:
+// All icons are circular (54x54), vertical divider separates pinned user apps from
+// soft cyan/purple tinted utility circles with crisp vector icons.
 Item {
     id: root
-    property var dockItems: []        // real pinned/favorite games & apps from config.json
+    property var dockItems: []
     property bool focusActive: false
     property int focusIndex: 0
     property bool updateAvailable: false
     property string legacyVersion: "0.7.41"
 
-    // Combined count = real pinned items + 3 utility circles (Guide Menu, Check Updates, Old Version)
-    readonly property int totalCount: dockItems.length + 3
+    // Pinned real apps + 4 utility circles: Apps/Guide, Updates, Legacy, Settings
+    readonly property int totalCount: dockItems.length + 4
 
     signal itemActivated(int idx)
     signal guideRequested()
     signal updateRequested()
     signal switchLegacyRequested()
 
-    implicitHeight: 82
-    implicitWidth: dockRow.implicitWidth + 40
+    implicitHeight: 80
+    implicitWidth: dockRow.implicitWidth + 42
 
-    // Translucent glass pill container
+    // Obsidian translucent glass pill matching #dock
     Rectangle {
         anchors.fill: parent
         radius: 30
-        color: Theme.glass
+        color: Qt.rgba(16 / 255, 22 / 255, 38 / 255, 0.72)
         border.width: 1
-        border.color: Theme.glassBorder
+        border.color: Qt.rgba(140 / 255, 175 / 255, 255 / 255, 0.16)
 
         Row {
             id: dockRow
             anchors.centerIn: parent
-            spacing: 14
+            spacing: 13
 
-            // Real pinned/favorite games & apps
+            // Real pinned/favorite apps & games — ALL circular like Plex/YouTube/AudioRelay
             Repeater {
                 model: root.dockItems
                 delegate: Item {
@@ -44,15 +46,15 @@ Item {
                     width: 54
                     height: 54
 
-                    // Floating tooltip above focused dock icon
+                    // Floating tooltip label above focused dock tile
                     Rectangle {
                         visible: isFocused
                         anchors.bottom: tileBox.top
-                        anchors.bottomMargin: 12
+                        anchors.bottomMargin: 14
                         anchors.horizontalCenter: parent.horizontalCenter
-                        implicitWidth: tipLbl.implicitWidth + 18
-                        implicitHeight: 24
-                        radius: 8
+                        implicitWidth: tipLbl.implicitWidth + 20
+                        implicitHeight: 26
+                        radius: 9
                         color: Theme.panel
                         border.width: 1
                         border.color: Theme.glassBorder
@@ -63,7 +65,7 @@ Item {
                             text: modelData.title || ""
                             color: Theme.fg
                             font.family: Theme.fontMain
-                            font.pixelSize: 11
+                            font.pixelSize: 11.5
                             font.weight: Theme.fontWeight
                         }
                     }
@@ -71,13 +73,13 @@ Item {
                     Rectangle {
                         id: tileBox
                         anchors.fill: parent
-                        radius: (modelData.type === "app") ? 27 : 16
+                        radius: 27
                         clip: true
                         color: modelData.color || Theme.panelSolid
                         border.width: isFocused ? 3 : 1
-                        border.color: isFocused ? Theme.accent : Theme.glassBorder
-                        transform: Translate { y: isFocused ? -10 : 0 }
-                        scale: isFocused ? 1.2 : 1.0
+                        border.color: isFocused ? Theme.accent : Qt.rgba(1, 1, 1, 0.12)
+                        transform: Translate { y: isFocused ? -11 : 0 }
+                        scale: isFocused ? 1.22 : 1.0
                         Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
 
                         Text {
@@ -86,7 +88,7 @@ Item {
                             text: modelData.initial || "?"
                             color: "#ffffff"
                             font.family: Theme.fontMain
-                            font.pixelSize: 22
+                            font.pixelSize: 21
                             font.weight: Font.Bold
                         }
 
@@ -108,21 +110,22 @@ Item {
                 }
             }
 
-            // Divider between real pinned items and utility icons
+            // Hairline vertical divider matching screenshot dock
             Rectangle {
                 visible: root.dockItems.length > 0
                 width: 1
-                height: 32
+                height: 30
                 anchors.verticalCenter: parent.verticalCenter
-                color: Theme.glassBorder
+                color: Qt.rgba(1, 1, 1, 0.16)
             }
 
-            // Utility circle buttons: Guide Menu, Updates, Switch Back to v0.7.41
+            // Utility circles matching signature cyan-to-purple gradient circles with vector icons
             Repeater {
                 model: [
-                    { glyph: "≡", label: "Guide Menu", kind: "guide" },
-                    { glyph: "↻", label: root.updateAvailable ? "Update Ready" : "Updates", kind: "update" },
-                    { glyph: "↩", label: "v" + root.legacyVersion, kind: "legacy" }
+                    { icon: "apps", label: "Quick Guide", kind: "guide" },
+                    { icon: "update", label: root.updateAvailable ? "Update Ready" : "Updates", kind: "update" },
+                    { icon: "legacy", label: "Switch to v" + root.legacyVersion, kind: "legacy" },
+                    { icon: "gear", label: "Menu & Settings", kind: "guide" }
                 ]
                 delegate: Item {
                     required property var modelData
@@ -135,11 +138,11 @@ Item {
                     Rectangle {
                         visible: isFocused
                         anchors.bottom: utilCircle.top
-                        anchors.bottomMargin: 12
+                        anchors.bottomMargin: 14
                         anchors.horizontalCenter: parent.horizontalCenter
-                        implicitWidth: utilTip.implicitWidth + 18
-                        implicitHeight: 24
-                        radius: 8
+                        implicitWidth: utilTip.implicitWidth + 20
+                        implicitHeight: 26
+                        radius: 9
                         color: Theme.panel
                         border.width: 1
                         border.color: Theme.glassBorder
@@ -150,7 +153,7 @@ Item {
                             text: modelData.label
                             color: Theme.fg
                             font.family: Theme.fontMain
-                            font.pixelSize: 11
+                            font.pixelSize: 11.5
                             font.weight: Theme.fontWeight
                         }
                     }
@@ -159,34 +162,41 @@ Item {
                         id: utilCircle
                         anchors.fill: parent
                         radius: 27
-                        color: Theme.panelSolid
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Qt.rgba(110 / 255, 231 / 255, 255 / 255, 0.20) }
+                            GradientStop { position: 1.0; color: Qt.rgba(168 / 255, 85 / 255, 247 / 255, 0.24) }
+                        }
                         border.width: isFocused ? 3 : 1
                         border.color: isFocused
                                       ? Theme.accent
-                                      : (modelData.kind === "update" && root.updateAvailable ? Theme.accent : Theme.glassBorder)
-                        scale: isFocused ? 1.2 : 1.0
-                        transform: Translate { y: isFocused ? -10 : 0 }
+                                      : (modelData.kind === "update" && root.updateAvailable
+                                         ? Theme.accent
+                                         : Qt.rgba(110 / 255, 231 / 255, 255 / 255, 0.30))
+                        scale: isFocused ? 1.22 : 1.0
+                        transform: Translate { y: isFocused ? -11 : 0 }
                         Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
 
-                        Text {
+                        VectorIcon {
                             anchors.centerIn: parent
-                            text: modelData.glyph
-                            color: (modelData.kind === "update" && root.updateAvailable) ? Theme.accent : Theme.fg
-                            font.family: Theme.fontMain
-                            font.pixelSize: 22
-                            font.weight: Font.Bold
+                            width: 24
+                            height: 24
+                            name: modelData.icon
+                            strokeColor: Theme.accent
+                            lineWidth: 2.0
                         }
 
-                        // Small notification dot when an update is available
+                        // Small live badge when an update is available
                         Rectangle {
                             visible: modelData.kind === "update" && root.updateAvailable
                             width: 10
                             height: 10
                             radius: 5
                             color: Theme.statusPass
+                            border.width: 1.5
+                            border.color: "#090c12"
                             anchors.top: parent.top
                             anchors.right: parent.right
-                            anchors.margins: 3
+                            anchors.margins: 2
                         }
                     }
 

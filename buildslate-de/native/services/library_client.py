@@ -90,6 +90,20 @@ def format_playtime(minutes: Any) -> str:
     return f"{hrs:.1f} hrs"
 
 
+def format_card_playtime(minutes: Any) -> str:
+    """Compact playtime label matching screenshot ('11h played', '45m played')."""
+    try:
+        mins = int(minutes or 0)
+    except (TypeError, ValueError):
+        return ""
+    if mins <= 0:
+        return ""
+    if mins < 60:
+        return f"{mins}m played"
+    hrs = int(round(mins / 60.0))
+    return f"{max(1, hrs)}h played"
+
+
 def _source_lower(item: Dict[str, Any]) -> str:
     return str(item.get("source") or "").strip().lower()
 
@@ -313,6 +327,7 @@ def enrich_item_for_qml(
         "color": compute_accent_color(item),
         "initial": item_initial(title),
         "playtime": playtime_str,
+        "playtimeShort": format_card_playtime(item.get("playtimeMinutes")),
         "playtimeMinutes": int(item.get("playtimeMinutes") or 0),
         "description": desc,
         "gridUrl": grid_url,
@@ -489,6 +504,14 @@ class BackendClient:
         ok, _, data = self._request_json("GET", "/api/system/tasks", timeout=3.0)
         tasks = data.get("tasks") if ok else None
         return [t for t in tasks if isinstance(t, dict)] if isinstance(tasks, list) else []
+
+    def fetch_performance(self) -> Dict[str, Any]:
+        ok, _, data = self._request_json("GET", "/api/system/performance", timeout=2.5)
+        return data if ok else {"ok": False}
+
+    def fetch_input_state(self) -> Dict[str, Any]:
+        ok, _, data = self._request_json("GET", "/api/input/state", timeout=2.5)
+        return data if ok else {"ok": False, "gamepadCount": 0}
 
     def launch_item(self, item_id: str) -> Tuple[bool, str]:
         iid = str(item_id or "").strip()
