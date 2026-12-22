@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-NATIVE_ROOT = REPO_ROOT / "native"
+NATIVE_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = NATIVE_ROOT.parent
 if str(NATIVE_ROOT) not in sys.path:
     sys.path.insert(0, str(NATIVE_ROOT))
 
@@ -29,8 +29,8 @@ class TestTokenParityWithV0741(unittest.TestCase):
 
     def setUp(self) -> None:
         self.theme_qml = (NATIVE_ROOT / "ui" / "tokens" / "Theme.qml").read_text(encoding="utf-8")
-        self.styles_css = (REPO_ROOT / "buildslate-de" / "styles.css").read_text(encoding="utf-8")
-        self.state_js = (REPO_ROOT / "buildslate-de" / "js" / "state.js").read_text(encoding="utf-8")
+        self.styles_css = (REPO_ROOT / "styles.css").read_text(encoding="utf-8")
+        self.state_js = (REPO_ROOT / "js" / "state.js").read_text(encoding="utf-8")
 
     def test_exact_accent_and_theme_hex_colors(self) -> None:
         for hex_color in (

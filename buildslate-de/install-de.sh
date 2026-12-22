@@ -297,6 +297,25 @@ for sf in "$HERE"/session/*; do
     install -m 644 "$sf" "$INSTALL_ROOT/session/$(basename "$sf")"
   fi
 done
+if [[ -d "$HERE/native" ]]; then
+  rm -rf "$INSTALL_ROOT/native"
+  cp -a "$HERE/native" "$INSTALL_ROOT/native"
+  chmod -R a+rX "$INSTALL_ROOT/native"
+  [[ -f "$INSTALL_ROOT/native/ui/shell/main.py" ]] && chmod 755 "$INSTALL_ROOT/native/ui/shell/main.py"
+  [[ -f "$INSTALL_ROOT/native/packaging/install-native.sh" ]] && chmod 755 "$INSTALL_ROOT/native/packaging/install-native.sh"
+
+  mkdir -p /usr/local/bin /usr/share/applications
+  cat > /usr/local/bin/buildslate-native-shell <<EOF
+#!/usr/bin/env bash
+exec python3 "$INSTALL_ROOT/native/ui/shell/main.py" "\$@"
+EOF
+  chmod 755 /usr/local/bin/buildslate-native-shell
+
+  if [[ -x "$INSTALL_ROOT/native/bin/buildslate-overlay-host" ]]; then
+    ln -sf "$INSTALL_ROOT/native/bin/buildslate-overlay-host" /usr/local/bin/buildslate-overlay-host
+  fi
+  install -m 644 "$INSTALL_ROOT/native/packaging/buildslate-native-n0.desktop" /usr/share/applications/buildslate-native-n0.desktop
+fi
 chmod -R a+rX "$INSTALL_ROOT"
 for ex in \
   "$INSTALL_ROOT/launcher.py" \
@@ -311,7 +330,8 @@ for ex in \
   "$INSTALL_ROOT/session/buildslate-de-shell.py" \
   "$INSTALL_ROOT/session/buildslate-de-overlay.py" \
   "$INSTALL_ROOT/session/buildslate-de-recovery.py" \
-  "$INSTALL_ROOT/session/buildslate-de-app-runner"; do
+  "$INSTALL_ROOT/session/buildslate-de-app-runner" \
+  "$INSTALL_ROOT/native/ui/shell/main.py"; do
   [[ -f "$ex" ]] && chmod 755 "$ex"
 done
 
