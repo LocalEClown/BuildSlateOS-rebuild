@@ -123,6 +123,8 @@
     loadingInfo: false,
     isRunning: false,
     runningTaskPid: 0,
+    runningScopeUnit: "",
+    runningSharedWarning: "",
     view: "overview", // "overview" | "options" | "sgdb"
     optionsTab: "artwork", // "general" | "artwork" | "music" | "manage"
     sgdbKind: "grid", // "grid" | "hero" | "logo"
@@ -632,7 +634,7 @@
     if (!btn || !state.item) return;
     btn.classList.toggle("power-active", Boolean(state.isRunning));
     btn.classList.toggle("power-idle", !state.isRunning);
-    const lbl = state.isRunning ? ("Force Close " + state.item.title) : (state.item.title + " is not running");
+    const lbl = state.isRunning ? ("Close " + state.item.title) : (state.item.title + " is not running");
     btn.title = lbl;
     btn.setAttribute("aria-label", lbl);
   }
@@ -647,8 +649,72 @@
       const match = tasks.find((t) => doesTaskMatchItem(t, item)) || null;
       state.isRunning = Boolean(match);
       state.runningTaskPid = match && match.pid ? Number(match.pid) : 0;
+      state.runningScopeUnit = match && match.scopeUnit ? String(match.scopeUnit) : "";
+      state.runningSharedWarning = match && match.sharedProfileWarning ? String(match.sharedProfileWarning) : "";
       syncPowerButtonDom();
     } catch (e) {}
+  }
+
+  async function requestCloseOrKill(it, force, triggerBtn) {
+    if (!it) return;
+    const run = async () => {
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const r = await fetch("/api/close-item", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: it.id,
+            title: it.title,
+            path: it.path || "",
+            appid: it.appid || 0,
+            pid: state.runningTaskPid || 0,
+            scopeUnit: state.runningScopeUnit || "",
+            force: Boolean(force),
+            timeout: 5.0,
+          }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok) {
+          if (j.timedOut && !force) {
+            ctx.toast(it.title + " is still closing — use Force Quit if it stays stuck");
+            if (typeof ctx.confirmAction === "function") {
+              ctx.confirmAction({
+                title: "App Still Closing",
+                body: `${it.title} did not close within 5 seconds.${j.sharedProfileWarning ? " " + j.sharedProfileWarning : ""}`,
+                confirmLabel: "Force Quit",
+                cancelLabel: "Wait (B)",
+                onConfirm: () => requestCloseOrKill(it, true, triggerBtn),
+              });
+            }
+          } else {
+            const label = force ? "Force quit " : "Closed ";
+            ctx.toast(j.stopped > 0 ? (label + it.title) : ("No active process found for " + it.title));
+          }
+        } else {
+          ctx.toast((j && j.error) || ((force ? "Could not force quit " : "Could not close ") + it.title));
+        }
+        await pollRunningStatus(it);
+      } catch (e) {
+        ctx.toast(force ? "Force quit request failed" : "Close request failed");
+      } finally {
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    };
+    if (state.runningSharedWarning && typeof ctx.confirmAction === "function") {
+      ctx.confirmAction({
+        title: (force ? "Force Quit " : "Close ") + it.title + "?",
+        body: state.runningSharedWarning,
+        confirmLabel: force ? "Force Quit" : "Close",
+        cancelLabel: "Cancel (B)",
+        onConfirm: () => { run(); },
+      });
+      return;
+    }
+    if (state.runningSharedWarning) {
+      ctx.toast(state.runningSharedWarning);
+    }
+    await run();
   }
 
   async function loadProtonTools() {
@@ -2434,7 +2500,8 @@
             <p class="gd-sub-note">${escapeHtml(it.source)} · ${statusLabel}${it.appid ? " · Steam AppID " + it.appid : ""}${it.path ? " · " + escapeHtml(it.path) : ""}</p>
             <div class="gd-inline">
               ${it.installed !== false ? '<button type="button" id="gd-highlight-home" class="gd-mini-btn accent" data-gd-focus="highlight-home">Highlight in Home</button>' : ""}
-              <button type="button" id="gd-force-close" class="gd-mini-btn danger" data-gd-focus="force-close">Force Stop</button>
+              <button type="button" id="gd-close-app" class="gd-mini-btn" data-gd-focus="close-app">Close</button>
+              <button type="button" id="gd-force-close" class="gd-mini-btn danger" data-gd-focus="force-close">Force Quit</button>
               <button type="button" id="gd-up-video" class="gd-mini-btn" data-gd-focus="up-video">Set Trailer Video</button>
               <button type="button" id="gd-refresh-meta" class="gd-mini-btn" data-gd-focus="refresh-meta">Refresh Online Info</button>
               <button type="button" id="gd-hide-item" class="gd-mini-btn" data-gd-focus="hide-item">Hide from Library</button>
@@ -2742,33 +2809,9 @@
 
     const powerBtn = $("#gd-power-btn");
     if (powerBtn) {
-      powerBtn.onclick = async () => {
+      powerBtn.onclick = () => {
         if (!state.isRunning) return;
-        powerBtn.disabled = true;
-        try {
-          const r = await fetch("/api/system/terminate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              id: it.id,
-              title: it.title,
-              path: it.path || "",
-              appid: it.appid || 0,
-              pid: state.runningTaskPid || 0,
-            }),
-          });
-          const j = await r.json().catch(() => ({}));
-          if (r.ok && j.ok) {
-            ctx.toast(j.stopped > 0 ? ("Force closed " + it.title) : ("No active process found for " + it.title));
-          } else {
-            ctx.toast((j && j.error) || ("Could not force close " + it.title));
-          }
-          await pollRunningStatus(it);
-        } catch (e) {
-          ctx.toast("Force close request failed");
-        } finally {
-          powerBtn.disabled = false;
-        }
+        requestCloseOrKill(it, false, powerBtn);
       };
     }
 
@@ -2973,35 +3016,13 @@
         }
       };
     }
+    const closeAppBtn = $("#gd-close-app");
+    if (closeAppBtn) {
+      closeAppBtn.onclick = () => requestCloseOrKill(it, false, closeAppBtn);
+    }
     const forceCloseBtn = $("#gd-force-close");
     if (forceCloseBtn) {
-      forceCloseBtn.onclick = async () => {
-        forceCloseBtn.disabled = true;
-        try {
-          const r = await fetch("/api/system/terminate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              id: it.id,
-              title: it.title,
-              path: it.path || "",
-              appid: it.appid || 0,
-              pid: state.runningTaskPid || 0,
-            }),
-          });
-          const j = await r.json().catch(() => ({}));
-          if (r.ok && j.ok) {
-            ctx.toast(j.stopped > 0 ? ("Force stopped " + it.title) : ("No active process found for " + it.title));
-          } else {
-            ctx.toast(j.error || "Could not force stop " + it.title);
-          }
-          await pollRunningStatus(it);
-        } catch (e) {
-          ctx.toast("Force stop request failed");
-        } finally {
-          forceCloseBtn.disabled = false;
-        }
-      };
+      forceCloseBtn.onclick = () => requestCloseOrKill(it, true, forceCloseBtn);
     }
     const fmSearchBtn = $("#gd-fm-search-btn");
     if (fmSearchBtn) {

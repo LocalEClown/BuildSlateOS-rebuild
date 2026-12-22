@@ -1,4 +1,4 @@
-/* Main BuildSlateDE v0.7.38 application runtime */
+/* Main BuildSlateDE v0.7.39 application runtime */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const IS_GUIDE_OVERLAY_ONLY = (() => {
@@ -3249,6 +3249,172 @@
     updateConfirmActionFocusRing();
   }
 
+  /* ---------- Step 4A-1: Running Dots, Crash Banner & Close Timeout Prompt ---------- */
+  const runningItemIds = new Set();
+  let activeCrashBanner = null;
+  let closeTimeoutState = null;
+
+  function syncRunningDotsDom() {
+    document.querySelectorAll(".tile[data-item-id]").forEach((tile) => {
+      const iid = String(tile.dataset.itemId || "");
+      const isRun = Boolean(iid && runningItemIds.has(iid));
+      tile.classList.toggle("is-running", isRun);
+      const frame = tile.querySelector(".tile-frame");
+      if (!frame) return;
+      let dot = frame.querySelector(".running-dot");
+      if (isRun && !dot) {
+        dot = document.createElement("span");
+        dot.className = "running-dot";
+        dot.setAttribute("aria-label", "Running");
+        dot.title = "Running";
+        frame.appendChild(dot);
+      } else if (!isRun && dot) {
+        dot.remove();
+      }
+    });
+    document.querySelectorAll(".dk[data-dock-key]").forEach((btn) => {
+      const iid = String(btn.dataset.dockKey || "");
+      const isRun = Boolean(iid && runningItemIds.has(iid));
+      btn.classList.toggle("is-running", isRun);
+      let dot = btn.querySelector(".running-dot");
+      if (isRun && !dot) {
+        dot = document.createElement("span");
+        dot.className = "running-dot";
+        dot.setAttribute("aria-label", "Running");
+        dot.title = "Running";
+        btn.appendChild(dot);
+      } else if (!isRun && dot) {
+        dot.remove();
+      }
+    });
+  }
+
+  function applyRunningItemIds(ids) {
+    if (!Array.isArray(ids)) return;
+    let changed = ids.length !== runningItemIds.size;
+    if (!changed) {
+      for (let i = 0; i < ids.length; i++) {
+        if (!runningItemIds.has(String(ids[i] || ""))) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return;
+    runningItemIds.clear();
+    ids.forEach((x) => {
+      const s = String(x || "").trim();
+      if (s) runningItemIds.add(s);
+    });
+    syncRunningDotsDom();
+  }
+
+  function renderCrashBanner(crashList) {
+    const banner = $("#app-crash-banner");
+    const titleEl = $("#app-crash-banner-title");
+    const subEl = $("#app-crash-banner-sub");
+    if (!banner) return;
+    if (IS_GUIDE_OVERLAY_ONLY) {
+      banner.classList.add("hidden");
+      return;
+    }
+    const list = Array.isArray(crashList) ? crashList : [];
+    const latest = list[0] || null;
+    activeCrashBanner = latest;
+    if (!latest) {
+      banner.classList.add("hidden");
+      return;
+    }
+    if (titleEl) {
+      titleEl.textContent = latest.message || "Oops, it seems like this app closed unexpectedly.";
+    }
+    if (subEl) {
+      const appName = latest.title || "App";
+      const rsn = latest.reason ? ` (${latest.reason})` : "";
+      subEl.textContent = `${appName}${rsn}`;
+    }
+    banner.classList.remove("hidden");
+  }
+
+  async function dismissCrashBanner() {
+    const cid = activeCrashBanner && activeCrashBanner.id ? String(activeCrashBanner.id) : "";
+    activeCrashBanner = null;
+    $("#app-crash-banner")?.classList.add("hidden");
+    try {
+      await fetch("/api/system/crashes/ack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: cid }),
+      });
+    } catch (e) {}
+  }
+
+  function updateCloseTimeoutFocusRing() {
+    const modal = $("#close-timeout-modal");
+    const waitBtn = $("#close-timeout-wait");
+    const forceBtn = $("#close-timeout-force");
+    if (!closeTimeoutState || !modal || modal.classList.contains("hidden")) return;
+    if (waitBtn) waitBtn.classList.remove("keyfocus", "focus");
+    if (forceBtn) forceBtn.classList.remove("keyfocus", "focus");
+    if (closeTimeoutState.focusIdx === 0 && waitBtn) {
+      waitBtn.classList.add("keyfocus", "focus");
+      waitBtn.focus();
+    } else if (closeTimeoutState.focusIdx === 1 && forceBtn) {
+      forceBtn.classList.add("keyfocus", "focus");
+      forceBtn.focus();
+    }
+  }
+
+  function openCloseTimeoutModal(prompt) {
+    if (IS_GUIDE_OVERLAY_ONLY || !prompt) return;
+    const modal = $("#close-timeout-modal");
+    if (!modal) return;
+    const titleEl = $("#close-timeout-title");
+    const bodyEl = $("#close-timeout-body");
+    const warnEl = $("#close-timeout-warning");
+    const appName = String(prompt.title || "This app");
+    if (titleEl) titleEl.textContent = `${appName} Is Still Closing`;
+    if (bodyEl) {
+      bodyEl.textContent = String(prompt.message || `${appName} did not close within 5 seconds. Wait longer or Force Quit it now.`);
+    }
+    if (warnEl) {
+      const wtxt = String(prompt.sharedProfileWarning || "").trim();
+      warnEl.textContent = wtxt;
+      warnEl.classList.toggle("hidden", !wtxt);
+    }
+    closeTimeoutState = {
+      prompt: Object.assign({}, prompt),
+      focusIdx: 0, // Wait is default focus
+    };
+    modal.classList.remove("hidden");
+    updateCloseTimeoutFocusRing();
+    if (!IS_GUIDE_OVERLAY_ONLY) syncInputServiceOwner("launcher", "close-timeout-modal");
+  }
+
+  async function resolveCloseTimeoutModal(action) {
+    const modal = $("#close-timeout-modal");
+    const st = closeTimeoutState;
+    closeTimeoutState = null;
+    if (modal) modal.classList.add("hidden");
+    const act = action === "force_quit" ? "force_quit" : "wait";
+    try {
+      const r = await fetch("/api/system/close-timeout/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: act }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (act === "force_quit") {
+        toast((j && j.stopped > 0) ? (`Force quit ${(st && st.prompt && st.prompt.title) || "app"}`) : "Force quit sent");
+      } else {
+        toast(`Waiting for ${(st && st.prompt && st.prompt.title) || "app"} to close`);
+      }
+      if (!IS_GUIDE_OVERLAY_ONLY) syncLiveGuideNow();
+    } catch (e) {
+      toast(act === "force_quit" ? "Force quit request failed" : "Could not dismiss prompt");
+    }
+  }
+
   /* ---------- v0.5.5 Silent Steam Installer (SteamCMD) Modal ---------- */
   let steamCmdModalOpen = false;
   let steamCmdPrevZone = "rows";
@@ -6246,6 +6412,14 @@
           badge.textContent = it.id === "__add" ? "Store" : (it.type === "app" ? "App" : it.source);
 
           frame.append(ini, badge);
+          if (it.id && runningItemIds.has(String(it.id))) {
+            tile.classList.add("is-running");
+            const rDot = document.createElement("span");
+            rDot.className = "running-dot";
+            rDot.setAttribute("aria-label", "Running");
+            rDot.title = "Running";
+            frame.appendChild(rDot);
+          }
           if (it.installed === false) {
             const uninstTag = document.createElement("span");
             uninstTag.className = "tile-uninstalled-tag";
@@ -6537,6 +6711,14 @@
       lb.className = "lb";
       lb.textContent = label;
       btn.appendChild(lb);
+      if (e.it && e.it.id && runningItemIds.has(String(e.it.id))) {
+        btn.classList.add("is-running");
+        const dDot = document.createElement("span");
+        dDot.className = "running-dot";
+        dDot.setAttribute("aria-label", "Running");
+        dDot.title = "Running";
+        btn.appendChild(dDot);
+      }
 
       btn.addEventListener("pointerdown", (ev) => {
         if (ev.button !== 0) return;
@@ -7019,6 +7201,15 @@
       applyGuideOverlayMetricsPayload(data.shellMetrics);
     }
     lastCanExitFocused = Boolean(data.canExitFocused);
+    if (Array.isArray(data.runningItemIds)) {
+      applyRunningItemIds(data.runningItemIds);
+    }
+    if (Array.isArray(data.recentCrashes)) {
+      renderCrashBanner(data.recentCrashes);
+    }
+    if (data.closeTimeout && typeof data.closeTimeout === "object" && !closeTimeoutState && !IS_GUIDE_OVERLAY_ONLY) {
+      openCloseTimeoutModal(data.closeTimeout);
+    }
     const mSeq = Number(data.mouseModeSeq) || 0;
     if (!mouseSeqBaselineReady) {
       mouseSeqBaselineReady = true;
@@ -7541,7 +7732,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getUpdateCardUiState === "function") {
       return window.DesktopShell.getUpdateCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.38";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.39";
     const repo = (updateRepoStatus && updateRepoStatus.repo) || "LocalEClown/BuildSlateOS-rebuild";
     return {
       mode: "check",
@@ -7570,7 +7761,7 @@
     if (window.DesktopShell && typeof window.DesktopShell.getRollbackCardUiState === "function") {
       return window.DesktopShell.getRollbackCardUiState();
     }
-    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.38";
+    const ver = (window.LIBRARY && window.LIBRARY.version) || "0.7.39";
     return {
       label: "Roll Back to Previous Version",
       desc: `Installed: v${ver} · Previous: None saved yet. A backup is saved automatically on your next update.`,
@@ -8760,12 +8951,12 @@
     },
     {
       group: "library",
-      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.38"})`; },
-      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.38"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
+      get label() { return `Download BuildSlateDE Linux Installer (v${(window.LIBRARY && window.LIBRARY.version) || "0.7.39"})`; },
+      get desc() { const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.39"; return `Download buildslate-de-v${v}-linux.tar.gz to install BuildSlateDE as a full native Linux Desktop Environment or launcher`; },
       action: true,
       getActionLabel: () => "Download",
       run: () => {
-        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.38";
+        const v = (window.LIBRARY && window.LIBRARY.version) || "0.7.39";
         const a = document.createElement("a");
         a.href = "/api/download-linux-bundle";
         a.download = `buildslate-de-v${v}-linux.tar.gz`;
@@ -8780,7 +8971,7 @@
       label: "Version",
       desc: "Installed BuildSlateDE build version",
       readonly: true,
-      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.38"),
+      getReadonlyLabel: () => "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.39"),
     },
 
     /* --- Developer Mode (Gated) --- */
@@ -8944,19 +9135,48 @@
     }
   }
 
-  async function terminateRunningTask(task) {
+  async function terminateRunningTask(task, force = true) {
     if (!task) return;
-    try {
-      await fetch("/api/system/terminate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: task.id, title: task.title, pid: task.pid }),
+    const execute = async () => {
+      try {
+        const r = await fetch("/api/close-item", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: task.id,
+            title: task.title,
+            pid: task.pid,
+            scopeUnit: task.scopeUnit || "",
+            force: Boolean(force),
+            timeout: 5.0,
+          }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok) {
+          if (j.timedOut && !force) {
+            toast(`"${task.title}" did not close within 5 seconds — try Force Quit`);
+          } else {
+            toast(`${force ? "Force quit" : "Closed"} "${task.title}"`);
+          }
+        } else {
+          toast((j && j.error) || "Could not close task");
+        }
+        await refreshRunningTasks(false);
+      } catch (e) {
+        toast(force ? "Force quit request failed" : "Close request failed");
+      }
+    };
+    if (task.sharedProfileWarning) {
+      confirmAction({
+        title: `${force ? "Force Quit" : "Close"} ${task.title || "Web App"}?`,
+        body: String(task.sharedProfileWarning),
+        confirmLabel: force ? "Force Quit" : "Close",
+        cancelLabel: "Cancel (B)",
+        onConfirm: () => { execute(); },
       });
-      toast(`Force closed "${task.title}"`);
-      await refreshRunningTasks(false);
-    } catch (e) {
-      toast("Terminate request failed");
+      return;
     }
+    await execute();
   }
 
   function deleteCustomTopTab(tabId) {
@@ -9221,7 +9441,7 @@
   }
 
   function syncSettingsVersionBadges() {
-    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.38");
+    const v = "v" + ((window.LIBRARY && window.LIBRARY.version) || "0.7.39");
     const s2Badge = $("#s2-version-badge");
     if (s2Badge) s2Badge.textContent = v;
     const hubBadge = $("#de-hub-version-badge");
@@ -11008,7 +11228,7 @@
     const u = getSettingsUpdateUi();
     const verEl = $("#guide-update-ver");
     if (verEl) {
-      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.38").replace(/^v/i, "");
+      const v = String((window.LIBRARY && window.LIBRARY.version) || "0.7.39").replace(/^v/i, "");
       verEl.textContent = `v${v}`;
     }
     const titleEl = $("#guide-update-title");
@@ -11833,6 +12053,7 @@
       if (r.ok) {
         const d = await r.json();
         tasks = Array.isArray(d.tasks) ? d.tasks : [];
+        if (Array.isArray(d.runningItemIds)) applyRunningItemIds(d.runningItemIds);
       }
     } catch (e) {}
     guideTasksList = tasks;
@@ -11853,7 +12074,7 @@
       row.className = "guide-task-item";
       const info = document.createElement("div");
       info.className = "guide-task-meta";
-      info.innerHTML = `<strong>${escapeHtml(t.title || "Running Item")}</strong><small>${escapeHtml(t.type || "game")}${t.pid ? " · PID " + t.pid : ""}</small>`;
+      info.innerHTML = `<strong>${escapeHtml(t.title || "Running Item")}</strong><small>${escapeHtml(t.type || "game")}${t.pid ? " · PID " + t.pid : ""}${t.sharedProfileWarning ? " · Shared Profile" : ""}</small>`;
 
       const acts = document.createElement("div");
       acts.className = "guide-task-acts";
@@ -11867,31 +12088,63 @@
         closeGuide({ resumeGame: false });
       });
 
+      const sendGuideTaskClose = async (forceFlag) => {
+        const doSend = async () => {
+          try {
+            const r = await fetch("/api/close-item", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                id: t.id,
+                title: t.title,
+                pid: t.pid,
+                scopeUnit: t.scopeUnit || "",
+                force: Boolean(forceFlag),
+                timeout: 5.0,
+              }),
+            });
+            const j = await r.json().catch(() => ({}));
+            if (r.ok && j.ok) {
+              if (j.timedOut && !forceFlag) {
+                toast((t.title || "App") + " is still closing — try Force Quit");
+              } else {
+                toast((forceFlag ? "Force quit " : "Closed ") + (t.title || "task"));
+              }
+            } else {
+              toast(j.error || (forceFlag ? "Cannot force quit protected process" : "Could not close task"));
+            }
+            await refreshGuideTasks();
+            updateGuideFocusRing();
+          } catch (e) {
+            toast(forceFlag ? "Could not force quit task" : "Could not close task");
+          }
+        };
+        if (t.sharedProfileWarning) {
+          confirmAction({
+            title: `${forceFlag ? "Force Quit" : "Close"} ${t.title || "Web App"}?`,
+            body: String(t.sharedProfileWarning),
+            confirmLabel: forceFlag ? "Force Quit" : "Close",
+            cancelLabel: "Cancel (B)",
+            onConfirm: () => { doSend(); },
+          });
+          return;
+        }
+        await doSend();
+      };
+
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "ed-mini";
+      closeBtn.textContent = "Close";
+      closeBtn.addEventListener("click", () => sendGuideTaskClose(false));
+
       const termBtn = document.createElement("button");
       termBtn.type = "button";
       termBtn.className = "ed-mini danger";
-      termBtn.textContent = "Terminate";
-      termBtn.addEventListener("click", async () => {
-        try {
-          const r = await fetch("/api/system/terminate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: t.id, title: t.title, pid: t.pid }),
-          });
-          const j = await r.json().catch(() => ({}));
-          if (r.ok && j.ok) {
-            toast("Terminated " + (t.title || "task"));
-          } else {
-            toast(j.error || "Cannot terminate protected process");
-          }
-          await refreshGuideTasks();
-          updateGuideFocusRing();
-        } catch (e) {
-          toast("Could not terminate task");
-        }
-      });
+      termBtn.textContent = "Force Quit";
+      termBtn.addEventListener("click", () => sendGuideTaskClose(true));
 
-      acts.append(focBtn, termBtn);
+      acts.append(focBtn, closeBtn, termBtn);
       row.append(info, acts);
       listEl.appendChild(row);
     });
@@ -13246,7 +13499,7 @@
 
     const verBadge = document.createElement("div");
     verBadge.className = "splash-version-badge tabular";
-    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.38").replace(/^v/i, "");
+    const splashVer = String((window.LIBRARY && window.LIBRARY.version) || "0.7.39").replace(/^v/i, "");
     verBadge.textContent = `v${splashVer}`;
     el.appendChild(verBadge);
 
@@ -13684,6 +13937,32 @@
           window.LauncherAudio.playSfx("confirm", ui.audio);
           tgt.click();
         }
+      }
+      return;
+    }
+
+    if (closeTimeoutState) {
+      if (a === "back") {
+        window.LauncherAudio.playSfx("back", ui.audio);
+        resolveCloseTimeoutModal("wait");
+        return;
+      }
+      if (a === "left" || a === "up") {
+        closeTimeoutState.focusIdx = 0;
+        window.LauncherAudio.playSfx("move", ui.audio);
+        updateCloseTimeoutFocusRing();
+        return;
+      }
+      if (a === "right" || a === "down") {
+        closeTimeoutState.focusIdx = 1;
+        window.LauncherAudio.playSfx("move", ui.audio);
+        updateCloseTimeoutFocusRing();
+        return;
+      }
+      if (a === "ok") {
+        window.LauncherAudio.playSfx("select", ui.audio);
+        resolveCloseTimeoutModal(closeTimeoutState.focusIdx === 1 ? "force_quit" : "wait");
+        return;
       }
       return;
     }
@@ -15125,6 +15404,15 @@
           renderStatusIcons();
         }
       }
+      if (Array.isArray(data.runningItemIds)) {
+        applyRunningItemIds(data.runningItemIds);
+      }
+      if (Array.isArray(data.recentCrashes)) {
+        renderCrashBanner(data.recentCrashes);
+      }
+      if (data.closeTimeout && typeof data.closeTimeout === "object" && !closeTimeoutState && !IS_GUIDE_OVERLAY_ONLY) {
+        openCloseTimeoutModal(data.closeTimeout);
+      }
       const nextMode = (data.mode === "service" && data.connected) ? "service" : "fallback";
       transitionInputServiceMode(nextMode, data.reason || "", false);
       if (nextMode === "service") {
@@ -15261,6 +15549,20 @@
       return;
     }
 
+    if (eventName === "app_crash") {
+      if (!IS_GUIDE_OVERLAY_ONLY) {
+        renderCrashBanner([data]);
+      }
+      return;
+    }
+
+    if (eventName === "close_timeout") {
+      if (!IS_GUIDE_OVERLAY_ONLY) {
+        openCloseTimeoutModal(data);
+      }
+      return;
+    }
+
     if (eventName === "select_long_press") {
       selectHoldStartedAt = 0;
       selectHoldFired = true;
@@ -15271,7 +15573,22 @@
       };
       $("#select-exit-hud")?.classList.add("hidden");
       if (!IS_GUIDE_OVERLAY_ONLY && !(window.ControllerTester && window.ControllerTester.isTestMode())) {
-        triggerExitToHome();
+        if (data && data.handledByService) {
+          if (guideOpen) closeGuide({ resumeGame: false });
+          if (data.timedOut) {
+            if (!closeTimeoutState) syncLiveGuideNow();
+          } else {
+            exitSuspendedLaunchMode(true);
+            zone = "rows";
+            renderAll();
+            syncInputServiceOwner("launcher", "exit-to-home");
+            toast(data.stopped > 0
+              ? `Exited ${data.stopped} running ${data.stopped === 1 ? "process" : "processes"} — Returned Home`
+              : "Returned to Home Menu");
+          }
+        } else {
+          triggerExitToHome();
+        }
       }
       if (inputSelfCheckModalOpen) updateInputSelfCheckLiveLine();
       return;
@@ -15337,7 +15654,7 @@
       : Boolean(window.LIBRARY && window.LIBRARY.live);
     if (!canStream) return;
     if (IS_GUIDE_OVERLAY_ONLY && (!window.LIBRARY || !window.LIBRARY.live)) {
-      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.38" }, window.LIBRARY || {}, { live: true });
+      window.LIBRARY = Object.assign({ live: true, items: [], version: "0.7.39" }, window.LIBRARY || {}, { live: true });
     }
     if (inputStreamAbort) {
       try { inputStreamAbort.abort(); } catch (e) {}
@@ -15472,6 +15789,8 @@
           "guide_sync",
           "mouse_mode",
           "select_long_press",
+          "app_crash",
+          "close_timeout",
           "cursor_axes",
           "tester_frame",
           "uinput_warning",
@@ -15781,6 +16100,7 @@
     exitSuspendedLaunchMode(true);
     const mode = ui.selectHoldExitMode === "all" ? "all" : "apps";
     let stopped = 0;
+    let exitRes = null;
     try {
       const r = await fetch("/api/exit-running", {
         method: "POST",
@@ -15788,8 +16108,21 @@
         body: JSON.stringify({ mode, focusedOnly: true }),
       });
       const j = await r.json().catch(() => ({}));
+      exitRes = j;
       stopped = Number(j && j.stopped) || 0;
     } catch (e) {}
+    if (exitRes && exitRes.timedOut) {
+      openCloseTimeoutModal({
+        itemId: exitRes.id || "",
+        title: exitRes.title || "Running App",
+        pid: exitRes.pid || 0,
+        scopeUnit: exitRes.scopeUnit || "",
+        mode,
+        sharedPeers: exitRes.sharedPeers || [],
+        sharedProfileWarning: exitRes.sharedProfileWarning || "",
+        message: `${exitRes.title || "This app"} did not close within 5 seconds. Wait longer or Force Quit it now.`,
+      });
+    }
 
     if (oskOpen) closeOsk();
     if (guideOpen) closeGuide({ resumeGame: false });
@@ -16244,7 +16577,7 @@
   const MODAL_PERF_ROOT_IDS = [
     "settings", "settings2", "devmode-modal", "gd-modal", "fb-modal", "list-modal", "name-modal",
     "card-modal", "row-modal", "ct-modal", "add-app-modal", "prepare-card-modal", "storefront-modal",
-    "sf-drive-modal", "downloads-modal", "confirm-action-modal", "steamcmd-modal", "sgdb-key-modal", "update-repo-modal", "input-selfcheck-modal", "vpn-setup-modal",
+    "sf-drive-modal", "downloads-modal", "confirm-action-modal", "close-timeout-modal", "steamcmd-modal", "sgdb-key-modal", "update-repo-modal", "input-selfcheck-modal", "vpn-setup-modal",
     "sf-oauth-modal", "jingles-modal", "custom-tab-modal", "osk-modal", "power-modal", "de-hub-modal",
     "de-windows-modal", "guide-overlay", "de-lock-screen", "launch-active-overlay", "edit-drawer",
   ];
@@ -17091,6 +17424,9 @@
     $("#confirm-action-modal")?.addEventListener("click", (e) => {
       if (e.target && e.target.id === "confirm-action-modal") closeConfirmActionModal(false);
     });
+    $("#app-crash-banner-dismiss")?.addEventListener("click", dismissCrashBanner);
+    $("#close-timeout-wait")?.addEventListener("click", () => resolveCloseTimeoutModal("wait"));
+    $("#close-timeout-force")?.addEventListener("click", () => resolveCloseTimeoutModal("force_quit"));
 
     $("#steamcmd-close-btn")?.addEventListener("click", closeSteamCmdModal);
     $("#steamcmd-modal")?.addEventListener("click", (e) => {

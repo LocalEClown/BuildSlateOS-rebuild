@@ -2,7 +2,7 @@
 
 > **Read this file first in every chat.** Trust only the files in this repository — ignore assumptions from earlier chats.
 >
-> - **Current version in files**: `v0.7.35`
+> - **Current version in files**: `v0.7.39`
 > - **GitHub repository**: `LocalEClown/BuildSlateOS-rebuild`
 > - **Target machine**: HP ProDesk mini PC (Intel i5, 12 GB RAM, Intel integrated graphics) connected to a projector
 > - **Operating system**: Fedora KDE (Wayland, KWin)
@@ -213,8 +213,8 @@ launcher.py --session  (Local HTTP server + API on http://127.0.0.1:8777)
    - `reboot`, `shutdown`, `suspend`, and `hibernate` launch `systemctl`/`loginctl` detached and immediately return `ok: True` to the UI without waiting for systemd-logind or checking for inhibitor locks/errors.
 5. **~~Select-Hold Timer Fires During Modifier Mouse Mode~~ — FIXED in `v0.7.20` (Step 3A)**
    - Both standalone `buildslate-input` (`actions.py` + `uinput_mouse.py`) and `launcher.py`'s fallback watcher now cancel the Select-hold-to-close timer immediately when Select acts as the mouse modifier.
-6. **Force Quit Sends `SIGKILL` After Only `0.35` Seconds**
-   - `/api/close-item` sends `SIGTERM` to matched PIDs, sleeps `0.35` seconds, and immediately sends `SIGKILL`. There is no separate gentle Close (waiting up to ~5 seconds for clean save/exit) vs. immediate Force Quit.
+6. **~~Force Quit Sends `SIGKILL` After Only `0.35` Seconds~~ — FIXED in `v0.7.39` (Step 4A-1)**
+   - Non-Steam apps now run inside transient `buildslate-app-<slug>-<short>.scope` systemd user scopes (with safe direct `Popen` fallback). Guide bar (**Tasks**), Card Menu, and Hold-Select all share `close_or_kill_item()`: gentle **Close** waits up to **5.0 seconds** before timing out (never auto-killing), and **Force Quit** immediately kills the scope / Flatpak / matched Steam game PIDs (never Steam client).
 7. **~~Missing udev Rule for `/dev/uinput`~~ — FIXED in `v0.7.20` (Step 3A)**
    - `buildslate-input/udev/70-buildslate-input.rules` (installed via graphical Polkit wizard or `install-de.sh`) grants `TAG+="uaccess"` and `GROUP="input", MODE="0660"` for `/dev/uinput` and controller/Guide-companion `event*` nodes, and `/etc/modules-load.d/uinput.conf` ensures `uinput` loads at boot.
 
@@ -245,6 +245,31 @@ launcher.py --session  (Local HTTP server + API on http://127.0.0.1:8777)
 ---
 
 ## 6. Changelog
+
+### `v0.7.39` — Step 4A-1: Transient App Scopes, Unified Close / Force Quit, Honest Crash Banner & Red Running Dots
+- **Transient systemd scopes for non-Steam apps**:
+  - `buildslate-de/launcher.py` (`build_scope_unit_name`, `wrap_argv_with_systemd_scope`) launches non-Steam apps inside `systemd-run --user --scope --unit=buildslate-app-<slug>-<short>` with safe fallback to direct `Popen(..., start_new_session=True)` when `systemd-run` is unavailable or fails immediately.
+  - Steam client is never wrapped in a killable `buildslate-app-*` scope. `_is_steam_client_pid()` and `_scope_kill_unit()` prevent killing Steam client or any non-`buildslate-app-` scope.
+- **Unified `close_or_kill_item()` (`POST /api/close-item`)**:
+  - Separates gentle **Close** (`force=False`: marks `close_requested=True`, sends window close + `SIGTERM`, waits up to **5.0s**, never auto-kills) from **Force Quit** (`force=True`: immediately kills scope with `systemctl --user kill --kill-who=all --signal=SIGKILL`, `flatpak kill <appId>`, or matched `SteamAppId` game PIDs only).
+  - Wired across all three callers: **Guide bar → Tasks** (`Close` / `Force Quit`), **Card Menu** (`#gd-close-app`, `#gd-force-close`, `#gd-power-btn`), and **Hold-Select** (`exit_focused_launched_target`). `/api/system/terminate`, `/api/exit-running`, and `/api/desktop/windows/action` (`close`) delegate to the same helper.
+- **Hold-Select 5-second timeout prompt**:
+  - If hold-Select cannot close an app within 5 seconds, `launcher.py` brings the launcher home screen forward, resets input owner to `"launcher"`, stores `_CLOSE_TIMEOUT_PROMPT`, and emits SSE `"close_timeout"`. The centered controller-operable `#close-timeout-modal` focuses **Wait (B)** by default alongside **Force Quit**.
+- **Honest crash detection & home-screen banner**:
+  - `should_emit_crash_banner()` only emits `"Oops, it seems like this app closed unexpectedly."` (`#app-crash-banner`, dismissible via `POST /api/system/crashes/ack`) when `exit_status_known=True`, `close_requested=False`, the app is not Steam, and return code is non-zero / fatal signal.
+  - **What we can and cannot detect**:
+    - *Can detect*: Attached non-Steam apps/games (and `flatpak run` when it stays attached) exiting with a verified non-zero code or fatal signal while `close_requested=False`.
+    - *Cannot detect (no crash banner shown)*: Steam games (launched detached via `steam -applaunch`), `flatpak ps` disappearances or detached wrappers (`gtk-launch`/`xdg-open` returning `0`), and a second web app launched into an existing shared Chromium profile.
+- **Red running dots**:
+  - Added `10px` red circles (`.running-dot`, `#ef4444` with subtle dark ring) in the top-left corner of `.tile-frame` home cards and `.dk` pinned dock icons driven live by `runningItemIds` in `/api/launch-status`, `/api/system/tasks`, and SSE state frames (shifting `.tile.is-running .badge` slightly right so text never overlaps).
+- **Shared Chromium profile warning**:
+  - Standard web apps share `~/.config/buildslate-de/webapp-profile` (and cloud apps use `cloud-profile-<slug>`). Closing one of two open web apps sharing a profile shows a plain warning that closing/force-quitting it may close both web apps. The profile is intentionally not split or moved.
+- **Preserved Step 3B & unchanged focus code**:
+  - `_INPUT_SERVICE_BRIDGE.sync_game_state`, `owner` transitions, stale-owner self-heal, `_prune_dead_active_runs`, and `/api/resume-launcher` Home reset (`reset_home_owner`) remain intact. Existing window focus/switching helpers (`_kwin_run_script`, `_kwin_list_clients`, `_focus_window_by_query`) were left untouched.
+- **Deferred Step 4A-2 Notes (`UNSURE:`)**:
+  - Replacing `supportInformation`/`wmctrl`/`xdotool` with a permanent KWin 6 script and adding a 5-second freeze pop-up are deferred to Step 4A-2.
+  - `UNSURE:` KWin 6 scripts support outbound `callDBus(...)`, but direct Python→KWin inbound method calls are not yet verified on Fedora KDE 6 (candidates to prototype in 4A-2: polling queue via `callDBus` into a small D-Bus service owned by `launcher.py`, one-shot `loadScript` for close/activate commands, or checking Plasma 6 QML D-Bus signals).
+- **Release package**: Bumped version to `0.7.39` and built `buildslate-de-v0.7.39-linux.tar.gz` + `.sha256` (kept `v0.7.38` intact for rollback).
 
 ### `v0.7.21` — Step 3B: Connect `launcher.py` & Web UI to `buildslate-input` via Event-Driven SSE Stream
 - **Event-Driven Input Streaming & Seamless Legacy Fallback**:

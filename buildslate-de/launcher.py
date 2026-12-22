@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.38"
+VERSION = "0.7.39"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
 _XDG_CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
@@ -10499,6 +10499,338 @@ _GUIDE_TOGGLE_SEQ = 0
 _GUIDE_WM_GEN = 0
 _GUIDE_WM_LOCK = threading.Lock()
 _BRIDGE_STATE = {"mode": "off", "item_id": "", "title": "", "phase": "", "appid": "", "guideOpen": False}
+_RECENT_CRASHES = []  # capped at 10 confirmed crash records
+_CLOSE_TIMEOUT_PROMPT = None  # active hold-Select 5s Wait / Force Quit prompt dict or None
+_SCOPE_UNIT_PREFIX = "buildslate-app-"
+_CRASH_BANNER_MESSAGE = "Oops, it seems like this app closed unexpectedly."
+
+
+def build_scope_unit_name(item_id="", title=""):
+    """Build a valid transient systemd user scope unit name prefixed with buildslate-app-."""
+    raw = str(item_id or title or "app").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:28] or "app"
+    short = secrets.token_hex(3)
+    return "%s%s-%s.scope" % (_SCOPE_UNIT_PREFIX, slug, short)
+
+
+def wrap_argv_with_systemd_scope(argv, unit_name, enabled=None):
+    """Wrap a non-Steam argv in `systemd-run --user --scope` when available.
+
+    Returns (wrapped_argv, used_scope). Falls back cleanly to unwrapped argv if
+    systemd-run is unavailable or disabled.
+    """
+    argv_list = list(argv or [])
+    if not argv_list:
+        return argv_list, False
+    if enabled is None:
+        enabled = bool(shutil.which("systemd-run"))
+    if not enabled:
+        return argv_list, False
+    unit_clean = str(unit_name or "").strip()
+    if not unit_clean.startswith(_SCOPE_UNIT_PREFIX):
+        unit_clean = build_scope_unit_name(unit_clean, "")
+    unit_arg = unit_clean[:-6] if unit_clean.endswith(".scope") else unit_clean
+    wrapped = [
+        "systemd-run", "--user", "--scope",
+        "--unit=" + unit_arg,
+        "--quiet", "--collect",
+        "--",
+    ] + argv_list
+    return wrapped, True
+
+
+def is_flatpak_argv(argv):
+    """Return (is_flatpak, app_id) if argv launches a Flatpak application."""
+    parts = [str(a) for a in (argv or [])]
+    for idx, tok in enumerate(parts):
+        if os.path.basename(tok).lower() == "flatpak" and idx + 1 < len(parts) and parts[idx + 1] == "run":
+            for arg in parts[idx + 2:]:
+                if not arg or arg.startswith("-"):
+                    continue
+                if "." in arg and not arg.startswith("/"):
+                    return True, arg
+                break
+            return True, ""
+    return False, ""
+
+
+def resolve_shared_profile_key(item=None, argv=None):
+    """Identify shared Chromium user-data-dir profile key for web apps."""
+    for a in (argv or []):
+        s = str(a or "")
+        if s.startswith("--user-data-dir="):
+            ud = s.split("=", 1)[1].rstrip("/")
+            base = os.path.basename(ud)
+            if base == "webapp-profile" or base.startswith("cloud-profile-"):
+                return base
+    if isinstance(item, dict):
+        url = str(item.get("_url") or item.get("launchUrl") or "").strip().lower()
+        runner = str(item.get("_runner") or "").strip().lower()
+        if url or runner == "webapp":
+            if "luna.amazon" in url:
+                return "cloud-profile-luna"
+            if "xbox.com/play" in url:
+                return "cloud-profile-xboxgp"
+            prof = str(item.get("_cloudProfile") or item.get("cloudProfile") or "").strip().lower()
+            if prof:
+                slug = re.sub(r"[^a-z0-9_-]+", "", prof) or "cloud"
+                return "cloud-profile-" + slug
+            return "webapp-profile"
+    return ""
+
+
+def find_shared_profile_peers(item=None, item_id="", title="", profile_key="", active_runs=None):
+    """Return other active web apps sharing the same Chromium profile directory."""
+    pkey = str(profile_key or resolve_shared_profile_key(item)).strip()
+    if not pkey:
+        return []
+    my_id = str(item_id or (item.get("id") if isinstance(item, dict) else "") or "").strip()
+    my_title = str(title or (item.get("title") if isinstance(item, dict) else "") or "").strip().lower()
+    if active_runs is None:
+        with _active_lock:
+            runs = list(_ACTIVE_RUNS)
+    else:
+        runs = list(active_runs)
+    peers = []
+    seen = set()
+    for e in runs:
+        if not isinstance(e, dict):
+            continue
+        ekey = str(e.get("shared_profile_key") or "").strip()
+        if ekey != pkey:
+            continue
+        eid = str(e.get("item_id") or "").strip()
+        etitle = str(e.get("title") or "Web App").strip()
+        if my_id and eid == my_id:
+            continue
+        if not my_id and my_title and etitle.lower() == my_title:
+            continue
+        dedupe = (eid, etitle.lower())
+        if dedupe in seen:
+            continue
+        seen.add(dedupe)
+        peers.append({"id": eid, "title": etitle, "profileKey": pkey})
+    return peers
+
+
+def _shared_profile_warning_text(peers):
+    if not peers:
+        return ""
+    names = ", ".join(str(p.get("title") or "another web app") for p in peers[:3])
+    return (
+        "This web app shares a browser profile with %s. "
+        "Closing or force-quitting it may close both web apps."
+    ) % names
+
+
+def _format_exit_reason(returncode):
+    try:
+        rc = int(returncode)
+    except (TypeError, ValueError):
+        return "unknown status"
+    if rc < 0:
+        sig_num = -rc
+        try:
+            sig_name = signal.Signals(sig_num).name
+        except Exception:
+            sig_name = "SIG%d" % sig_num
+        return "signal %d (%s)" % (sig_num, sig_name)
+    return "exit code %d" % rc
+
+
+def should_emit_crash_banner(entry, returncode, close_requested=False, exit_status_known=False):
+    """Return True ONLY for confirmed unexpected exits with known non-zero status.
+
+    Never emits for voluntary closes, Steam launches, detached wrappers, or
+    unknown exit statuses (such as flatpak ps disappearances).
+    """
+    if close_requested or not exit_status_known:
+        return False
+    if isinstance(entry, dict) and entry.get("is_steam"):
+        return False
+    if returncode is None:
+        return False
+    try:
+        return int(returncode) != 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _emit_confirmed_crash(entry, returncode):
+    if not isinstance(entry, dict):
+        return None
+    title = str(entry.get("title") or "App").strip() or "App"
+    iid = str(entry.get("item_id") or "").strip()
+    reason = _format_exit_reason(returncode)
+    rec = {
+        "id": "crash-%s-%s" % (int(time.time() * 1000), secrets.token_hex(2)),
+        "itemId": iid,
+        "title": title,
+        "returncode": int(returncode) if isinstance(returncode, int) else returncode,
+        "reason": reason,
+        "message": _CRASH_BANNER_MESSAGE,
+        "ts": time.time(),
+        "acked": False,
+    }
+    with _active_lock:
+        _RECENT_CRASHES.insert(0, rec)
+        if len(_RECENT_CRASHES) > 10:
+            del _RECENT_CRASHES[10:]
+    log("Confirmed app crash (%s): %s [%s]" % (title, reason, iid or "no-id"))
+    try:
+        _de_push_notification("BuildSlateDE", "%s closed unexpectedly" % title, _CRASH_BANNER_MESSAGE)
+    except Exception:
+        pass
+    try:
+        _INPUT_SERVICE_BRIDGE._emit_sse("app_crash", dict(rec))
+    except Exception:
+        pass
+    return rec
+
+
+def _unacked_crashes():
+    with _active_lock:
+        return [dict(c) for c in _RECENT_CRASHES if not c.get("acked")]
+
+
+def _ack_crashes(crash_id=""):
+    cid = str(crash_id or "").strip()
+    with _active_lock:
+        for c in _RECENT_CRASHES:
+            if not cid or c.get("id") == cid:
+                c["acked"] = True
+        remaining = [dict(c) for c in _RECENT_CRASHES if not c.get("acked")]
+    return remaining
+
+
+def _get_close_timeout_prompt():
+    with _active_lock:
+        return dict(_CLOSE_TIMEOUT_PROMPT) if isinstance(_CLOSE_TIMEOUT_PROMPT, dict) else None
+
+
+def _is_steam_client_pid(pid):
+    """Return True if pid belongs to the Steam client itself (not a launched game)."""
+    try:
+        pid_i = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid_i <= 1:
+        return False
+    try:
+        with open("/proc/%d/cmdline" % pid_i, "rb") as f:
+            cmd = f.read(16384).replace(b"\x00", b" ").decode("utf-8", "replace").lower()
+    except OSError:
+        return False
+    if not cmd:
+        return False
+    if re.search(r"steamlaunch\s+appid=[1-9]\d*", cmd):
+        return False
+    try:
+        with open("/proc/%d/environ" % pid_i, "rb") as ef:
+            env_b = ef.read(32768)
+        if re.search(rb"(?:^|\x00)SteamAppId=[1-9]\d*(?:\x00|$)", env_b):
+            return False
+    except OSError:
+        pass
+    try:
+        with open("/proc/%d/comm" % pid_i, "r", encoding="utf-8", errors="replace") as cf:
+            comm = cf.read().strip().lower()
+    except OSError:
+        comm = ""
+    if comm in ("steam", "steamwebhelper", "steamservice", "steamerrorreporter"):
+        return True
+    if any(k in cmd for k in ("steamwebhelper", "steamservice", "ubuntu12_32/steam")):
+        return True
+    return False
+
+
+def _scope_kill_unit(unit_name, sig="SIGKILL", timeout_s=3.0):
+    """Kill a BuildSlateDE-owned transient systemd scope safely."""
+    unit = str(unit_name or "").strip()
+    if not unit or not unit.startswith(_SCOPE_UNIT_PREFIX):
+        return False
+    if not unit.endswith(".scope"):
+        unit += ".scope"
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        r = subprocess.run(
+            ["systemctl", "--user", "kill", "--kill-who=all", "--signal=" + str(sig), unit],
+            capture_output=True, text=True, timeout=timeout_s,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _scope_is_active(unit_name):
+    unit = str(unit_name or "").strip()
+    if not unit or not unit.startswith(_SCOPE_UNIT_PREFIX):
+        return False
+    if not unit.endswith(".scope"):
+        unit += ".scope"
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        r = subprocess.run(
+            ["systemctl", "--user", "is-active", unit],
+            capture_output=True, text=True, timeout=2.0,
+        )
+        return (r.stdout or "").strip() in ("active", "activating", "deactivating", "reloading")
+    except Exception:
+        return False
+
+
+def _mark_run_close_requested(item_id="", pid=0, title="", appid="", scope_unit=""):
+    iid = str(item_id or "").strip()
+    t_low = str(title or "").strip().lower()
+    aid = str(appid or "").strip()
+    su = str(scope_unit or "").strip()
+    marked = 0
+    with _active_lock:
+        for e in _ACTIVE_RUNS:
+            ep = e.get("pid")
+            match = (
+                (iid and (e.get("item_id") == iid or str(ep) == iid or e.get("appid") == iid))
+                or (pid and ep and int(ep) == int(pid))
+                or (aid and e.get("appid") == aid)
+                or (su and e.get("scope_unit") == su)
+                or (t_low and str(e.get("title") or "").strip().lower() == t_low)
+            )
+            if match:
+                e["close_requested"] = True
+                marked += 1
+    return marked
+
+
+def _running_item_ids(lib_items=None):
+    """Return sorted unique library item IDs that are currently running."""
+    ids = set()
+    with _active_lock:
+        for e in _ACTIVE_RUNS:
+            iid = str(e.get("item_id") or "").strip()
+            if iid:
+                ids.add(iid)
+    if lib_items:
+        live_steam = _detect_running_steam_appids()
+        if live_steam:
+            for it in lib_items:
+                aid = str(it.get("_appid") or "").strip()
+                iid = str(it.get("id") or "").strip()
+                if aid and iid and aid in live_steam:
+                    ids.add(iid)
+        fp_running = _scan_flatpak_ps()
+        if fp_running:
+            fp_apps = {fa.lower() for _fp, fa in fp_running if fa and not fa.lower().startswith(("org.freedesktop.portal", "org.kde.kwallet"))}
+            if fp_apps:
+                for it in lib_items:
+                    iid = str(it.get("id") or "").strip()
+                    if not iid or iid in ids:
+                        continue
+                    blob = " ".join(str(x) for x in (it.get("_argv") or []) + [it.get("path") or ""]).lower()
+                    if any(fa in blob for fa in fp_apps):
+                        ids.add(iid)
+    return sorted(ids)
 
 
 def _flush_run_playtime_entry(entry):
@@ -10516,7 +10848,11 @@ def _flush_run_playtime_entry(entry):
         log("Recorded +%dm session playtime for %s" % (mins, tid))
 
 
-def _register_active_run(proc, item_type, title, appid=None, item_id=None, track_item_id=None):
+def _register_active_run(
+    proc, item_type, title, appid=None, item_id=None, track_item_id=None,
+    scope_unit="", is_steam=False, is_flatpak=False, flatpak_app_id="",
+    shared_profile_key="", exit_status_known=False,
+):
     with _active_lock:
         _ACTIVE_RUNS.append({
             "pid": proc.pid,
@@ -10528,6 +10864,13 @@ def _register_active_run(proc, item_type, title, appid=None, item_id=None, track
             "track_item_id": str(track_item_id) if track_item_id else "",
             "started_at": time.time(),
             "recorded": False,
+            "scope_unit": str(scope_unit or ""),
+            "is_steam": bool(is_steam),
+            "is_flatpak": bool(is_flatpak),
+            "flatpak_app_id": str(flatpak_app_id or ""),
+            "shared_profile_key": str(shared_profile_key or ""),
+            "close_requested": False,
+            "exit_status_known": bool(exit_status_known),
         })
     try:
         _INPUT_SERVICE_BRIDGE.sync_game_state(True)
@@ -10649,79 +10992,42 @@ def _clear_launch_tracking(clear_steam=True):
         _set_launcher_layer(keep_above=False, focus=True)
 
 
-def exit_running_items(mode="apps"):
+def exit_running_items(mode="apps", force=False, timeout_s=5.0):
     want_all = (mode == "all")
     stopped = 0
     targets = []
     with _active_lock:
         for e in list(_ACTIVE_RUNS):
             if want_all or e.get("type") == "app":
-                targets.append(e)
+                targets.append({
+                    "id": e.get("item_id") or str(e.get("pid") or ""),
+                    "title": e.get("title") or "",
+                    "pid": e.get("pid") or 0,
+                    "appid": e.get("appid") or "",
+                    "scopeUnit": e.get("scope_unit") or "",
+                    "mode": "all" if want_all else "apps",
+                })
         tracked_appids = set(_PENDING_STEAM_APPIDS.keys()) if want_all else set()
 
-    for e in targets:
-        pid = e.get("pid")
-        proc = e.get("proc")
-        if not pid:
-            continue
-        try:
-            pgid = os.getpgid(pid)
-            os.killpg(pgid, signal.SIGTERM)
-            stopped += 1
-        except ProcessLookupError:
-            pass
-        except Exception:
-            try:
-                if proc:
-                    proc.terminate()
-                    stopped += 1
-            except Exception:
-                pass
-        _unregister_active_run(pid)
+    for t in targets:
+        res = close_or_kill_item(t, force=force, timeout_s=timeout_s, reason="exit-running")
+        stopped += int(res.get("stopped") or 0)
 
     # Stop launched Chromium webapp-profile windows (YouTube/Twitch apps)
     for pid_i in _webapp_pids():
-        try:
-            os.kill(pid_i, signal.SIGTERM)
-            stopped += 1
-        except OSError:
+        if _is_protected_system_pid(pid_i) or _is_steam_client_pid(pid_i):
             continue
+        res = close_or_kill_item({"pid": pid_i, "title": "Web App Window", "mode": "apps"}, force=force, timeout_s=min(2.0, timeout_s), reason="exit-running-webapp")
+        stopped += int(res.get("stopped") or 0)
 
-    # If in "all" mode, also stop tracked Steam game processes if still alive
+    # If in "all" mode, also stop tracked Steam game processes (never Steam client itself)
     if want_all and tracked_appids:
-        try:
-            my_pid = os.getpid()
-            for pid_str in os.listdir("/proc"):
-                if not pid_str.isdigit() or int(pid_str) == my_pid:
-                    continue
-                matched = False
-                try:
-                    with open("/proc/%s/cmdline" % pid_str, "rb") as f:
-                        cmd = f.read().replace(b"\x00", b" ").decode("utf-8", "replace")
-                    m = re.search(r"SteamLaunch\s+AppId=(\d+)", cmd)
-                    if m and m.group(1) in tracked_appids:
-                        matched = True
-                except OSError:
-                    pass
-                if not matched:
-                    try:
-                        with open("/proc/%s/environ" % pid_str, "rb") as f:
-                            env_bytes = f.read()
-                        m2 = re.search(rb"(?:^|\x00)SteamAppId=(\d+)(?:\x00|$)", env_bytes)
-                        if m2 and m2.group(1).decode("ascii", "ignore") in tracked_appids:
-                            matched = True
-                    except OSError:
-                        pass
-                if matched:
-                    try:
-                        os.kill(int(pid_str), signal.SIGTERM)
-                        stopped += 1
-                    except OSError:
-                        pass
-        except OSError:
-            pass
+        for aid in tracked_appids:
+            res = close_or_kill_item({"appid": str(aid), "title": "Steam " + str(aid), "mode": "all"}, force=force, timeout_s=min(2.0, timeout_s), reason="exit-running-steam")
+            stopped += int(res.get("stopped") or 0)
 
-    _clear_launch_tracking(clear_steam=want_all)
+    if force or not _has_active_launch_session():
+        _clear_launch_tracking(clear_steam=want_all)
     return stopped
 
 
@@ -13488,49 +13794,307 @@ def _get_focused_launched_target(want_all):
     return None
 
 
-def exit_focused_launched_target(mode="apps"):
-    """Terminate ONLY the currently focused app/game that was launched by BuildSlateDE."""
+def close_or_kill_item(target, force=False, timeout_s=5.0, reason="ui", lib_items=None):
+    """Unified Close / Force Quit handler for Guide bar, Card Menu, and hold-Select.
+
+    - force=False: marks close_requested=True, sends gentle window close + SIGTERM,
+      and waits up to timeout_s (default 5.0s). Never force-kills automatically.
+    - force=True: immediately kills transient buildslate-app-* scope, Flatpak app,
+      or matched non-protected / non-Steam-client PIDs with SIGKILL.
+    """
+    global _CLOSE_TIMEOUT_PROMPT
+    req = target if isinstance(target, dict) else {"id": str(target or "")}
+    tid = str(req.get("id") or req.get("itemId") or "").strip()
+    t_title = str(req.get("title") or "").strip()
+    t_title_low = t_title.lower()
+    t_pid = req.get("pid")
+    t_appid = str(req.get("appid") or "").strip()
+    t_scope = str(req.get("scopeUnit") or req.get("scope_unit") or "").strip()
+    mode = str(req.get("mode") or "all").strip().lower()
+    want_all = (mode != "apps")
+    try:
+        wait_limit = max(0.0, min(15.0, float(timeout_s)))
+    except (TypeError, ValueError):
+        wait_limit = 5.0
+
+    item_obj = None
+    if lib_items and tid:
+        item_obj = next((it for it in lib_items if str(it.get("id") or "") == tid), None)
+    if not item_obj and (t_title or req.get("path") or t_appid or tid):
+        item_obj = {
+            "id": tid,
+            "title": t_title,
+            "path": str(req.get("path") or ""),
+            "_appid": t_appid,
+            "_url": str(req.get("url") or req.get("launchUrl") or ""),
+            "_cloudProfile": str(req.get("cloudProfile") or ""),
+        }
+    if not t_title and item_obj:
+        t_title = str(item_obj.get("title") or "").strip()
+        t_title_low = t_title.lower()
+    if not t_appid and item_obj and item_obj.get("_appid"):
+        t_appid = str(item_obj.get("_appid")).strip()
+
+    my_pid = os.getpid()
+    parent_pid = os.getppid()
+    browser_pids = set(_launcher_browser_pids())
+    protected_set = browser_pids | {my_pid, parent_pid}
+    targeted_pids = set()
+    scope_units = set()
+    flatpak_apps = set()
+    matched_entries = []
+    shared_key = resolve_shared_profile_key(item_obj)
+
+    if t_scope and t_scope.startswith(_SCOPE_UNIT_PREFIX):
+        scope_units.add(t_scope if t_scope.endswith(".scope") else (t_scope + ".scope"))
+
+    with _active_lock:
+        for e in list(_ACTIVE_RUNS):
+            ep = e.get("pid")
+            et = (e.get("title") or "").lower()
+            match = (
+                (not tid and not t_title_low and not t_pid and not t_appid and not t_scope)
+                or (tid and (str(ep) == tid or e.get("item_id") == tid or e.get("appid") == tid))
+                or (t_pid and str(ep) == str(t_pid))
+                or (t_appid and e.get("appid") == t_appid)
+                or (t_scope and e.get("scope_unit") == t_scope)
+                or (t_title_low and (et == t_title_low or t_title_low in et or et in t_title_low))
+            )
+            if match:
+                e["close_requested"] = True
+                matched_entries.append(e)
+                if ep:
+                    targeted_pids.add(int(ep))
+                if e.get("scope_unit"):
+                    scope_units.add(str(e["scope_unit"]))
+                if e.get("flatpak_app_id"):
+                    flatpak_apps.add(str(e["flatpak_app_id"]))
+                if not shared_key and e.get("shared_profile_key"):
+                    shared_key = str(e["shared_profile_key"])
+                if not t_title and e.get("title"):
+                    t_title = str(e.get("title"))
+                    t_title_low = t_title.lower()
+                if not tid and e.get("item_id"):
+                    tid = str(e.get("item_id"))
+                if not t_appid and e.get("appid"):
+                    t_appid = str(e.get("appid"))
+
+    shared_peers = find_shared_profile_peers(item=item_obj, item_id=tid, title=t_title, profile_key=shared_key)
+    warning_msg = _shared_profile_warning_text(shared_peers)
+
+    if t_pid and str(t_pid).isdigit():
+        targeted_pids.add(int(t_pid))
+    elif tid.isdigit():
+        targeted_pids.add(int(tid))
+
+    match_tokens = _match_tokens_for_item(item_obj) if item_obj else set()
+    if t_title:
+        _add_candidate_tokens(match_tokens, t_title)
+
+    matched_pids, found_flatpaks = _find_proc_pids_for_query(item=item_obj, tid=tid, t_title=t_title)
+    flatpak_apps |= set(found_flatpaks)
+    targeted_pids |= set(matched_pids)
+
+    def _filter_safe_pids(raw_pids):
+        if not raw_pids:
+            return set()
+        expanded = set(raw_pids) | _collect_descendant_pids(raw_pids)
+        return {
+            int(p) for p in expanded
+            if p and not _is_protected_system_pid(p, protected_set) and not _is_steam_client_pid(p)
+        }
+
+    stopped = 0
+
+    def _try_gentle_windows():
+        win_closed = 0
+        if shutil.which("kdotool") and (match_tokens or targeted_pids):
+            for wid, wpid, _wname in _kdotool_find_windows(
+                tokens=list(match_tokens),
+                pids=list(targeted_pids),
+                exclude_pids=protected_set,
+            ):
+                if wpid and _is_steam_client_pid(wpid):
+                    continue
+                try:
+                    r = subprocess.run(["kdotool", "windowclose", wid], capture_output=True, timeout=2)
+                    if r.returncode == 0:
+                        win_closed += 1
+                except Exception:
+                    pass
+                if wpid and not _is_protected_system_pid(wpid, protected_set) and not _is_steam_client_pid(wpid):
+                    targeted_pids.add(wpid)
+        if shutil.which("wmctrl") and (match_tokens or t_title_low):
+            try:
+                r = subprocess.run(["wmctrl", "-lpx"], capture_output=True, text=True, timeout=2)
+                for ln in (r.stdout or "").splitlines():
+                    parts = ln.split(None, 5)
+                    if len(parts) < 6:
+                        continue
+                    wid, wpid_s, wclass, wtitle = parts[0], parts[2], parts[3].lower(), parts[5].strip()
+                    if "couch launcher" in wtitle.lower():
+                        continue
+                    wpid = int(wpid_s) if wpid_s.isdigit() else 0
+                    if wpid in protected_set or (wpid and _is_steam_client_pid(wpid)):
+                        continue
+                    wlow = wtitle.lower()
+                    if (t_title_low and (t_title_low in wlow or t_title_low in wclass)) or any(tk in wlow or tk in wclass for tk in match_tokens):
+                        subprocess.run(["wmctrl", "-ic", wid], capture_output=True, timeout=2)
+                        if wpid > 0:
+                            targeted_pids.add(wpid)
+                        else:
+                            win_closed += 1
+            except Exception:
+                pass
+        return win_closed
+
+    def _pids_still_alive(pid_set):
+        alive = []
+        for pv in pid_set:
+            if _is_protected_system_pid(pv, protected_set) or _is_steam_client_pid(pv):
+                continue
+            try:
+                os.kill(pv, 0)
+                alive.append(pv)
+            except OSError:
+                pass
+        return alive
+
+    def _scopes_still_alive(units):
+        return [u for u in units if _scope_is_active(u)]
+
+    if force:
+        # Force Quit: immediately SIGKILL scope units, flatpak kill, and safe targeted PIDs
+        for su in sorted(scope_units):
+            if _scope_kill_unit(su, sig="SIGKILL"):
+                stopped += 1
+        for fapp in sorted(flatpak_apps):
+            if shutil.which("flatpak"):
+                try:
+                    r = subprocess.run(["flatpak", "kill", fapp], capture_output=True, timeout=3)
+                    if r.returncode == 0:
+                        stopped += 1
+                except Exception:
+                    pass
+        safe_pids = _filter_safe_pids(targeted_pids)
+        for pv in safe_pids:
+            try:
+                os.kill(pv, signal.SIGKILL)
+                stopped += 1
+            except OSError:
+                pass
+        for e in matched_entries:
+            ep = e.get("pid")
+            if ep:
+                _unregister_active_run(ep)
+        with _active_lock:
+            if t_appid:
+                _PENDING_STEAM_APPIDS.pop(str(t_appid), None)
+            elif tid:
+                _PENDING_STEAM_APPIDS.pop(tid, None)
+            if isinstance(_CLOSE_TIMEOUT_PROMPT, dict):
+                if (tid and _CLOSE_TIMEOUT_PROMPT.get("itemId") == tid) or (t_title_low and str(_CLOSE_TIMEOUT_PROMPT.get("title") or "").lower() == t_title_low) or reason == "close-timeout-prompt":
+                    _CLOSE_TIMEOUT_PROMPT = None
+        if not _has_active_launch_session():
+            _clear_launch_tracking(clear_steam=want_all)
+        return {
+            "ok": True,
+            "stopped": stopped,
+            "timedOut": False,
+            "force": True,
+            "id": tid,
+            "title": t_title or "App",
+            "pid": next(iter(sorted(safe_pids)), 0) if safe_pids else 0,
+            "scopeUnit": next(iter(sorted(scope_units)), ""),
+            "sharedPeers": shared_peers,
+            "sharedProfileWarning": warning_msg,
+        }
+
+    # Gentle Close (force=False): ask windows to close, send SIGTERM to scope/PIDs, wait up to timeout_s
+    stopped += _try_gentle_windows()
+    for su in sorted(scope_units):
+        if _scope_kill_unit(su, sig="SIGTERM"):
+            stopped += 1
+    safe_pids = _filter_safe_pids(targeted_pids)
+    for pv in safe_pids:
+        try:
+            os.kill(pv, signal.SIGTERM)
+            stopped += 1
+        except OSError:
+            pass
+
+    deadline = time.monotonic() + wait_limit
+    timed_out = False
+    while True:
+        alive_pids = _pids_still_alive(safe_pids)
+        alive_scopes = _scopes_still_alive(scope_units)
+        if not alive_pids and not alive_scopes:
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
+        time.sleep(0.15)
+
+    first_pid = next(iter(sorted(safe_pids)), 0) if safe_pids else (int(t_pid) if t_pid and str(t_pid).isdigit() else 0)
+    first_scope = next(iter(sorted(scope_units)), "")
+
+    if not timed_out:
+        for e in matched_entries:
+            ep = e.get("pid")
+            if ep:
+                _unregister_active_run(ep)
+        with _active_lock:
+            if t_appid:
+                _PENDING_STEAM_APPIDS.pop(str(t_appid), None)
+            elif tid:
+                _PENDING_STEAM_APPIDS.pop(tid, None)
+            if isinstance(_CLOSE_TIMEOUT_PROMPT, dict):
+                if (tid and _CLOSE_TIMEOUT_PROMPT.get("itemId") == tid) or (t_title_low and str(_CLOSE_TIMEOUT_PROMPT.get("title") or "").lower() == t_title_low):
+                    _CLOSE_TIMEOUT_PROMPT = None
+        if not _has_active_launch_session():
+            _clear_launch_tracking(clear_steam=want_all)
+
+    return {
+        "ok": True,
+        "stopped": stopped,
+        "timedOut": timed_out,
+        "force": False,
+        "id": tid,
+        "title": t_title or "App",
+        "pid": first_pid,
+        "scopeUnit": first_scope,
+        "appid": t_appid,
+        "mode": "all" if want_all else "apps",
+        "sharedPeers": shared_peers,
+        "sharedProfileWarning": warning_msg,
+    }
+
+
+def exit_focused_launched_target(mode="apps", timeout_s=5.0, return_result=False):
+    """Close ONLY the currently focused app/game launched by BuildSlateDE via unified close_or_kill_item."""
     want_all = (mode == "all")
     tgt = _get_focused_launched_target(want_all)
     if not tgt:
-        return 0
-    stopped = 0
+        empty = {"ok": True, "stopped": 0, "timedOut": False, "force": False, "title": "", "id": ""}
+        return empty if return_result else 0
     kind = tgt.get("kind")
+    payload = {
+        "id": "",
+        "title": str(tgt.get("title") or ""),
+        "pid": int(tgt.get("pid") or 0),
+        "appid": str(tgt.get("appid") or ""),
+        "scopeUnit": "",
+        "mode": "all" if want_all else "apps",
+    }
     if kind == "run":
         e = tgt.get("entry") or {}
-        ep = int(e.get("pid") or 0)
-        for p in _collect_descendant_pids([p for p in (ep, tgt.get("pid")) if p]):
-            try:
-                os.kill(p, signal.SIGTERM)
-                stopped += 1
-            except OSError:
-                pass
-        if ep:
-            _unregister_active_run(ep)
-    elif kind == "webapp":
-        wp = int(tgt.get("pid") or 0)
-        if wp:
-            try:
-                os.kill(wp, signal.SIGTERM)
-                stopped += 1
-            except OSError:
-                pass
-    elif kind == "steam":
-        aid = str(tgt.get("appid") or "")
-        wp = int(tgt.get("pid") or 0)
-        if wp:
-            for p in _collect_descendant_pids([wp]):
-                try:
-                    os.kill(p, signal.SIGTERM)
-                    stopped += 1
-                except OSError:
-                    pass
-        if aid:
-            with _active_lock:
-                _PENDING_STEAM_APPIDS.pop(aid, None)
-    if stopped > 0 and not _has_active_launch_session():
-        _clear_launch_tracking(clear_steam=want_all)
-    return stopped
+        payload["id"] = str(e.get("item_id") or "")
+        payload["title"] = str(e.get("title") or payload["title"])
+        payload["pid"] = int(e.get("pid") or payload["pid"] or 0)
+        payload["appid"] = str(e.get("appid") or payload["appid"])
+        payload["scopeUnit"] = str(e.get("scope_unit") or "")
+    res = close_or_kill_item(payload, force=False, timeout_s=timeout_s, reason="select-hold")
+    return res if return_result else int(res.get("stopped") or 0)
 
 
 def _scan_flatpak_ps():
@@ -13858,12 +14422,20 @@ def _list_running_tasks(lib_items=None):
                 seen_pids.add(int(pid_v))
             if iid:
                 seen_item_ids.add(iid)
+            spk = str(e.get("shared_profile_key") or "")
+            peers = find_shared_profile_peers(item_id=iid, title=e.get("title") or "", profile_key=spk) if spk else []
             tasks.append({
                 "id": iid,
                 "pid": pid_v,
                 "title": e.get("title") or ("PID " + str(pid_v)),
                 "type": e.get("type") or "game",
                 "source": "Launched",
+                "scopeUnit": str(e.get("scope_unit") or ""),
+                "isSteam": bool(e.get("is_steam")),
+                "isFlatpak": bool(e.get("is_flatpak")),
+                "sharedProfileKey": spk,
+                "sharedPeers": peers,
+                "sharedProfileWarning": _shared_profile_warning_text(peers),
             })
     for wpid in _webapp_pids():
         if wpid in seen_pids or _is_protected_system_pid(wpid, protected_set):
@@ -14634,6 +15206,9 @@ class _InputServiceBridge:
                 "gamepadCount": sum(1 for d in devs if d.get("role") == "gamepad"),
                 "migratedMappings": list(self._migrated_log[-5:]),
                 "lastEvent": last_ev,
+                "runningItemIds": _running_item_ids(),
+                "recentCrashes": _unacked_crashes(),
+                "closeTimeout": _get_close_timeout_prompt(),
                 "ts": time.time(),
             }
 
@@ -14977,7 +15552,7 @@ class _InputServiceBridge:
             log("[input-service] Custom map migration warning:", exc)
 
     def _prune_dead_active_runs(self):
-        """Detect crashed or exited launched processes so game_running/owner resets cleanly."""
+        """Detect exited launched processes so game_running/owner resets cleanly."""
         dead_entries = []
         with _active_lock:
             kept = []
@@ -14985,8 +15560,11 @@ class _InputServiceBridge:
                 proc = e.get("proc")
                 pid = e.get("pid")
                 alive = True
-                if proc is not None and proc.poll() is not None:
-                    alive = False
+                rc = None
+                if proc is not None:
+                    rc = proc.poll()
+                    if rc is not None:
+                        alive = False
                 elif pid:
                     try:
                         os.kill(int(pid), 0)
@@ -14995,11 +15573,19 @@ class _InputServiceBridge:
                 if alive:
                     kept.append(e)
                 else:
+                    e["_exit_rc"] = rc
                     dead_entries.append(e)
             if dead_entries:
                 _ACTIVE_RUNS[:] = kept
         for e in dead_entries:
             _flush_run_playtime_entry(e)
+            rc = e.get("_exit_rc")
+            if rc is not None and should_emit_crash_banner(
+                e, rc,
+                close_requested=bool(e.get("close_requested")),
+                exit_status_known=bool(e.get("exit_status_known")),
+            ):
+                _emit_confirmed_crash(e, rc)
         return bool(dead_entries)
 
     def _sync_runtime_state(self):
@@ -15258,19 +15844,48 @@ class _InputServiceBridge:
             return
 
         if etype == "long_press" and ev.get("action") == "select":
+            global _CLOSE_TIMEOUT_PROMPT
             self._record_last_event("long_press", "long_press:select")
             ui_cfg = (load_config().get("ui") or {})
             mode = str(ui_cfg.get("selectHoldExitMode") or "apps")
             if mode not in ("apps", "all"):
                 mode = "apps"
+            res = {"stopped": 0, "timedOut": False}
             if _has_active_launch_session():
-                stopped = exit_focused_launched_target(mode)
-                if stopped > 0:
-                    log("buildslate-input Select long-press [mode=%s]: stopped %d" % (mode, stopped))
+                res = exit_focused_launched_target(mode, timeout_s=5.0, return_result=True)
+                if res.get("timedOut"):
+                    prompt = {
+                        "id": "ct-%s" % int(time.time() * 1000),
+                        "itemId": str(res.get("id") or ""),
+                        "title": str(res.get("title") or "Running App"),
+                        "pid": int(res.get("pid") or 0),
+                        "appid": str(res.get("appid") or ""),
+                        "scopeUnit": str(res.get("scopeUnit") or ""),
+                        "mode": mode,
+                        "sharedPeers": list(res.get("sharedPeers") or []),
+                        "sharedProfileWarning": str(res.get("sharedProfileWarning") or ""),
+                        "message": "%s did not close within 5 seconds. Wait longer or Force Quit it now." % str(res.get("title") or "This app"),
+                        "ts": time.time(),
+                    }
+                    with _active_lock:
+                        _CLOSE_TIMEOUT_PROMPT = prompt
+                    log("buildslate-input Select long-press [mode=%s]: close timed out for %s — showing Wait / Force Quit prompt" % (mode, prompt["title"]))
+                    _set_launcher_layer(keep_above=False, focus=True, minimize=False)
+                    _focus_launcher_window()
+                    self.set_owner("launcher", reason="close-timeout")
+                    self._emit_sse("close_timeout", dict(prompt))
+                elif int(res.get("stopped") or 0) > 0:
+                    log("buildslate-input Select long-press [mode=%s]: stopped %d" % (mode, int(res.get("stopped") or 0)))
                     _set_launcher_layer(keep_above=False, focus=True, minimize=False)
                     _focus_launcher_window()
                     self.sync_game_state(False)
-            self._emit_sse("select_long_press", {"mode": mode, "ts": time.time()})
+            self._emit_sse("select_long_press", {
+                "mode": mode,
+                "handledByService": True,
+                "stopped": int(res.get("stopped") or 0),
+                "timedOut": bool(res.get("timedOut")),
+                "ts": time.time(),
+            })
             return
 
         if etype == "mouse_mode":
@@ -16371,17 +16986,47 @@ def _run(argv, needs_steam, cwd=None, env=None, track_item_id=None, item_type="g
         except Exception:
             pass
         t0 = time.time()
+        is_steam_launch = bool(needs_steam)
+        is_fp_launch, fp_app_id = is_flatpak_argv(argv)
+        shared_prof_key = resolve_shared_profile_key(item_obj, argv=argv)
+        scope_unit = ""
+        raw_argv = list(argv)
+        exit_status_known = False
         if needs_steam:
-            # Detach Steam/Proton stdio completely so child game processes never inherit open pipes
+            # Detach Steam/Proton stdio completely so child game processes never inherit open pipes.
+            # Never wrap Steam client in a killable buildslate-app-* scope.
             proc = subprocess.Popen(argv, cwd=cwd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
-            _register_active_run(proc, item_type, title, appid=appid, item_id=item_id, track_item_id=track_item_id)
+            _register_active_run(
+                proc, item_type, title, appid=appid, item_id=item_id, track_item_id=track_item_id,
+                scope_unit="", is_steam=True, is_flatpak=False, flatpak_app_id="",
+                shared_profile_key="", exit_status_known=False,
+            )
             proc.wait()
             err_bytes = b""
         else:
-            proc = subprocess.Popen(argv, cwd=cwd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
-            _register_active_run(proc, item_type, title, appid=appid, item_id=item_id, track_item_id=track_item_id)
+            cand_unit = build_scope_unit_name(item_id, title)
+            scoped_argv, used_scope = wrap_argv_with_systemd_scope(raw_argv, cand_unit)
+            if used_scope:
+                try:
+                    proc = subprocess.Popen(scoped_argv, cwd=cwd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
+                    scope_unit = cand_unit
+                    argv = scoped_argv
+                except OSError as scope_err:
+                    log("systemd-run scope unavailable (%s) — falling back to direct launch" % scope_err)
+                    proc = subprocess.Popen(raw_argv, cwd=cwd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
+                    scope_unit = ""
+                    argv = raw_argv
+            else:
+                proc = subprocess.Popen(raw_argv, cwd=cwd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
+                argv = raw_argv
+            exit_status_known = True
+            _register_active_run(
+                proc, item_type, title, appid=appid, item_id=item_id, track_item_id=track_item_id,
+                scope_unit=scope_unit, is_steam=False, is_flatpak=is_fp_launch, flatpak_app_id=fp_app_id,
+                shared_profile_key=shared_prof_key, exit_status_known=exit_status_known,
+            )
             if cdp_port > 0:
-                is_luna_cdp = ("luna" in str(item_id or "").lower()) or any("luna.amazon" in str(a).lower() for a in (argv or []))
+                is_luna_cdp = ("luna" in str(item_id or "").lower()) or any("luna.amazon" in str(a).lower() for a in (raw_argv or []))
                 _start_cloud_gamepad_cdp_bridge(cdp_port, proc, is_luna=is_luna_cdp)
             # Immediately hand off focus away from our fullscreen kiosk launcher so the launched app/game is never trapped behind our loading screen!
             def _handoff_non_steam_window(target_pid, target_title, target_obj):
@@ -16399,19 +17044,46 @@ def _run(argv, needs_steam, cwd=None, env=None, track_item_id=None, item_type="g
                     pass
             threading.Thread(target=_handoff_non_steam_window, args=(proc.pid, title, item_obj), daemon=True).start()
             _, err_bytes = proc.communicate()
+            elapsed_check = time.time() - t0
+            if scope_unit and proc.returncode not in (0, None) and elapsed_check < 1.5:
+                err_low = (err_bytes or b"").decode("utf-8", "replace").lower()
+                if "systemd-run" in err_low or "failed to start transient" in err_low or "failed to connect to bus" in err_low:
+                    log("systemd-run scope failed (%s) — retrying direct launch" % (err_low[:160],))
+                    _mark_run_close_requested(pid=proc.pid)
+                    _unregister_active_run(proc.pid)
+                    scope_unit = ""
+                    proc = subprocess.Popen(raw_argv, cwd=cwd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, close_fds=True, start_new_session=True)
+                    _register_active_run(
+                        proc, item_type, title, appid=appid, item_id=item_id, track_item_id=track_item_id,
+                        scope_unit="", is_steam=False, is_flatpak=is_fp_launch, flatpak_app_id=fp_app_id,
+                        shared_profile_key=shared_prof_key, exit_status_known=True,
+                    )
+                    _, err_bytes = proc.communicate()
         elapsed = time.time() - t0
         if proc.returncode != 0 and elapsed < 2.5:
             err_txt = (err_bytes or b"").decode("utf-8", "replace").strip()
             log("Process exited quickly (%s, rc=%s):" % (title or argv[0], proc.returncode), err_txt[:400])
             if fallback_argv:
                 log("Retrying with fallback argv:", " ".join(fallback_argv))
+                _mark_run_close_requested(pid=proc.pid)
                 _unregister_active_run(proc.pid)
                 proc = subprocess.Popen(fallback_argv, cwd=cwd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
-                _register_active_run(proc, item_type, title, appid=appid, item_id=item_id, track_item_id=track_item_id)
+                _register_active_run(
+                    proc, item_type, title, appid=appid, item_id=item_id, track_item_id=track_item_id,
+                    scope_unit="", is_steam=is_steam_launch, is_flatpak=is_fp_launch, flatpak_app_id=fp_app_id,
+                    shared_profile_key=shared_prof_key, exit_status_known=(not is_steam_launch),
+                )
                 proc.wait()
                 elapsed = time.time() - t0
         # Handle detached launchers (gtk-launch, xdg-open, flatpak run, AppImage/Electron wrappers)
+        was_detached = False
         if track_item_id and elapsed < 15.0:
+            if proc.returncode == 0:
+                was_detached = True
+                with _active_lock:
+                    for e in _ACTIVE_RUNS:
+                        if e.get("pid") == proc.pid:
+                            e["exit_status_known"] = False
             time.sleep(1.5)
             for _tick in range(14400):
                 with _active_lock:
@@ -16422,6 +17094,21 @@ def _run(argv, needs_steam, cwd=None, env=None, track_item_id=None, item_type="g
                 if not pids_alive and not f_alive and not (item_obj and item_obj.get("_url") and _webapp_pids()):
                     break
                 time.sleep(1.5)
+        # Emit honest crash banner ONLY for attached non-Steam exits with known non-zero status
+        if proc is not None and not was_detached:
+            run_entry = None
+            with _active_lock:
+                for e in _ACTIVE_RUNS:
+                    if e.get("pid") == proc.pid:
+                        run_entry = dict(e)
+                        break
+            if run_entry and should_emit_crash_banner(
+                run_entry,
+                proc.returncode,
+                close_requested=bool(run_entry.get("close_requested")),
+                exit_status_known=bool(run_entry.get("exit_status_known")),
+            ):
+                _emit_confirmed_crash(run_entry, proc.returncode)
     except Exception as e:
         log("Launch failed:", e)
         if fallback_argv:
@@ -16910,9 +17597,13 @@ class Handler(BaseHTTPRequestHandler):
                 gside = "right"
                 ui_scale_pref = "auto"
                 guide_scale_pref = "0.55"
+            lib_items_ls, _ = lib.get()
             return self._json(200, {
                 "ok": True,
                 "running": _has_active_launch_session(),
+                "runningItemIds": _running_item_ids(lib_items_ls),
+                "recentCrashes": _unacked_crashes(),
+                "closeTimeout": _get_close_timeout_prompt(),
                 "bridgeMode": bmode,
                 "title": btitle,
                 "launchPhase": bphase,
@@ -16984,7 +17675,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/system/tasks":
             lib_items, _ = lib.get()
             tasks = _list_running_tasks(lib_items)
-            return self._json(200, {"ok": True, "tasks": tasks})
+            return self._json(200, {
+                "ok": True,
+                "tasks": tasks,
+                "runningItemIds": _running_item_ids(lib_items),
+                "recentCrashes": _unacked_crashes(),
+                "closeTimeout": _get_close_timeout_prompt(),
+            })
         if path == "/api/system/scanner":
             return self._json(200, {"ok": True, "apps": scan_native_linux_apps(load_config())})
         if path in ("/api/gamepad-state", "/api/gamepad-live"):
@@ -17732,7 +18429,8 @@ class Handler(BaseHTTPRequestHandler):
             if act == "focus":
                 _focus_running_task(item_id=wid, title=wid)
             elif act == "close":
-                _terminate_running_task(item_id=wid, title=wid)
+                lib_items_wa, _ = lib.get()
+                close_or_kill_item({"id": wid, "title": wid}, force=bool(req.get("force", False)), timeout_s=5.0, reason="windows-action", lib_items=lib_items_wa)
             return self._json(200, {"ok": True, "windows": _desktop_windows_list()})
 
         if path == "/api/desktop/shell-metrics":
@@ -17860,137 +18558,53 @@ class Handler(BaseHTTPRequestHandler):
                 _minimize_launcher_window()
             return self._json(200, {"ok": ok, "error": None if ok else "Window not found"})
 
+        if path == "/api/close-item":
+            lib_items_ci, _ = lib.get()
+            force_flag = bool(req.get("force", False))
+            try:
+                t_out = float(req.get("timeout", 5.0))
+            except (TypeError, ValueError):
+                t_out = 5.0
+            res = close_or_kill_item(req, force=force_flag, timeout_s=t_out, reason="api-close-item", lib_items=lib_items_ci)
+            _INPUT_SERVICE_BRIDGE.sync_game_state(None)
+            return self._json(200, res)
+
         if path == "/api/system/terminate":
-            tid = str(req.get("id") or "").strip()
-            t_title = str(req.get("title") or "").strip()
-            t_title_low = t_title.lower()
-            t_pid = req.get("pid")
-            item_obj = lib.by_id(tid) if tid else None
-            if not item_obj and (t_title or req.get("path") or req.get("appid")):
-                item_obj = {
-                    "id": tid,
-                    "title": t_title,
-                    "path": str(req.get("path") or ""),
-                    "_appid": str(req.get("appid") or ""),
-                }
-            if not t_title and item_obj:
-                t_title = str(item_obj.get("title") or "").strip()
-                t_title_low = t_title.lower()
-            stopped = 0
-            my_pid = os.getpid()
-            parent_pid = os.getppid()
-            browser_pids = set(_launcher_browser_pids())
-            targeted_pids = set()
-            match_tokens = _match_tokens_for_item(item_obj) if item_obj else set()
-            if t_title:
-                _add_candidate_tokens(match_tokens, t_title)
+            lib_items_tm, _ = lib.get()
+            force_flag = bool(req.get("force", True))
+            try:
+                t_out = float(req.get("timeout", 5.0))
+            except (TypeError, ValueError):
+                t_out = 5.0
+            res = close_or_kill_item(req, force=force_flag, timeout_s=t_out, reason="api-terminate", lib_items=lib_items_tm)
+            _INPUT_SERVICE_BRIDGE.sync_game_state(None)
+            return self._json(200, res)
 
-            with _active_lock:
-                for e in list(_ACTIVE_RUNS):
-                    ep = e.get("pid")
-                    et = (e.get("title") or "").lower()
-                    match = (
-                        (not tid and not t_title_low and not t_pid)
-                        or (tid and (str(ep) == tid or e.get("item_id") == tid or e.get("appid") == tid))
-                        or (t_pid and str(ep) == str(t_pid))
-                        or (t_title_low and (et == t_title_low or t_title_low in et or et in t_title_low))
-                    )
-                    if match:
-                        if ep:
-                            targeted_pids.add(int(ep))
-                        _unregister_active_run(ep)
-                if item_obj and item_obj.get("_appid"):
-                    _PENDING_STEAM_APPIDS.pop(str(item_obj.get("_appid")), None)
-                elif tid:
-                    _PENDING_STEAM_APPIDS.pop(tid, None)
+        if path == "/api/system/close-timeout/action":
+            global _CLOSE_TIMEOUT_PROMPT
+            act = str(req.get("action") or "").strip().lower()
+            prompt = _get_close_timeout_prompt()
+            if act == "wait":
+                with _active_lock:
+                    _CLOSE_TIMEOUT_PROMPT = None
+                return self._json(200, {"ok": True, "action": "wait", "closeTimeout": None})
+            if act == "force_quit":
+                if prompt:
+                    lib_items_ct, _ = lib.get()
+                    res = close_or_kill_item(prompt, force=True, timeout_s=5.0, reason="close-timeout-prompt", lib_items=lib_items_ct)
+                else:
+                    res = {"ok": True, "stopped": 0, "force": True}
+                with _active_lock:
+                    _CLOSE_TIMEOUT_PROMPT = None
+                _INPUT_SERVICE_BRIDGE.sync_game_state(None)
+                if not _has_active_launch_session():
+                    _INPUT_SERVICE_BRIDGE.reset_home_owner(reason="close-timeout-force-quit")
+                return self._json(200, {**res, "action": "force_quit", "closeTimeout": None})
+            return self._json(400, {"ok": False, "error": "Invalid action (expected wait or force_quit)"})
 
-            if t_pid and str(t_pid).isdigit():
-                targeted_pids.add(int(t_pid))
-            elif tid.isdigit():
-                targeted_pids.add(int(tid))
-
-            matched_pids, flatpak_apps = _find_proc_pids_for_query(item=item_obj, tid=tid, t_title=t_title)
-            for fapp in flatpak_apps:
-                if shutil.which("flatpak"):
-                    try:
-                        r = subprocess.run(["flatpak", "kill", fapp], capture_output=True, timeout=3)
-                        if r.returncode == 0:
-                            stopped += 1
-                    except Exception:
-                        pass
-            targeted_pids |= set(matched_pids)
-
-            # KDE Wayland graceful/force window close via kdotool
-            if shutil.which("kdotool") and (match_tokens or targeted_pids):
-                for wid, wpid, _wname in _kdotool_find_windows(
-                    tokens=list(match_tokens),
-                    pids=list(targeted_pids),
-                    exclude_pids=browser_pids | {my_pid, parent_pid},
-                ):
-                    try:
-                        r = subprocess.run(["kdotool", "windowclose", wid], capture_output=True, timeout=2)
-                        if r.returncode == 0:
-                            stopped += 1
-                    except Exception:
-                        pass
-                    if wpid and wpid not in (my_pid, parent_pid) and wpid not in browser_pids:
-                        targeted_pids.add(wpid)
-
-            # X11 window close via wmctrl
-            if shutil.which("wmctrl") and (match_tokens or t_title_low):
-                try:
-                    r = subprocess.run(["wmctrl", "-lpx"], capture_output=True, text=True, timeout=2)
-                    for ln in (r.stdout or "").splitlines():
-                        parts = ln.split(None, 5)
-                        if len(parts) < 6:
-                            continue
-                        wid, wpid_s, wclass, wtitle = parts[0], parts[2], parts[3].lower(), parts[5].strip()
-                        if "couch launcher" in wtitle.lower():
-                            continue
-                        wpid = int(wpid_s) if wpid_s.isdigit() else 0
-                        if wpid in browser_pids or wpid in (my_pid, parent_pid):
-                            continue
-                        wlow = wtitle.lower()
-                        if (t_title_low and (t_title_low in wlow or t_title_low in wclass)) or any(tk in wlow or tk in wclass for tk in match_tokens):
-                            subprocess.run(["wmctrl", "-ic", wid], capture_output=True, timeout=2)
-                            if wpid > 0:
-                                targeted_pids.add(wpid)
-                            else:
-                                stopped += 1
-                except Exception:
-                    pass
-
-            if targeted_pids:
-                targeted_pids |= _collect_descendant_pids(targeted_pids)
-                protected_set = browser_pids | {my_pid, parent_pid}
-                targeted_pids = {p for p in targeted_pids if not _is_protected_system_pid(p, protected_set)}
-
-            killed_once = set()
-            for pval in list(targeted_pids):
-                if not pval or pval in killed_once or _is_protected_system_pid(pval, browser_pids | {my_pid, parent_pid}):
-                    continue
-                killed_once.add(pval)
-                try:
-                    os.kill(pval, signal.SIGTERM)
-                    stopped += 1
-                except Exception:
-                    pass
-
-            if targeted_pids:
-                time.sleep(0.35)
-                for pval in list(targeted_pids):
-                    if _is_protected_system_pid(pval, browser_pids | {my_pid, parent_pid}):
-                        continue
-                    try:
-                        os.kill(pval, 0)
-                        os.kill(pval, signal.SIGKILL)
-                        stopped += 1
-                    except OSError:
-                        pass
-
-            if not _has_active_launch_session():
-                _clear_launch_tracking(clear_steam=True)
-            return self._json(200, {"ok": True, "stopped": stopped})
+        if path == "/api/system/crashes/ack":
+            rem = _ack_crashes(req.get("id") or "")
+            return self._json(200, {"ok": True, "recentCrashes": rem})
 
         if path == "/api/resume-launcher":
             _clear_launch_tracking(clear_steam=True)
@@ -18000,9 +18614,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/exit-running":
             mode = "all" if str(req.get("mode", "apps")) == "all" else "apps"
             focused_only = req.get("focusedOnly", True) is not False
-            stopped = exit_focused_launched_target(mode) if focused_only else exit_running_items(mode)
+            force_flag = bool(req.get("force", False))
+            if focused_only:
+                res = exit_focused_launched_target(mode, timeout_s=5.0, return_result=True)
+                stopped = int(res.get("stopped") or 0)
+                timed_out = bool(res.get("timedOut"))
+            else:
+                stopped = exit_running_items(mode, force=force_flag, timeout_s=5.0)
+                timed_out = False
+                res = {"stopped": stopped, "timedOut": False}
             _INPUT_SERVICE_BRIDGE.sync_game_state(None)
-            return self._json(200, {"ok": True, "stopped": stopped, "mode": mode, "focusedOnly": focused_only})
+            return self._json(200, {
+                "ok": True, "stopped": stopped, "timedOut": timed_out,
+                "mode": mode, "focusedOnly": focused_only,
+                "id": res.get("id") or "", "title": res.get("title") or "",
+                "pid": res.get("pid") or 0, "scopeUnit": res.get("scopeUnit") or "",
+                "sharedPeers": res.get("sharedPeers") or [],
+                "sharedProfileWarning": res.get("sharedProfileWarning") or "",
+            })
 
         if path == "/api/rescan":
             lib.get(force=True)

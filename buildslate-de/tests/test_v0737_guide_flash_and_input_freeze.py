@@ -68,7 +68,7 @@ class TestV0737GuideFlashAndInputFreeze(unittest.TestCase):
             bridge._sse_clients.clear()
 
     def test_version_is_v0_7_38(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.7.38")
+        self.assertEqual(launcher.VERSION, "0.7.39")
 
     def test_overlay_keyboard_mode_never_uses_exclusive_seat_grab(self) -> None:
         self.assertEqual(overlay_mod.plan_guide_layer_keyboard_mode(True), "ON_DEMAND")
@@ -212,14 +212,14 @@ class TestV0737GuideFlashAndInputFreeze(unittest.TestCase):
     def test_startup_health_rejects_outdated_installed_input_package_and_disallows_silent_restart(self) -> None:
         outdated_pkg = launcher._evaluate_input_self_check_health({
             "daemonRunning": True,
-            "daemonVersion": "0.7.38",
+            "daemonVersion": "0.7.39",
             "installedVersion": "0.7.36",
             "checks": [
                 {"id": "service", "status": "ok"},
                 {"id": "uinput_permissions", "status": "ok", "uinputWritable": True},
                 {"id": "controllers", "status": "ok"},
             ],
-        }, expected_version="0.7.38")
+        }, expected_version="0.7.39")
         self.assertFalse(outdated_pkg["healthy"])
         self.assertFalse(outdated_pkg["installed_version_ok"])
         self.assertFalse(outdated_pkg["can_silent_restart"])

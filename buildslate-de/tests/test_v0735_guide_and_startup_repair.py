@@ -47,7 +47,7 @@ class TestV0735GuideAndStartupRepair(unittest.TestCase):
             })
 
     def test_version_is_v0_7_38(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.7.38")
+        self.assertEqual(launcher.VERSION, "0.7.39")
 
     def test_register_sse_guide_supersedes_stale_guide_stream(self) -> None:
         cid_launcher, q_launcher = launcher._INPUT_SERVICE_BRIDGE.register_sse(role="launcher")
