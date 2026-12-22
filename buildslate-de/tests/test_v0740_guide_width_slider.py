@@ -106,6 +106,21 @@ class TestV0740GuideWidthSlider(unittest.TestCase):
         self.assertIn('ov.style.setProperty("--guide-drawer-w"', app_js)
         self.assertNotIn("renderGuideScaleControl", app_js)
 
+    def test_mangohud_env_has_no_blacklist_commas_and_fps_not_faked(self) -> None:
+        file_lines, env_cfg, _mh_dir = launcher._build_mangohud_options(
+            {"enabled": True, "position": "top-right", "level": "compact"},
+            native_ls_hud=False,
+        )
+        self.assertTrue(any(line.startswith("blacklist=") for line in file_lines))
+        self.assertNotIn("blacklist=", env_cfg)
+        self.assertIn("preset=2", env_cfg)
+        self.assertIn("autostart_log=1", env_cfg)
+
+        # Without a fresh MangoHud CSV or Gamescope stats file, do not fabricate 60.0 FPS.
+        fps_v, ft_v = launcher._read_live_fps_telemetry(running_now=False)
+        self.assertIsNone(fps_v)
+        self.assertIsNone(ft_v)
+
 
 if __name__ == "__main__":
     unittest.main()

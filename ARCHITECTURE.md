@@ -253,6 +253,9 @@ launcher.py --session  (Local HTTP server + API on http://127.0.0.1:8777)
   - Keeps text/controls crisp at the locked `0.55x` zoom while letting you resize the drawer's on-screen width smoothly with D-pad Left/Right, mouse, or touch.
   - Added **Quick Guide Bar Width** slider (`#guide-width-range`), live readout (`#guide-width-val`), and **Reset** button (`#guide-width-reset-btn`) inside **Quick Guide → System**, plus a matching **Quick Guide Bar Width** option inside **Settings → Layout** (right below **Quick Guide Bar Position**).
   - Saved in `config.json` as `ui.guideWidth` via authenticated `POST /api/desktop/guide-width`, returned in `GET /api/launch-status`, and pushed live to both the Wayland GTK4/GTK3 layer-shell overlay (`buildslate-de-overlay.py`) and the fallback DOM overlay (`--guide-drawer-w`). Capped automatically at `92%` of the display width on smaller screens.
+- **Fixed in-app FPS counter & removed fake `60.0 FPS` fallback**:
+  - Removed `blacklist=` from the comma-separated `MANGOHUD_CONFIG` env string (keeping it only in newline-separated `MangoHud.conf` where commas are valid), passed `MANGOHUD_CONFIGFILE` (plus read-only Flatpak config mount), and woke `buildslate-de-overlay.py` when launching apps with the HUD enabled.
+  - Replaced the hardcoded `return 60.0, 16.7` in `_read_live_fps_telemetry()` with `return None, None` so the home screen, browsers, and non-3D apps truthfully display `-- FPS` instead of a fake `60 FPS`.
 - **Release package**: Bumped version to `0.7.40` and built `buildslate-de-v0.7.40-linux.tar.gz` + `.sha256` (kept `v0.7.38` intact for rollback).
 
 ### `v0.7.21` — Step 3B: Connect `launcher.py` & Web UI to `buildslate-input` via Event-Driven SSE Stream

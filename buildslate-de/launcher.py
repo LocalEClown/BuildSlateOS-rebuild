@@ -7236,19 +7236,20 @@ def _build_mangohud_options(phud=None, native_ls_hud=None):
     mh_pos = pos_map.get(str(ph.get("position") or "top-right"), "top-right")
     mh_lvl = lvl_map.get(str(ph.get("level") or "compact"), "2")
     hud_visible_via_mh = bool(ph.get("enabled", False)) and not native_ls_hud
-    lines = []
+    env_lines = []
     if hud_visible_via_mh:
-        lines.extend(["preset=" + mh_lvl, "position=" + mh_pos])
+        env_lines.extend(["preset=" + mh_lvl, "position=" + mh_pos])
     else:
-        lines.append("no_display")
-    lines.extend([
+        env_lines.append("no_display")
+    env_lines.extend([
         "output_folder=" + mh_live_dir,
         "log_interval=250",
         "autostart_log=1",
         "log_duration=0",
-        "blacklist=" + _MANGOHUD_BLACKLIST,
     ])
-    return lines, ",".join(lines), mh_live_dir
+    # Keep blacklist= in MangoHud.conf (newline-separated) only; its commas break comma-separated MANGOHUD_CONFIG env parsing.
+    file_lines = list(env_lines) + ["blacklist=" + _MANGOHUD_BLACKLIST]
+    return file_lines, ",".join(env_lines), mh_live_dir
 
 
 def _sync_mangohud_config_files(ui_cfg=None, native_ls_hud=None):
@@ -8380,7 +8381,7 @@ def _read_live_fps_telemetry(running_now):
         except Exception:
             pass
 
-    return 60.0, 16.7
+    return None, None
 
 
 def _read_performance_telemetry():
@@ -16362,19 +16363,28 @@ def _run(argv, needs_steam, cwd=None, env=None, track_item_id=None, item_type="g
                 "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
                 "brave-browser", "microsoft-edge", "microsoft-edge-stable", "firefox",
             ) or any(str(a).startswith("--app=") for a in (argv or []))
+            if phud.get("enabled", False):
+                _sync_native_overlay_host(force_wake=True)
             if not is_browser_cmd and phud.get("mangohud", True) is not False:
                 mh_cfg, mh_live_dir = _sync_mangohud_config_files(ui_cfg)
+                mh_conf_fp = _mangohud_conf_path()
+                mh_conf_dir = os.path.dirname(mh_conf_fp)
                 if not _has_active_launch_session():
                     _cleanup_mangohud_live_logs(max_age_s=2.0)
                 full_env["MANGOHUD"] = "1"
+                full_env["MANGOHUD_CONFIGFILE"] = mh_conf_fp
                 full_env["MANGOHUD_CONFIG"] = mh_cfg
                 if not needs_steam and argv:
                     if cmd_head == "flatpak" and len(argv) >= 2 and str(argv[1]) == "run":
                         fp_extra = []
                         if not any(str(a).startswith("--filesystem=" + mh_live_dir) for a in argv):
                             fp_extra.append("--filesystem=%s:create" % mh_live_dir)
+                        if not any(str(a).startswith("--filesystem=" + mh_conf_dir) for a in argv):
+                            fp_extra.append("--filesystem=%s:ro" % mh_conf_dir)
                         if not any(str(a).startswith("--env=MANGOHUD=") for a in argv):
                             fp_extra.append("--env=MANGOHUD=1")
+                        if not any(str(a).startswith("--env=MANGOHUD_CONFIGFILE=") for a in argv):
+                            fp_extra.append("--env=MANGOHUD_CONFIGFILE=" + mh_conf_fp)
                         if not any(str(a).startswith("--env=MANGOHUD_CONFIG=") for a in argv):
                             fp_extra.append("--env=MANGOHUD_CONFIG=" + mh_cfg)
                         if fp_extra:

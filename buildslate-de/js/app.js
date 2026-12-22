@@ -11054,8 +11054,8 @@
             ? `Overlay host stopped (${p.nativeOverlayBackend}) — toggle Floating HUD or check ~/.config/buildslate-de/overlay.log.`
             : "In-window HUD active; on Linux Wayland, install gtk4-layer-shell to float HUD & Guide above all apps & games."));
       const mhLine = (p.mangohudAvailable === false || p.mangohudInstalled === false)
-        ? "MangoHud not detected on PATH — install mangohud to inject in-game Vulkan/OpenGL FPS counters."
-        : "MangoHud detected — automatically injected when launching supported Linux & Proton games.";
+        ? "MangoHud not detected on PATH — install mangohud to read live Vulkan/OpenGL FPS (home screen & web apps show -- FPS)."
+        : "MangoHud detected — live FPS reads from Vulkan/OpenGL games & apps (home screen, browsers & non-3D apps show -- FPS).";
       mhNote.textContent = `${nativeLine} ${mhLine}`;
     }
     const posSel = $("#perf-pos-select");
