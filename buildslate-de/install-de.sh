@@ -194,6 +194,7 @@ install_packages() {
   echo "[1/4] Installing native Wayland compositor & desktop dependencies..."
   if command -v dnf >/dev/null 2>&1; then
     dnf install -y --skip-unavailable \
+      python3-pyside6 qt6-qtdeclarative layer-shell-qt xdg-desktop-portal-kde python3-dasbus \
       labwc wlr-randr wlrctl brightnessctl udiskie ydotool \
       xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
       pipewire wireplumber pipewire-pulseaudio NetworkManager bluez \
@@ -201,6 +202,7 @@ install_packages() {
       mangohud openbox xsetroot xorg-x11-server-Xorg xorg-x11-xinit || true
   elif command -v pacman >/dev/null 2>&1; then
     pacman -Sy --needed --noconfirm \
+      pyside6 qt6-declarative layer-shell-qt xdg-desktop-portal-kde python-dasbus \
       labwc wlr-randr wlrctl brightnessctl udiskie ydotool \
       xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
       pipewire wireplumber pipewire-pulse networkmanager bluez bluez-utils \
@@ -208,23 +210,57 @@ install_packages() {
   elif command -v apt-get >/dev/null 2>&1; then
     apt-get update -y || true
     apt-get install -y \
+      python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtqml python3-pyside6.qtquick \
+      liblayershellqtinterface-dev xdg-desktop-portal-kde python3-dasbus \
       labwc wlr-randr wlrctl brightnessctl udiskie ydotool \
       xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
       pipewire wireplumber network-manager bluez power-profiles-daemon \
       python3-gi gir1.2-webkit-6.0 gir1.2-webkit2-4.1 gir1.2-gtk4layershell-1.0 gir1.2-gtklayershell-0.1 mangohud openbox x11-xserver-utils || true
   elif command -v zypper >/dev/null 2>&1; then
     zypper --non-interactive install --no-recommends \
+      python3-pyside6 qt6-declarative-imports layer-shell-qt6 xdg-desktop-portal-kde6 python3-dasbus \
       labwc wlr-randr wlrctl brightnessctl udiskie ydotool \
       xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
       pipewire wireplumber NetworkManager bluez power-profiles-daemon \
       python3-gobject typelib-1_0-WebKit-6_0 typelib-1_0-WebKit2-4_1 typelib-1_0-Gtk4LayerShell-1_0 typelib-1_0-GtkLayerShell-0_1 mangohud openbox xsetroot || true
   else
     echo "Notice: Unrecognized package manager; skipping automatic package install."
-    echo "Please ensure 'labwc' (or 'kwin_wayland'/'gamescope'/'openbox'), 'wlr-randr', 'pipewire', and 'xdg-desktop-portal-gtk' are installed."
+    echo "Please ensure 'python3-pyside6', 'layer-shell-qt', 'kwin_wayland', 'pipewire', and 'xdg-desktop-portal-kde' are installed."
+  fi
+}
+
+ensure_native_qt_packages() {
+  local need_pyside=0 need_lsqt=0
+  if ! python3 -c "import PySide6" >/dev/null 2>&1; then
+    need_pyside=1
+  fi
+  local have_lsqt=0
+  for lib in \
+    /usr/lib64/libLayerShellQtInterface.so \
+    /usr/lib64/libLayerShellQtInterface.so.6 \
+    /usr/lib/libLayerShellQtInterface.so \
+    /usr/lib/x86_64-linux-gnu/libLayerShellQtInterface.so \
+    /usr/lib/aarch64-linux-gnu/libLayerShellQtInterface.so; do
+    [[ -f "$lib" ]] && have_lsqt=1 && break
+  done
+  [[ "$have_lsqt" -eq 0 ]] && need_lsqt=1
+
+  if [[ "$need_pyside" -eq 1 || "$need_lsqt" -eq 1 ]]; then
+    echo "[Native] Installing missing Qt6/PySide6/LayerShellQt packages (pyside_missing=$need_pyside, layershellqt_missing=$need_lsqt)..."
+    if command -v dnf >/dev/null 2>&1; then
+      dnf install -y --skip-unavailable python3-pyside6 qt6-qtdeclarative layer-shell-qt xdg-desktop-portal-kde python3-dasbus || true
+    elif command -v pacman >/dev/null 2>&1; then
+      pacman -Sy --needed --noconfirm pyside6 qt6-declarative layer-shell-qt xdg-desktop-portal-kde python-dasbus || true
+    elif command -v apt-get >/dev/null 2>&1; then
+      apt-get install -y python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtqml python3-pyside6.qtquick liblayershellqtinterface-dev xdg-desktop-portal-kde || true
+    elif command -v zypper >/dev/null 2>&1; then
+      zypper --non-interactive install --no-recommends python3-pyside6 qt6-declarative-imports layer-shell-qt6 xdg-desktop-portal-kde6 || true
+    fi
   fi
 }
 
 ensure_wayland_overlay_packages() {
+  ensure_native_qt_packages
   if [[ -z "${WAYLAND_DISPLAY:-}" && ! -d /usr/share/wayland-sessions ]]; then
     return 0
   fi
@@ -303,6 +339,7 @@ if [[ -d "$HERE/native" ]]; then
   chmod -R a+rX "$INSTALL_ROOT/native"
   [[ -f "$INSTALL_ROOT/native/ui/shell/main.py" ]] && chmod 755 "$INSTALL_ROOT/native/ui/shell/main.py"
   [[ -f "$INSTALL_ROOT/native/packaging/install-native.sh" ]] && chmod 755 "$INSTALL_ROOT/native/packaging/install-native.sh"
+  [[ -f "$INSTALL_ROOT/native/bin/buildslate-overlay-host" ]] && chmod 755 "$INSTALL_ROOT/native/bin/buildslate-overlay-host"
 
   mkdir -p /usr/local/bin /usr/share/applications
   cat > /usr/local/bin/buildslate-native-shell <<EOF
@@ -313,8 +350,20 @@ EOF
 
   if [[ -x "$INSTALL_ROOT/native/bin/buildslate-overlay-host" ]]; then
     ln -sf "$INSTALL_ROOT/native/bin/buildslate-overlay-host" /usr/local/bin/buildslate-overlay-host
+    command -v restorecon >/dev/null 2>&1 && restorecon -F /usr/local/bin/buildslate-overlay-host 2>/dev/null || true
   fi
   install -m 644 "$INSTALL_ROOT/native/packaging/buildslate-native-n0.desktop" /usr/share/applications/buildslate-native-n0.desktop
+
+  # Reset ui-mode to native on install/update so the new native shell opens out of the box
+  pair="$(resolve_target_user_home || true)"
+  if [[ -n "$pair" ]]; then
+    u_name="${pair%%|*}"
+    u_home="${pair#*|}"
+    u_state="$u_home/.local/state/buildslate-de"
+    mkdir -p "$u_state" 2>/dev/null || true
+    printf 'native\n' > "$u_state/ui-mode" 2>/dev/null || true
+    chown -R "$u_name:$u_name" "$u_state" 2>/dev/null || true
+  fi
 fi
 chmod -R a+rX "$INSTALL_ROOT"
 for ex in \
@@ -331,7 +380,8 @@ for ex in \
   "$INSTALL_ROOT/session/buildslate-de-overlay.py" \
   "$INSTALL_ROOT/session/buildslate-de-recovery.py" \
   "$INSTALL_ROOT/session/buildslate-de-app-runner" \
-  "$INSTALL_ROOT/native/ui/shell/main.py"; do
+  "$INSTALL_ROOT/native/ui/shell/main.py" \
+  "$INSTALL_ROOT/native/bin/buildslate-overlay-host"; do
   [[ -f "$ex" ]] && chmod 755 "$ex"
 done
 

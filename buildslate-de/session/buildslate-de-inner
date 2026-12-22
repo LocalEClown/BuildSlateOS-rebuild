@@ -285,10 +285,36 @@ if [[ -f "$PENDING_MARKER" && -f "$PREV_DIR/launcher.py" ]]; then
     fi
   fi
 else
-  log_msg "Launching python3 $APP_DIR/launcher.py --session"
-  python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
-  RC=$?
-  log_msg "launcher.py exited with code $RC"
+  UI_MODE="native"
+  if [[ -f "$STATE_DIR/ui-mode" ]]; then
+    RAW_MODE="$(tr -d '[:space:]' < "$STATE_DIR/ui-mode" 2>/dev/null | tr '[:upper:]' '[:lower:]' || echo native)"
+    [[ "$RAW_MODE" == "legacy" ]] && UI_MODE="legacy"
+  fi
+  NATIVE_ENTRY="$APP_DIR/native/ui/shell/main.py"
+  if [[ "$UI_MODE" != "legacy" && -f "$NATIVE_ENTRY" ]] && python3 -c "import PySide6" >/dev/null 2>&1; then
+    log_msg "Launching Native BuildSlateOS shell ($NATIVE_ENTRY)"
+    START_TS="$(date +%s 2>/dev/null || echo 0)"
+    BUILDSLATE_DE_HOME="$APP_DIR" BUILDSLATE_MANAGED_LAUNCH="1" \
+      python3 "$NATIVE_ENTRY" >> "$SESSION_LOG" 2>&1
+    RC=$?
+    END_TS="$(date +%s 2>/dev/null || echo 0)"
+    ELAPSED=$((END_TS - START_TS))
+    if [[ "$RC" -eq 42 ]]; then
+      log_msg "Native shell requested switch back to legacy web UI (v0.7.41)"
+      BUILDSLATE_FORCE_LEGACY="1" python3 "$APP_DIR/launcher.py" --session --legacy >> "$SESSION_LOG" 2>&1
+      RC=$?
+    elif [[ "$RC" -ne 0 && "$ELAPSED" -lt 6 ]]; then
+      log_msg "Native shell exited early (rc=$RC, elapsed=${ELAPSED}s) — falling back to legacy web UI"
+      BUILDSLATE_FORCE_LEGACY="1" python3 "$APP_DIR/launcher.py" --session --legacy >> "$SESSION_LOG" 2>&1
+      RC=$?
+    fi
+    log_msg "Session shell exited with code $RC"
+  else
+    log_msg "Launching python3 $APP_DIR/launcher.py --session (ui_mode=$UI_MODE)"
+    python3 "$APP_DIR/launcher.py" --session >> "$SESSION_LOG" 2>&1
+    RC=$?
+    log_msg "launcher.py exited with code $RC"
+  fi
 fi
 
 # If running under labwc, explicitly exit labwc when the shell exits so Log Out returns to SDDM cleanly

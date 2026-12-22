@@ -470,7 +470,41 @@ if [[ "$HAS_SYS" -eq 1 ]]; then
     bash "$HERE/install-de.sh"
   else
     bash "$HERE/install-de.sh" --skip-deps
-    # Ensure Wayland layer-shell overlay packages are present so Guide & Performance HUD float above fullscreen apps
+    # Ensure Wayland layer-shell & Native Qt6/PySide6 packages are present
+    SUDO_CMD=""
+    if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+      if command -v sudo >/dev/null 2>&1; then SUDO_CMD="sudo"
+      elif command -v pkexec >/dev/null 2>&1; then SUDO_CMD="pkexec"
+      fi
+    fi
+    NEED_NATIVE_QT=0
+    if ! python3 -c "import PySide6" >/dev/null 2>&1; then
+      NEED_NATIVE_QT=1
+    fi
+    HAVE_LSQT=0
+    for lib in \
+      /usr/lib64/libLayerShellQtInterface.so \
+      /usr/lib64/libLayerShellQtInterface.so.6 \
+      /usr/lib/libLayerShellQtInterface.so \
+      /usr/lib/x86_64-linux-gnu/libLayerShellQtInterface.so \
+      /usr/lib/aarch64-linux-gnu/libLayerShellQtInterface.so; do
+      [[ -f "$lib" ]] && HAVE_LSQT=1 && break
+    done
+    [[ "$HAVE_LSQT" -eq 0 ]] && NEED_NATIVE_QT=1
+    if [[ "$NEED_NATIVE_QT" -eq 1 ]]; then
+      echo ""
+      echo "[Native] Installing missing Qt6/PySide6/LayerShellQt packages..."
+      if command -v dnf >/dev/null 2>&1; then
+        $SUDO_CMD dnf install -y --skip-unavailable python3-pyside6 qt6-qtdeclarative layer-shell-qt xdg-desktop-portal-kde python3-dasbus 2>/dev/null || true
+      elif command -v pacman >/dev/null 2>&1; then
+        $SUDO_CMD pacman -Sy --noconfirm --needed pyside6 qt6-declarative layer-shell-qt xdg-desktop-portal-kde python-dasbus 2>/dev/null || true
+      elif command -v apt-get >/dev/null 2>&1; then
+        $SUDO_CMD apt-get install -y python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtqml python3-pyside6.qtquick liblayershellqtinterface-dev xdg-desktop-portal-kde 2>/dev/null || true
+      elif command -v zypper >/dev/null 2>&1; then
+        $SUDO_CMD zypper --non-interactive install python3-pyside6 qt6-declarative-imports layer-shell-qt6 xdg-desktop-portal-kde6 2>/dev/null || true
+      fi
+    fi
+
     if [[ -n "${WAYLAND_DISPLAY:-}" || -d /usr/share/wayland-sessions ]]; then
       HAVE_LS=0
       for tl in \
@@ -487,12 +521,6 @@ if [[ "$HAS_SYS" -eq 1 ]]; then
       if [[ "$HAVE_LS" -eq 0 ]]; then
         echo ""
         echo "[Overlay] Installing Wayland layer-shell support (for transparent Guide & above-fullscreen HUD)..."
-        SUDO_CMD=""
-        if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
-          if command -v sudo >/dev/null 2>&1; then SUDO_CMD="sudo"
-          elif command -v pkexec >/dev/null 2>&1; then SUDO_CMD="pkexec"
-          fi
-        fi
         if command -v dnf >/dev/null 2>&1; then
           $SUDO_CMD dnf install -y --skip-unavailable gtk4-layer-shell gtk-layer-shell webkitgtk6.0 2>/dev/null || true
         elif command -v pacman >/dev/null 2>&1; then
@@ -520,18 +548,31 @@ if [[ "$HAS_APP" -eq 1 && "$HERE_REAL" != "$(readlink -f "$USER_APP_DIR" 2>/dev/
   done
   [[ -d "$USER_APP_DIR/js" ]] && cp -a "$USER_APP_DIR/js/." "$PREV_APP_DIR/js/" 2>/dev/null || true
   [[ -d "$USER_APP_DIR/session" ]] && cp -a "$USER_APP_DIR/session/." "$PREV_APP_DIR/session/" 2>/dev/null || true
+  if [[ -d "$USER_APP_DIR/native" ]]; then
+    rm -rf "$PREV_APP_DIR/native"
+    cp -a "$USER_APP_DIR/native" "$PREV_APP_DIR/native" 2>/dev/null || true
+  fi
 
   for f in launcher.py index.html styles.css icon.svg SETUP.txt install-de.sh update-de.sh install.py "Install Launcher" "Install Desktop Environment" "Update Desktop Environment"; do
     [[ -f "$HERE/$f" ]] && cp -a "$HERE/$f" "$USER_APP_DIR/$f"
   done
   cp -a "$HERE/js/." "$USER_APP_DIR/js/" 2>/dev/null || true
   cp -a "$HERE/session/." "$USER_APP_DIR/session/" 2>/dev/null || true
+  if [[ -d "$HERE/native" ]]; then
+    rm -rf "$USER_APP_DIR/native"
+    cp -a "$HERE/native" "$USER_APP_DIR/native" 2>/dev/null || true
+  fi
   for ex in launcher.py install-de.sh update-de.sh install.py "Install Launcher" "Install Desktop Environment" "Update Desktop Environment" \
-    session/buildslate-de-session session/buildslate-de-inner session/buildslate-de-shell.py session/buildslate-de-overlay.py session/buildslate-de-recovery.py session/buildslate-de-app-runner; do
+    session/buildslate-de-session session/buildslate-de-inner session/buildslate-de-shell.py session/buildslate-de-overlay.py session/buildslate-de-recovery.py session/buildslate-de-app-runner \
+    native/ui/shell/main.py native/bin/buildslate-overlay-host native/packaging/install-native.sh native/packaging/install-gui.py; do
     [[ -f "$USER_APP_DIR/$ex" ]] && chmod 755 "$USER_APP_DIR/$ex"
   done
+  if [[ -n "$TARGET_HOME" ]]; then
+    mkdir -p "$TARGET_HOME/.local/state/buildslate-de" 2>/dev/null || true
+    printf 'native\n' > "$TARGET_HOME/.local/state/buildslate-de/ui-mode" 2>/dev/null || true
+  fi
   if [[ "${EUID:-$(id -u)}" -eq 0 && -n "$TARGET_USER" && "$TARGET_USER" != "root" ]]; then
-    chown -R "$TARGET_USER:$TARGET_USER" "$USER_APP_DIR" "$PREV_APP_DIR" 2>/dev/null || true
+    chown -R "$TARGET_USER:$TARGET_USER" "$USER_APP_DIR" "$PREV_APP_DIR" "$TARGET_HOME/.local/state/buildslate-de" 2>/dev/null || true
   fi
   UPDATED_ANY=1
 fi

@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -9584,6 +9584,16 @@ def _copy_de_tree(src_dir, dst_dir):
                 sp = os.path.join(s_sub, fn)
                 if os.path.isfile(sp):
                     shutil.copy2(sp, os.path.join(d_sub, fn))
+    s_native = os.path.join(src_dir, "native")
+    d_native = os.path.join(dst_dir, "native")
+    if os.path.isdir(s_native):
+        if os.path.isdir(d_native):
+            shutil.rmtree(d_native, ignore_errors=True)
+        shutil.copytree(
+            s_native,
+            d_native,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "build"),
+        )
 
 
 def _read_launcher_version(launcher_path):
@@ -9613,6 +9623,11 @@ def _chmod_de_tree_exec(target_dir):
         "session/buildslate-de-overlay.py",
         "session/buildslate-de-recovery.py",
         "session/buildslate-de-app-runner",
+        "native/ui/shell/main.py",
+        "native/bin/buildslate-overlay-host",
+        "native/packaging/install-native.sh",
+        "native/packaging/install-gui.py",
+        "native/packaging/Install Native BuildSlateOS",
     ):
         p = os.path.join(target_dir, rel)
         if os.path.isfile(p):
@@ -10130,14 +10145,15 @@ def _desktop_apply_update(req_body=None):
                     progressPct=88,
                     message="Updated local BuildSlateDE files (%s)…" % new_ver,
                 )
-                if has_sys_install and norm_app_dir != "/opt/buildslate-de" and os.path.isfile(installer_path):
-                    _set_de_update_state(
-                        progressPct=92,
-                        message="Syncing system Desktop Environment session…",
-                    )
-                    ok_sys, sys_err = _run_system_installer_elevated(installer_path)
-                    if not ok_sys:
-                        log("System session sync skipped/failed after local update:", sys_err)
+                if (has_sys_install and norm_app_dir != "/opt/buildslate-de") or not _native_qt_ready():
+                    if os.path.isfile(installer_path):
+                        _set_de_update_state(
+                            progressPct=92,
+                            message="Syncing system Desktop Environment & installing native Qt6 packages…",
+                        )
+                        ok_sys, sys_err = _run_system_installer_elevated(installer_path)
+                        if not ok_sys:
+                            log("System session / native Qt sync skipped/failed after local update:", sys_err)
 
             if not app_writable or (has_sys_install and norm_app_dir == "/opt/buildslate-de"):
                 if not os.path.isfile(installer_path):
@@ -10156,6 +10172,9 @@ def _desktop_apply_update(req_body=None):
             disk_ver = _read_launcher_version(verify_target)
             if new_ver and disk_ver and disk_ver != new_ver:
                 raise RuntimeError("Install finished but %s still reports v%s instead of v%s" % (verify_target, disk_ver, new_ver))
+
+            # Switch default UI mode to native so the updated native shell opens next
+            _set_ui_mode("native")
 
             # Arm 15-second startup failure watchdog for next launch (stored in ~/.local/state, never ~/.config)
             _write_pending_update_marker(updated_root, updated_root + ".prev", disk_ver or new_ver, VERSION)
@@ -19856,6 +19875,90 @@ def install_desktop_environment(uninstall=False):
     return subprocess.call(cmd)
 
 
+def _ui_mode_path():
+    return os.path.join(_state_dir(), "ui-mode")
+
+
+def _get_ui_mode():
+    try:
+        with open(_ui_mode_path(), "r", encoding="utf-8", errors="ignore") as f:
+            val = f.read().strip().lower()
+            if val == "legacy":
+                return "legacy"
+    except Exception:
+        pass
+    return "native"
+
+
+def _set_ui_mode(mode):
+    clean = "legacy" if str(mode).strip().lower() == "legacy" else "native"
+    try:
+        os.makedirs(_state_dir(), exist_ok=True)
+        mp = _ui_mode_path()
+        tmp = mp + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(clean + "\n")
+        os.replace(tmp, mp)
+    except Exception as e:
+        log("Warning: could not update ui-mode:", e)
+
+
+def _native_qt_ready():
+    try:
+        import importlib.util
+        has_pyside = importlib.util.find_spec("PySide6") is not None
+    except Exception:
+        has_pyside = False
+    ls_paths = (
+        "/usr/lib64/libLayerShellQtInterface.so",
+        "/usr/lib64/libLayerShellQtInterface.so.6",
+        "/usr/lib/libLayerShellQtInterface.so",
+        "/usr/lib/x86_64-linux-gnu/libLayerShellQtInterface.so",
+        "/usr/lib/aarch64-linux-gnu/libLayerShellQtInterface.so",
+    )
+    return has_pyside and any(os.path.exists(p) for p in ls_paths)
+
+
+def _try_launch_native_shell(session_mode=False):
+    native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
+    if not os.path.isfile(native_entry):
+        return None
+    if os.environ.get("BUILDSLATE_FORCE_LEGACY") == "1":
+        return None
+    if _get_ui_mode() == "legacy":
+        return None
+    try:
+        import importlib.util
+        if importlib.util.find_spec("PySide6") is None:
+            log("Native shell skipped: PySide6 is not installed — falling back to legacy web shell.")
+            return None
+    except Exception:
+        return None
+
+    env = dict(os.environ)
+    env["BUILDSLATE_DE_HOME"] = APP_DIR
+    env["BUILDSLATE_MANAGED_LAUNCH"] = "1"
+    if session_mode:
+        env["BUILDSLATE_DE_SESSION"] = "1"
+
+    log("Launching Native BuildSlateOS Qt6/QML shell:", native_entry)
+    started_at = time.monotonic()
+    try:
+        rc = subprocess.call([sys.executable, native_entry], env=env)
+    except Exception as e:
+        log("Native shell failed to start (%s) — falling back to legacy web shell." % e)
+        return None
+    elapsed = time.monotonic() - started_at
+    if rc == 42:
+        log("User requested switch back to legacy web shell (v0.7.41 UI).")
+        os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
+        return None
+    if rc != 0 and elapsed < 6.0:
+        log("Native shell exited early (rc=%s after %.1fs) — safely falling back to legacy web shell." % (rc, elapsed))
+        return None
+    return int(rc)
+
+
 def main():
     global VERBOSE, DRY_LAUNCH
     ap = argparse.ArgumentParser(description="BuildSlateDE — Native Linux Desktop Environment & Game Launcher")
@@ -19867,11 +19970,14 @@ def main():
     ap.add_argument("--install-de", action="store_true", help="install BuildSlateDE as a native Linux login-screen Desktop Environment")
     ap.add_argument("--uninstall-de", action="store_true", help="remove BuildSlateDE login-screen Desktop Environment")
     ap.add_argument("--session", action="store_true", help="run as the active Native Linux Desktop Environment session shell")
+    ap.add_argument("--legacy", action="store_true", help="force the legacy web shell (v0.7.41 UI) for this launch")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
     VERBOSE, DRY_LAUNCH = args.verbose, args.dry_launch
     if args.session:
         os.environ["COUCH_DE_SESSION"] = "1"
+    if args.legacy:
+        os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
     mig_receipt = _migrate_legacy_config_dir()
     open_log()
     log("BuildSlateDE", VERSION, "starting", "(session mode)" if args.session else "(app mode)")
@@ -19890,6 +19996,11 @@ def main():
         except Exception as e:
             alert("Install failed: %s" % e)
             return 1
+
+    if not args.no_browser and not args.dry_launch and not args.legacy:
+        native_rc = _try_launch_native_shell(session_mode=bool(args.session))
+        if native_rc is not None:
+            return native_rc
 
     cfg = load_config()
     library = Library(args.steam_root)

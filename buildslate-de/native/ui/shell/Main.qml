@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import "../tokens"
 
-// BuildSlateOS Native v0.8.1 Hello-World & Self-Check Window.
+// BuildSlateOS Native v0.8.2 Hello-World & Self-Check Window.
 // Preserves exact v0.7.41 colors, typography, spacing, and focus glow.
 // Uses an explicit controller focus map (never geometry guessing).
 Window {
@@ -12,13 +12,14 @@ Window {
     width: 1280
     height: 720
     visibility: Window.FullScreen
-    title: "BuildSlateOS Native — N0-B"
+    title: "BuildSlateOS Native — v" + bridge.version
     color: Theme.base
 
-    // Focus zone: "topbar" | "overview" | "selfcheck"
+    // Focus zone: "topbar" | "overview" (cards) | "actions" (Update / Switch Back) | "selfcheck"
     property string activeTab: "overview"
-    property int topbarIndex: 0 // 0 = Overview, 1 = Self-Check
-    property int overviewCardIndex: 0
+    property int topbarIndex: 0       // 0 = Overview, 1 = Self-Check
+    property int overviewCardIndex: 0 // 0..2 cards
+    property int actionBtnIndex: 0    // 0 = Check for Updates, 1 = Switch Back to Old Version
     property string focusZone: "overview"
 
     // Subtle obsidian background gradient matching v0.7.41 projector mood
@@ -42,6 +43,8 @@ Window {
                 win.activeTab = win.topbarIndex === 0 ? "overview" : "selfcheck"
             } else if (win.focusZone === "overview") {
                 if (win.overviewCardIndex > 0) win.overviewCardIndex -= 1
+            } else if (win.focusZone === "actions") {
+                if (win.actionBtnIndex > 0) win.actionBtnIndex -= 1
             } else if (win.focusZone === "selfcheck") {
                 selfCheckView.handleLeft()
             }
@@ -52,6 +55,8 @@ Window {
                 win.activeTab = win.topbarIndex === 0 ? "overview" : "selfcheck"
             } else if (win.focusZone === "overview") {
                 if (win.overviewCardIndex < 2) win.overviewCardIndex += 1
+            } else if (win.focusZone === "actions") {
+                if (win.actionBtnIndex < 1) win.actionBtnIndex += 1
             } else if (win.focusZone === "selfcheck") {
                 selfCheckView.handleRight()
             }
@@ -59,6 +64,8 @@ Window {
         Keys.onUpPressed: {
             if (win.focusZone === "overview") {
                 win.focusZone = "topbar"
+            } else if (win.focusZone === "actions") {
+                win.focusZone = "overview"
             } else if (win.focusZone === "selfcheck") {
                 selfCheckView.handleUp()
             }
@@ -66,6 +73,8 @@ Window {
         Keys.onDownPressed: {
             if (win.focusZone === "topbar") {
                 win.focusZone = win.activeTab
+            } else if (win.focusZone === "overview") {
+                win.focusZone = "actions"
             } else if (win.focusZone === "selfcheck") {
                 selfCheckView.handleDown()
             }
@@ -99,6 +108,14 @@ Window {
                 }
                 return
             }
+            if (win.focusZone === "actions") {
+                if (win.actionBtnIndex === 0) {
+                    bridge.checkOrInstallUpdate()
+                } else {
+                    bridge.switchToLegacy()
+                }
+                return
+            }
             if (win.focusZone === "selfcheck") {
                 selfCheckView.handleConfirm()
             }
@@ -113,10 +130,10 @@ Window {
         // Main content frame preserving v0.7.41 margins
         ColumnLayout {
             anchors.fill: parent
-            anchors.topMargin: Math.min(Theme.marginTop, 64)
+            anchors.topMargin: Math.min(Theme.marginTop, 60)
             anchors.leftMargin: Theme.marginLeft
             anchors.rightMargin: Theme.marginLeft
-            anchors.bottomMargin: 44
+            anchors.bottomMargin: 40
             spacing: Theme.rowSpacing
 
             // Top bar matching v0.7.41 tabs
@@ -179,12 +196,12 @@ Window {
                 }
             }
 
-            // Overview screen (Hello-World mirroring v0.7.41 hero + single card row)
+            // Overview screen (Hello-World mirroring v0.7.41 hero + single card row + couch action buttons)
             ColumnLayout {
                 visible: win.activeTab === "overview"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: Theme.rowSpacing
+                spacing: 24
 
                 ColumnLayout {
                     spacing: 10
@@ -196,13 +213,13 @@ Window {
                         font.weight: Theme.fontWeight
                     }
                     Text {
-                        text: "Same v0.7.41 look & feel. Qt6/QML shell, D-Bus services, and LayerShellQt overlays. Legacy web session stays untouched."
+                        text: "Same v0.7.41 look & feel. Qt6/QML shell, D-Bus services, and LayerShellQt overlays. Use the buttons below anytime to check for updates or jump back to your games."
                         color: Theme.fg2
                         font.family: Theme.fontMain
                         font.pixelSize: 18
                         font.weight: Font.Normal
                         wrapMode: Text.WordWrap
-                        Layout.maximumWidth: 820
+                        Layout.maximumWidth: 860
                     }
                 }
 
@@ -281,7 +298,73 @@ Window {
                     }
                 }
 
-                Item { Layout.preferredHeight: 16 }
+                // Couch action row: Check for Updates + Switch Back to Old Version (v0.7.41)
+                RowLayout {
+                    spacing: 16
+
+                    // Action 0: Check for Updates / Install Update
+                    Rectangle {
+                        readonly property bool isFocused: win.focusZone === "actions" && win.actionBtnIndex === 0
+                        implicitWidth: 250
+                        implicitHeight: 52
+                        radius: Theme.cardRadius
+                        color: isFocused ? Theme.panelSolid : Theme.glass
+                        border.width: isFocused ? Theme.focusBorderWidth : 1
+                        border.color: isFocused
+                                      ? Theme.focusBorderColor
+                                      : (bridge.updateAvailable ? Theme.accent : Theme.glassBorder)
+                        scale: isFocused ? 1.04 : 1.0
+                        opacity: bridge.updateBusy ? 0.72 : 1.0
+                        Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: bridge.updateButtonLabel
+                            color: bridge.updateAvailable ? Theme.accent : Theme.fg
+                            font.family: Theme.fontMain
+                            font.pixelSize: Theme.hudTopbarFontSize
+                            font.weight: Theme.fontWeight
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                win.focusZone = "actions"
+                                win.actionBtnIndex = 0
+                                bridge.checkOrInstallUpdate()
+                            }
+                        }
+                    }
+
+                    // Action 1: Switch Back to Old Version (v0.7.41)
+                    Rectangle {
+                        readonly property bool isFocused: win.focusZone === "actions" && win.actionBtnIndex === 1
+                        implicitWidth: 330
+                        implicitHeight: 52
+                        radius: Theme.cardRadius
+                        color: isFocused ? Theme.panelSolid : Theme.glass
+                        border.width: isFocused ? Theme.focusBorderWidth : 1
+                        border.color: isFocused ? Theme.focusBorderColor : Theme.glassBorder
+                        scale: isFocused ? 1.04 : 1.0
+                        Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Switch Back to Old Version (v" + bridge.legacyVersion + ")"
+                            color: Theme.fg
+                            font.family: Theme.fontMain
+                            font.pixelSize: Theme.hudTopbarFontSize
+                            font.weight: Theme.fontWeight
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                win.focusZone = "actions"
+                                win.actionBtnIndex = 1
+                                bridge.switchToLegacy()
+                            }
+                        }
+                    }
+                }
 
                 Text {
                     visible: bridge.statusMessage.length > 0
@@ -290,6 +373,8 @@ Window {
                     font.family: Theme.fontMain
                     font.pixelSize: 15
                     font.weight: Theme.fontWeight
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
                 }
             }
 

@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.8.1")
+        self.assertEqual(VERSION, "0.8.2")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 
@@ -200,8 +200,100 @@ class TestOverlayAndPortalRules(unittest.TestCase):
         self.assertIn("KeyboardInteractivityNone", cpp)
         self.assertIn("Qt::WindowTransparentForInput", cpp)
         self.assertIn("#include <QFileInfo>", cpp)
+        self.assertIn("/opt/buildslate-de/native/overlay-host/qml/TestOverlay.qml", cpp)
         # Ensure we never call setKeyboardInteractivity(...Exclusive)
         self.assertIsNone(re.search(r"setKeyboardInteractivity\([^)]*Exclusive", cpp))
+
+
+class TestV082OutOfTheBoxNative(unittest.TestCase):
+    def test_ui_mode_switching_and_safe_fallback(self) -> None:
+        from services.ui_mode import (
+            MODE_LEGACY,
+            MODE_NATIVE,
+            read_ui_mode,
+            should_launch_native,
+            write_ui_mode,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mode_file = Path(tmp) / "ui-mode"
+            self.assertEqual(read_ui_mode(mode_file), MODE_NATIVE)
+            self.assertTrue(write_ui_mode(MODE_LEGACY, mode_file))
+            self.assertEqual(read_ui_mode(mode_file), MODE_LEGACY)
+            self.assertFalse(
+                should_launch_native(
+                    native_entry_exists=True,
+                    pyside6_available=True,
+                    mode=read_ui_mode(mode_file),
+                )
+            )
+            self.assertTrue(write_ui_mode(MODE_NATIVE, mode_file))
+            self.assertTrue(
+                should_launch_native(
+                    native_entry_exists=True,
+                    pyside6_available=True,
+                    mode=read_ui_mode(mode_file),
+                )
+            )
+            self.assertFalse(
+                should_launch_native(
+                    native_entry_exists=True,
+                    pyside6_available=False,
+                    mode=MODE_NATIVE,
+                )
+            )
+            self.assertFalse(
+                should_launch_native(
+                    native_entry_exists=True,
+                    pyside6_available=True,
+                    mode=MODE_NATIVE,
+                    force_legacy=True,
+                )
+            )
+
+    def test_update_checker_logic(self) -> None:
+        from services.updater import check_for_updates
+
+        newer = check_for_updates("0.8.2", fetch_fn=lambda repo, cur: ("0.8.3", ""))
+        self.assertTrue(newer.ok)
+        self.assertTrue(newer.update_available)
+        self.assertEqual(newer.latest_version, "0.8.3")
+
+        same = check_for_updates("0.8.2", fetch_fn=lambda repo, cur: ("0.8.2", ""))
+        self.assertTrue(same.ok)
+        self.assertFalse(same.update_available)
+
+        err = check_for_updates("0.8.2", fetch_fn=lambda repo, cur: ("", "offline"))
+        self.assertFalse(err.ok)
+        self.assertFalse(err.update_available)
+        self.assertIn("offline", err.message)
+
+    def test_release_workflow_and_scripts_bundle_native_deps(self) -> None:
+        repo_root = REPO_ROOT.parent
+        workflow = (repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("build-overlay:", workflow)
+        self.assertIn("image: fedora:latest", workflow)
+        self.assertIn("layer-shell-qt-devel", workflow)
+        self.assertIn("buildslate-de/native/bin/buildslate-overlay-host", workflow)
+
+        install_sh = (REPO_ROOT / "install-de.sh").read_text(encoding="utf-8")
+        self.assertIn("python3-pyside6", install_sh)
+        self.assertIn("layer-shell-qt", install_sh)
+        self.assertIn("ensure_native_qt_packages", install_sh)
+
+        update_sh = (REPO_ROOT / "update-de.sh").read_text(encoding="utf-8")
+        self.assertIn("python3-pyside6", update_sh)
+        self.assertIn("layer-shell-qt", update_sh)
+        self.assertIn('printf \'native\\n\'', update_sh)
+
+        launcher_src = (REPO_ROOT / "launcher.py").read_text(encoding="utf-8")
+        self.assertIn("_try_launch_native_shell", launcher_src)
+        self.assertIn('s_native = os.path.join(src_dir, "native")', launcher_src)
+
+        main_qml = (NATIVE_ROOT / "ui" / "shell" / "Main.qml").read_text(encoding="utf-8")
+        self.assertIn("Switch Back to Old Version", main_qml)
+        self.assertIn("bridge.checkOrInstallUpdate()", main_qml)
+        self.assertIn("bridge.switchToLegacy()", main_qml)
 
 
 if __name__ == "__main__":

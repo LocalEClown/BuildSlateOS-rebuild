@@ -1,4 +1,4 @@
-// BuildSlateOS Native v0.8.1 — Tiny C++ LayerShellQt Overlay Helper
+// BuildSlateOS Native v0.8.2 — Tiny C++ LayerShellQt Overlay Helper
 //
 // Strictly isolated to Wayland layer-shell windows so all services and the
 // main shell remain pure Python/PySide6.
@@ -32,7 +32,9 @@ static QString findTestOverlayQml(const QString &overridePath) {
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates = {
         appDir + QStringLiteral("/../qml/TestOverlay.qml"),
+        appDir + QStringLiteral("/../overlay-host/qml/TestOverlay.qml"),
         appDir + QStringLiteral("/../share/buildslate-overlay-host/qml/TestOverlay.qml"),
+        QStringLiteral("/opt/buildslate-de/native/overlay-host/qml/TestOverlay.qml"),
         QStringLiteral("/opt/buildslate-native/overlay-host/qml/TestOverlay.qml"),
         QStringLiteral("/opt/buildslate-native/share/buildslate-overlay-host/qml/TestOverlay.qml"),
     };
@@ -50,7 +52,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("buildslate-overlay-host"));
-    app.setApplicationVersion(QStringLiteral("0.8.0"));
+    app.setApplicationVersion(QStringLiteral("0.8.2"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("BuildSlateOS Native LayerShellQt overlay helper (Phase N0-B)"));

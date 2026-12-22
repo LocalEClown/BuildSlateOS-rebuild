@@ -7,7 +7,36 @@ on:
       - master
 
 jobs:
+  build-overlay:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Fedora Qt6 & LayerShellQt build dependencies
+        run: |
+          dnf install -y \
+            cmake ninja-build gcc-c++ \
+            qt6-qtbase-devel qt6-qtdeclarative-devel layer-shell-qt-devel
+
+      - name: Build C++ LayerShellQt overlay helper
+        run: |
+          cmake -S buildslate-de/native/overlay-host -B buildslate-de/native/overlay-host/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build buildslate-de/native/overlay-host/build
+          mkdir -p buildslate-de/native/bin
+          cp buildslate-de/native/overlay-host/build/buildslate-overlay-host buildslate-de/native/bin/buildslate-overlay-host
+          chmod 755 buildslate-de/native/bin/buildslate-overlay-host
+
+      - name: Upload compiled overlay helper artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildslate-overlay-host-linux
+          path: buildslate-de/native/bin/buildslate-overlay-host
+
   release:
+    needs: build-overlay
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -25,11 +54,21 @@ jobs:
           npm ci --legacy-peer-deps
           npm run build
 
+      - name: Download compiled LayerShellQt overlay helper
+        uses: actions/download-artifact@v4
+        with:
+          name: buildslate-overlay-host-linux
+          path: buildslate-de/native/bin
+
+      - name: Run unit tests
+        run: |
+          python3 -m unittest discover -s buildslate-de/native/tests -p 'test_*.py' -v
+
       - name: Read BuildSlateDE Version
         id: ver
         run: |
           APP_VER="$(sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' buildslate-de/launcher.py | head -n 1)"
-          APP_VER="${APP_VER:-0.8.1}"
+          APP_VER="${APP_VER:-0.8.2}"
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
           echo "Resolved BuildSlateDE version: v$APP_VER"
 
@@ -50,12 +89,18 @@ jobs:
             buildslate-de/session/buildslate-de-shell.py \
             buildslate-de/session/buildslate-de-overlay.py \
             buildslate-de/session/buildslate-de-recovery.py \
+            buildslate-de/native/ui/shell/main.py \
+            buildslate-de/native/bin/buildslate-overlay-host \
+            buildslate-de/native/packaging/install-native.sh \
+            buildslate-de/native/packaging/install-gui.py \
+            "buildslate-de/native/packaging/Install Native BuildSlateOS" \
             "buildslate-input/Install Input Service" \
             buildslate-input/buildslate-input \
             buildslate-input/install-gui.py \
             buildslate-input/install-input-system.sh
           TAR_NAME="buildslate-de-v${APP_VER}-linux.tar.gz"
-          tar --exclude='__pycache__' --exclude='*.pyc' -czf "$TAR_NAME" buildslate-de buildslate-input install.sh package.json server.ts dist
+          tar --exclude='__pycache__' --exclude='*.pyc' --exclude='buildslate-de/native/overlay-host/build' \
+            -czf "$TAR_NAME" buildslate-de buildslate-input install.sh package.json server.ts dist
           sha256sum "$TAR_NAME" > "${TAR_NAME}.sha256"
 
       - name: Create GitHub Release
@@ -63,7 +108,7 @@ jobs:
         with:
           tag_name: v${{ steps.ver.outputs.version }}-${{ github.run_number }}
           name: BuildSlateDE v${{ steps.ver.outputs.version }} (Automated Release)
-          body: "Automated release of BuildSlateDE v${{ steps.ver.outputs.version }} with SHA-256 checksum."
+          body: "Automated release of BuildSlateDE v${{ steps.ver.outputs.version }} with bundled Fedora C++ LayerShellQt overlay helper and SHA-256 checksum."
           files: |
             buildslate-de-v${{ steps.ver.outputs.version }}-linux.tar.gz
             buildslate-de-v${{ steps.ver.outputs.version }}-linux.tar.gz.sha256

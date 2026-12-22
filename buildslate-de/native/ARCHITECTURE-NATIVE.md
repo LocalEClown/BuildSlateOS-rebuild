@@ -97,3 +97,4 @@ Single QML source of truth: `native/ui/tokens/Theme.qml` (unit-tested against `b
 ## 7. Changelog
 
 - **v0.8.1 (Phase N0-B)**: Integrated native N0-B skeleton, shared `v0.7.41` QML tokens (`Theme.qml`), PySide6 hello-world shell & self-check, LayerShellQt overlay host, and UI in-place updater integration (`buildslate-de/native`).
+- **v0.8.2 (Phase N0-B)**: Out-of-the-box native launch! GitHub Actions compiles `buildslate-overlay-host` on Fedora and bundles it in the main release tarball; `install-de.sh` / `update-de.sh` auto-install missing `python3-pyside6` and `layer-shell-qt`; main launcher & `buildslate-de-inner` open the native Qt6/QML shell by default (with safe legacy fallback); added **Check for Updates** and **Switch Back to Old Version (v0.7.41)** buttons right on the native Overview screen.
