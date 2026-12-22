@@ -9603,6 +9603,15 @@ def _copy_de_tree(src_dir, dst_dir):
     s_native = os.path.join(src_dir, "native")
     d_native = os.path.join(dst_dir, "native")
     if os.path.isdir(s_native):
+        preserved_overlay = None
+        src_overlay = os.path.join(s_native, "bin", "buildslate-overlay-host")
+        dst_overlay = os.path.join(d_native, "bin", "buildslate-overlay-host")
+        if not os.path.isfile(src_overlay) and os.path.isfile(dst_overlay):
+            try:
+                with open(dst_overlay, "rb") as rf:
+                    preserved_overlay = rf.read()
+            except OSError:
+                preserved_overlay = None
         if os.path.isdir(d_native):
             shutil.rmtree(d_native, ignore_errors=True)
         shutil.copytree(
@@ -9610,6 +9619,14 @@ def _copy_de_tree(src_dir, dst_dir):
             d_native,
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "build"),
         )
+        if preserved_overlay is not None:
+            try:
+                os.makedirs(os.path.dirname(dst_overlay), exist_ok=True)
+                with open(dst_overlay, "wb") as wf:
+                    wf.write(preserved_overlay)
+                os.chmod(dst_overlay, 0o755)
+            except OSError:
+                pass
 
 
 def _read_launcher_version(launcher_path):
