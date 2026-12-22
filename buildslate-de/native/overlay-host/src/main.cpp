@@ -1,4 +1,4 @@
-// BuildSlateOS Native v0.8.0 — Tiny C++ LayerShellQt Overlay Helper
+// BuildSlateOS Native v0.8.1 — Tiny C++ LayerShellQt Overlay Helper
 //
 // Strictly isolated to Wayland layer-shell windows so all services and the
 // main shell remain pure Python/PySide6.

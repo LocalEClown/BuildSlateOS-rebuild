@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.8.0")
+        self.assertEqual(VERSION, "0.8.1")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 

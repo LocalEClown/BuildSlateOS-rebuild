@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import "../tokens"
 
-// BuildSlateOS Native v0.8.0 Hello-World & Self-Check Window.
+// BuildSlateOS Native v0.8.1 Hello-World & Self-Check Window.
 // Preserves exact v0.7.41 colors, typography, spacing, and focus glow.
 // Uses an explicit controller focus map (never geometry guessing).
 Window {

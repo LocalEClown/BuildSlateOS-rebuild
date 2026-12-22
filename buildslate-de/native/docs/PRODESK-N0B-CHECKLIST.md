@@ -1,6 +1,6 @@
 # Phase N0-B — ProDesk Couch Test Checklist
 
-Complete these numbered checks on the HP ProDesk after installing `buildslate-os-native-v0.8.0-linux.tar.gz`.
+Complete these numbered checks on the HP ProDesk after installing `buildslate-os-native-v0.8.1-linux.tar.gz`.
 
 1. **Zero-terminal install**: Double-click `Install Native BuildSlateOS` and confirm it installs into `/opt/buildslate-native` without opening a terminal or modifying `/opt/buildslate-de` (`v0.7.41`).
 2. **Legacy safety check**: Log out and confirm **BuildSlateDE (Wayland)** (`v0.7.41`) and **KDE Plasma** still appear on SDDM and work normally.
