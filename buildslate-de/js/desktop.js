@@ -733,9 +733,16 @@
 
   function startUpdatePoller() {
     stopUpdatePoller();
+    let consecutivePollErrors = 0;
     state.updatePollTimer = setInterval(async () => {
       const st = await apiGet("/api/desktop/update/status");
-      if (!st || !st.ok) {
+      const isValidStatusObj = Boolean(
+        st
+        && typeof st === "object"
+        && (typeof st.status !== "number" || st.status === 200)
+        && (st.ok || typeof st.stage === "string")
+      );
+      if (!isValidStatusObj) {
         if (st && st.status === 401) {
           stopUpdatePoller();
           state.updateStatus = {
@@ -747,9 +754,26 @@
           };
           notifyUpdateChange();
           state.hooks.toast(st.error || "Missing session token");
+          return;
+        }
+        consecutivePollErrors += 1;
+        if (consecutivePollErrors >= 12) {
+          stopUpdatePoller();
+          const errMsg = (st && st.error) || "Lost connection to updater while checking progress. Please retry.";
+          state.updateStatus = {
+            ok: false,
+            running: false,
+            stage: "error",
+            progressPct: 0,
+            error: errMsg,
+            message: errMsg,
+          };
+          notifyUpdateChange();
+          state.hooks.toast(errMsg);
         }
         return;
       }
+      consecutivePollErrors = 0;
       state.updateStatus = st;
       notifyUpdateChange();
       if (!st.running) {
@@ -773,7 +797,13 @@
 
   async function syncUpdateStatus() {
     const st = await apiGet("/api/desktop/update/status");
-    if (!st || !st.ok) return null;
+    const isValidStatusObj = Boolean(
+      st
+      && typeof st === "object"
+      && (typeof st.status !== "number" || st.status === 200)
+      && (st.ok || typeof st.stage === "string")
+    );
+    if (!isValidStatusObj) return null;
     if (st.running || (st.stage && st.stage !== "idle")) {
       state.updateStatus = st;
       notifyUpdateChange();
@@ -864,7 +894,8 @@
       allowUnverified,
       confirmedSha256,
     });
-    if (r.ok) {
+    const hasStageState = Boolean(r.data && typeof r.data === "object" && typeof r.data.stage === "string" && r.status === 200);
+    if (r.ok || hasStageState) {
       state.updateStatus = r.data;
       notifyUpdateChange();
       if (r.data && r.data.running) {
@@ -878,6 +909,8 @@
         if (r.data.shouldReloadShell) {
           setTimeout(() => window.location.reload(), 1100);
         }
+      } else if (r.data && r.data.stage === "error") {
+        state.hooks.toast(r.data.error || r.data.message || "Update failed");
       }
     } else {
       state.updateStatus = {

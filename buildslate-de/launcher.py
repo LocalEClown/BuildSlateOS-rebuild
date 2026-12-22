@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.8.2"
+VERSION = "0.8.3"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -9212,18 +9212,32 @@ def _verify_update_archive_sha256(archive_path, asset_url="", checksum_url="", a
     checksum_fetch_err = ""
 
     if checksum_url:
-        try:
-            if fetch_text_fn is not None:
-                raw_txt = fetch_text_fn(checksum_url)
-            else:
-                req = urllib.request.Request(checksum_url, headers={"User-Agent": "BuildSlateDE/" + VERSION})
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    raw_txt = resp.read(65536).decode("utf-8", "replace")
-            expected = _parse_sha256_text(raw_txt, asset_filename=asset_name)
-            if not expected:
-                checksum_fetch_err = "Checksum file did not contain a valid SHA-256 hash."
-        except Exception as e:
-            checksum_fetch_err = "Could not download SHA-256 checksum file (%s)." % e
+        last_err = None
+        attempts = 1 if fetch_text_fn is not None else 2
+        for attempt in range(attempts):
+            try:
+                if fetch_text_fn is not None:
+                    raw_txt = fetch_text_fn(checksum_url)
+                else:
+                    req = urllib.request.Request(checksum_url, headers={"User-Agent": "BuildSlateDE/" + VERSION})
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        raw_txt = resp.read(65536).decode("utf-8", "replace")
+                expected = _parse_sha256_text(raw_txt, asset_filename=asset_name)
+                if not expected:
+                    checksum_fetch_err = "Checksum file did not contain a valid SHA-256 hash."
+                last_err = None
+                break
+            except urllib.error.HTTPError as e:
+                last_err = e
+                code = int(getattr(e, "code", 0) or 0)
+                if code in (403, 404, 410) or attempt + 1 >= attempts:
+                    break
+            except Exception as e:
+                last_err = e
+                if attempt + 1 >= attempts:
+                    break
+        if last_err is not None and not expected:
+            checksum_fetch_err = "Could not download SHA-256 checksum file (%s)." % last_err
 
     if expected:
         if hmac.compare_digest(actual, expected):
@@ -9954,13 +9968,30 @@ def _desktop_apply_update(req_body=None):
     default_fallback_asset = "https://github.com/%s/archive/refs/heads/main.tar.gz" % repo
     info = _desktop_check_update()
     target_version = str(body.get("latestVersion") or info.get("latestVersion") or ("v" + VERSION))
-    asset_url = str(body.get("assetUrl") or info.get("assetUrl") or default_fallback_asset).strip()
+    body_asset_url = str(body.get("assetUrl") or "").strip()
+    body_checksum_url = str(body.get("checksumUrl") or "").strip()
+    info_asset_url = str(info.get("assetUrl") or "").strip()
+    info_checksum_url = str(info.get("checksumUrl") or "").strip()
+
+    # Keep assetUrl and checksumUrl paired from the same source so a stale
+    # branch tarball URL is never verified against a newly published release .sha256.
+    if body_asset_url and body_checksum_url:
+        asset_url = body_asset_url
+        checksum_url = body_checksum_url
+    elif info_asset_url and info_checksum_url:
+        asset_url = info_asset_url
+        checksum_url = info_checksum_url
+    else:
+        asset_url = body_asset_url or info_asset_url or default_fallback_asset
+        checksum_url = body_checksum_url or info_checksum_url
+
     if not _is_allowed_update_url(asset_url, repo=repo):
-        asset_url = str(info.get("assetUrl") or default_fallback_asset).strip()
+        asset_url = info_asset_url or default_fallback_asset
+        checksum_url = info_checksum_url
         if not _is_allowed_update_url(asset_url, repo=repo):
             asset_url = default_fallback_asset
+            checksum_url = ""
 
-    checksum_url = str(body.get("checksumUrl") or info.get("checksumUrl") or "").strip()
     if checksum_url and not _is_allowed_update_url(checksum_url, repo=repo):
         checksum_url = ""
     allow_unverified = body.get("allowUnverified") is True

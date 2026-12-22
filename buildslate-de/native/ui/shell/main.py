@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Phase N0-B (v0.8.2).
+"""PySide6 QML host for BuildSlateOS Native Phase N0-B (v0.8.3).
 
-Opens as the primary shell after updating to v0.8.2, with:
+Opens as the primary shell after updating to v0.8.3, with:
 - Exact v0.7.41 dark/midnight/black/light tokens
 - Read-only ProDesk Self-Check screen
 - LayerShellQt test overlay launcher
