@@ -172,7 +172,7 @@ Item {
         text: root.itemData.playtimeShort || ""
         color: Theme.fg2
         font.family: Theme.fontMain
-        font.pixelSize: 12.5
+        font.pixelSize: 13
         font.weight: Font.Medium
         opacity: root.focused ? 0.92 : 0.72
     }

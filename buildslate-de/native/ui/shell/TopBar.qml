@@ -100,7 +100,7 @@ Item {
                         text: modelData.label || ""
                         color: isActive ? "#090c12" : (isKeyFocus ? Theme.fg : Theme.fg2)
                         font.family: Theme.fontMain
-                        font.pixelSize: 13.5
+                        font.pixelSize: 14
                         font.weight: isActive ? Font.Bold : Theme.fontWeight
                     }
                 }

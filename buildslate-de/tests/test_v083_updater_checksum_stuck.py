@@ -38,7 +38,7 @@ class _FakeResp(io.BytesIO):
 
 class TestUpdaterChecksumStuckFix(unittest.TestCase):
     def test_version_is_086(self):
-        self.assertEqual(launcher.VERSION, "0.9.5")
+        self.assertEqual(launcher.VERSION, "0.9.6")
 
     def test_desktop_js_accepts_ok_false_stage_states(self):
         js = DESKTOP_JS_PATH.read_text(encoding="utf-8")

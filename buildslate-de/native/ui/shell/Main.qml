@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import "../tokens"
 
-// BuildSlateOS Native v0.9.5 Home Shell + Quick Guide Bar.
+// BuildSlateOS Native v0.9.6 Home Shell + Quick Guide Bar.
 // Visually matched 1:1 to the reference screenshots (v0.5.8__1__ / v0.5.8__2__):
 // - Auto-revealing clean pill TopBar with clock, date, gamepad, audio, gear & power
 // - Optional top-center live telemetry pill (only when enabled in user config)

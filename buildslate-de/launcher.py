@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.5"
+VERSION = "0.9.6"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -20036,23 +20036,36 @@ def _native_qt_ready():
     return has_pyside and any(os.path.exists(p) for p in ls_paths)
 
 
+def _check_native_pyside_modules():
+    """Verify PySide6 + QtCore/QtGui/QtQml/QtQuick specs without importing GUI libs."""
+    import importlib.util
+    required = ("PySide6", "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtQml", "PySide6.QtQuick")
+    for mod in required:
+        try:
+            if importlib.util.find_spec(mod) is None:
+                return False, mod
+        except Exception:
+            return False, mod
+    return True, ""
+
+
 def _desktop_ui_mode_info():
     native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
     native_exists = os.path.isfile(native_entry)
-    try:
-        import importlib.util
-        pyside_ok = importlib.util.find_spec("PySide6") is not None
-    except Exception:
-        pyside_ok = False
+    pyside_ok, missing_mod = _check_native_pyside_modules()
+    fallback_msg = _LAST_NATIVE_FALLBACK_REASON
+    if not fallback_msg and native_exists and not pyside_ok:
+        fallback_msg = "Missing Python Qt6 module: %s (run System Update to install python3-pyside6)." % (missing_mod or "PySide6")
     return {
         "ok": True,
         "activeShell": "web",
         "mode": _get_ui_mode(),
         "nativeEntryExists": native_exists,
         "pysideAvailable": pyside_ok,
+        "missingModule": missing_mod,
         "nativeReady": _native_qt_ready(),
         "canSwitchToNative": native_exists and pyside_ok,
-        "lastError": _LAST_NATIVE_FALLBACK_REASON,
+        "lastError": fallback_msg,
         "version": VERSION,
     }
 
@@ -20113,14 +20126,13 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         return None
     if _get_ui_mode() == "legacy":
         return None
-    try:
-        import importlib.util
-        if importlib.util.find_spec("PySide6") is None:
-            _LAST_NATIVE_FALLBACK_REASON = "PySide6 is not installed on this PC yet."
-            log("Native shell skipped: PySide6 is not installed — falling back to legacy web shell.")
-            return None
-    except Exception as exc:
-        _LAST_NATIVE_FALLBACK_REASON = "Could not check PySide6: %s" % exc
+    pyside_ok, missing_mod = _check_native_pyside_modules()
+    if not pyside_ok:
+        _LAST_NATIVE_FALLBACK_REASON = (
+            "Missing Python Qt6 module: %s (run System Update to install python3-pyside6)."
+            % (missing_mod or "PySide6")
+        )
+        log("Native shell skipped:", _LAST_NATIVE_FALLBACK_REASON)
         return None
 
     env = dict(os.environ)
@@ -20162,20 +20174,25 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
         return None
     if rc != 0 and elapsed < 6.0:
-        tail_line = ""
+        tail_detail = ""
         try:
             with open(log_path, "r", encoding="utf-8", errors="replace") as rf:
-                lines = [ln.strip() for ln in rf.read().splitlines() if ln.strip()]
-                if lines:
-                    tail_line = lines[-1][:180]
+                raw_lines = [ln.strip() for ln in rf.read().splitlines() if ln.strip()]
+                meaningful = [
+                    ln for ln in raw_lines
+                    if ln.lower() not in ("failed to load main.qml",)
+                ]
+                chosen = meaningful[-3:] if meaningful else raw_lines[-3:]
+                if chosen:
+                    tail_detail = " | ".join(chosen)[:340]
         except Exception:
             pass
         _LAST_NATIVE_FALLBACK_REASON = (
-            "Native shell crashed on startup (code %s): %s" % (rc, tail_line)
-            if tail_line
+            "Native shell exited (code %s): %s" % (rc, tail_detail)
+            if tail_detail
             else "Native shell crashed on startup (code %s after %.1fs)." % (rc, elapsed)
         )
-        log("Native shell exited early (rc=%s after %.1fs) — safely falling back to legacy web shell. %s" % (rc, elapsed, tail_line))
+        log("Native shell exited early (rc=%s after %.1fs) — safely falling back to legacy web shell. %s" % (rc, elapsed, tail_detail))
         return None
     return int(rc)
 

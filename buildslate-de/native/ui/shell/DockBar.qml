@@ -65,7 +65,7 @@ Item {
                             text: modelData.title || ""
                             color: Theme.fg
                             font.family: Theme.fontMain
-                            font.pixelSize: 11.5
+                            font.pixelSize: 12
                             font.weight: Theme.fontWeight
                         }
                     }
@@ -153,7 +153,7 @@ Item {
                             text: modelData.label
                             color: Theme.fg
                             font.family: Theme.fontMain
-                            font.pixelSize: 11.5
+                            font.pixelSize: 12
                             font.weight: Theme.fontWeight
                         }
                     }

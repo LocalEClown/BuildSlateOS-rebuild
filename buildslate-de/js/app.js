@@ -11176,6 +11176,18 @@
       nativeNote.textContent = noteText;
       nativeNote.classList.toggle("hidden", !noteText);
     }
+    const modeReason = $("#shell-mode-reason");
+    if (modeReason) {
+      let reasonText = "";
+      if (uiInfo && uiInfo.lastError) reasonText = uiInfo.lastError;
+      else if (uiInfo && uiInfo.canSwitchToNative === false) {
+        reasonText = uiInfo.nativeEntryExists === false
+          ? "Native shell files are missing."
+          : "PySide6 is missing — run System Update.";
+      }
+      modeReason.textContent = reasonText;
+      modeReason.classList.toggle("hidden", !reasonText);
+    }
 
     if (guideOpen && guideSubView === "perf") {
       const activeFocused = document.querySelector("#guide-overlay .keyfocus");

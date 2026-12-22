@@ -1281,8 +1281,11 @@
   <!-- Live Top-Right OS Notification Stack -->
   <div id="de-notif-stack" class="de-notif-stack" aria-live="polite"></div>
 
-  <!-- Subtle bottom-right shell indicator -->
-  <div id="shell-mode-watermark" class="shell-mode-watermark" aria-hidden="true">Web Based</div>
+  <!-- Subtle bottom-right shell indicator (with exact fallback reason when stuck on Web Based) -->
+  <div id="shell-mode-wrap" class="shell-mode-wrap" aria-live="polite">
+    <div id="shell-mode-reason" class="shell-mode-reason hidden"></div>
+    <div id="shell-mode-watermark" class="shell-mode-watermark" aria-hidden="true">Web Based</div>
+  </div>
 
   <script src="js/session-auth.js"></script>
   <script src="library.js"></script>

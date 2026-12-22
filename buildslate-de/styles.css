@@ -7377,11 +7377,34 @@ body.modal-backdrop-open #bg {
   pointer-events: none;
 }
 
-.shell-mode-watermark {
+.shell-mode-wrap {
   position: fixed;
   right: 22px;
   bottom: 18px;
   z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(520px, 52vw);
+  pointer-events: none;
+  user-select: none;
+}
+
+.shell-mode-reason {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(34, 16, 20, 0.82);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: rgba(255, 226, 226, 0.94);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: right;
+  word-break: break-word;
+}
+
+.shell-mode-watermark {
   padding: 4px 9px;
   border-radius: 8px;
   background: rgba(8, 13, 23, 0.48);
@@ -7391,6 +7414,4 @@ body.modal-backdrop-open #bg {
   font-weight: 500;
   line-height: 1.2;
   letter-spacing: 0.01em;
-  pointer-events: none;
-  user-select: none;
 }

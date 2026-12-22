@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.5).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.6).
 
 Connects directly to the existing v0.7.41 launcher.py loopback HTTP backend
 (via BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real
@@ -813,10 +813,20 @@ def main() -> int:
     app.aboutToQuit.connect(bridge.shutdown)
     engine.rootContext().setContextProperty("bridge", bridge)
 
+    qml_errors: List[str] = []
+    try:
+        engine.warnings.connect(lambda errs: qml_errors.extend(str(e.toString()) for e in errs))
+    except Exception:
+        pass
+
     qml_file = Path(__file__).resolve().parent / "Main.qml"
     engine.load(QUrl.fromLocalFile(str(qml_file)))
     if not engine.rootObjects():
-        print("Failed to load Main.qml", file=sys.stderr)
+        if qml_errors:
+            for err_line in qml_errors:
+                print(err_line, file=sys.stderr)
+        else:
+            print("Failed to load Main.qml (no QML details reported)", file=sys.stderr)
         return 1
 
     # Acknowledge a healthy startup only AFTER Main.qml loads successfully
