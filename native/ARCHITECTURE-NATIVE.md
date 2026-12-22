@@ -96,4 +96,4 @@ Single QML source of truth: `native/ui/tokens/Theme.qml` (unit-tested against `b
 
 ## 7. Changelog
 
-- **v0.8.0-n0 (Phase N0-B)**: Created `native/` skeleton, `ARCHITECTURE-NATIVE.md`, exact `v0.7.41` QML token module (`Theme.qml`), PySide6 hello-world shell & read-only ProDesk self-check screen, tiny C++ `LayerShellQt` test overlay, graphical tarball installer with `.prev` folder-swap rollback & 15s startup watchdog, KDE-preferred portal config, ProDesk test checklist, unit tests, and GitHub Actions build workflow.
+- **v0.8.0 (Phase N0-B)**: Created `native/` skeleton, `ARCHITECTURE-NATIVE.md`, exact `v0.7.41` QML token module (`Theme.qml`), PySide6 hello-world shell & read-only ProDesk self-check screen, tiny C++ `LayerShellQt` test overlay, graphical tarball installer with `.prev` folder-swap rollback & 15s startup watchdog, KDE-preferred portal config, ProDesk test checklist, unit tests, and GitHub Actions build workflow.

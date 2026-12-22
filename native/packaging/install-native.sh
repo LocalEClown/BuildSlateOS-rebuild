@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BuildSlateOS Native (v0.8.0-n0) Installer, Updater, Rollback & Uninstaller
+# BuildSlateOS Native (v0.8.0) Installer, Updater, Rollback & Uninstaller
 # Installs into /opt/buildslate-native alongside legacy /opt/buildslate-de (v0.7.41),
 # which is NEVER modified or removed.
 # Supports .prev folder-swap rollback and writes a pending-update marker for the
