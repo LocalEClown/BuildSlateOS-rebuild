@@ -7376,3 +7376,21 @@ body.modal-backdrop-open #shelves,
 body.modal-backdrop-open #bg {
   pointer-events: none;
 }
+
+.shell-mode-watermark {
+  position: fixed;
+  right: 22px;
+  bottom: 18px;
+  z-index: 12;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: rgba(8, 13, 23, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(224, 240, 255, 0.72);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  user-select: none;
+}

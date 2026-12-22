@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import "../tokens"
 
-// BuildSlateOS Native v0.9.4 Home Shell + Quick Guide Bar.
+// BuildSlateOS Native v0.9.5 Home Shell + Quick Guide Bar.
 // Visually matched 1:1 to the reference screenshots (v0.5.8__1__ / v0.5.8__2__):
 // - Auto-revealing clean pill TopBar with clock, date, gamepad, audio, gear & power
 // - Optional top-center live telemetry pill (only when enabled in user config)
@@ -690,6 +690,33 @@ Window {
                     onTestOverlayRequested: bridge.launchTestOverlay()
                     onFocusTopBarRequested: win.closeDiagnostics()
                 }
+            }
+        }
+
+        // Subtle bottom-right shell indicator so it's always obvious you're on the Native Shell
+        Rectangle {
+            id: shellModeBadge
+            visible: !win.diagnosticsOpen
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: 22
+            anchors.bottomMargin: 18
+            z: 18
+            implicitWidth: shellModeText.implicitWidth + 18
+            implicitHeight: shellModeText.implicitHeight + 8
+            radius: 8
+            color: Qt.rgba(0.03, 0.05, 0.09, 0.48)
+            border.width: 1
+            border.color: Qt.rgba(1, 1, 1, 0.14)
+
+            Text {
+                id: shellModeText
+                anchors.centerIn: parent
+                text: "Native Shell"
+                color: Qt.rgba(0.88, 0.94, 1.0, 0.72)
+                font.family: Theme.fontMain
+                font.pixelSize: 12
+                font.weight: Font.Medium
             }
         }
     }
