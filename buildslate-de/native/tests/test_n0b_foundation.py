@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.9.1")
+        self.assertEqual(VERSION, "0.9.2")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 
@@ -256,19 +256,40 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
     def test_update_checker_logic(self) -> None:
         from services.updater import check_for_updates
 
-        newer = check_for_updates("0.9.1", fetch_fn=lambda repo, cur: ("0.9.2", ""))
+        newer = check_for_updates("0.9.2", fetch_fn=lambda repo, cur: ("0.9.3", ""))
         self.assertTrue(newer.ok)
         self.assertTrue(newer.update_available)
-        self.assertEqual(newer.latest_version, "0.9.2")
+        self.assertEqual(newer.latest_version, "0.9.3")
 
-        same = check_for_updates("0.9.1", fetch_fn=lambda repo, cur: ("0.9.1", ""))
+        same = check_for_updates("0.9.2", fetch_fn=lambda repo, cur: ("0.9.2", ""))
         self.assertTrue(same.ok)
         self.assertFalse(same.update_available)
 
-        err = check_for_updates("0.9.1", fetch_fn=lambda repo, cur: ("", "offline"))
+        err = check_for_updates("0.9.2", fetch_fn=lambda repo, cur: ("", "offline"))
         self.assertFalse(err.ok)
         self.assertFalse(err.update_available)
         self.assertIn("offline", err.message)
+
+    def test_legacy_to_native_switch_wiring(self) -> None:
+        launcher_src = (REPO_ROOT / "launcher.py").read_text(encoding="utf-8")
+        self.assertIn('if path == "/api/desktop/ui-mode":', launcher_src)
+        self.assertIn("def _desktop_ui_mode_info():", launcher_src)
+        self.assertIn("def _desktop_set_ui_mode(req_body=None):", launcher_src)
+        self.assertIn('os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)', launcher_src)
+        self.assertIn('a != "--legacy"', launcher_src)
+
+        desktop_js = (REPO_ROOT / "js" / "desktop.js").read_text(encoding="utf-8")
+        self.assertIn("async function getUiMode()", desktop_js)
+        self.assertIn("async function switchUiMode(", desktop_js)
+        self.assertIn('apiPost("/api/desktop/ui-mode"', desktop_js)
+
+        app_js = (REPO_ROOT / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('label: "Switch to New Native Version"', app_js)
+        self.assertIn('window.DesktopShell.switchUiMode("native", true)', app_js)
+        self.assertIn("#guide-switch-native-btn", app_js)
+
+        index_html = (REPO_ROOT / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="guide-switch-native-btn"', index_html)
 
     def test_release_workflow_and_scripts_bundle_native_deps(self) -> None:
         repo_root = REPO_ROOT.parent

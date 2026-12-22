@@ -7,7 +7,7 @@ NATIVE_DIR="$(cd "$HERE/.." && pwd)"
 REPO_ROOT="$(cd "$NATIVE_DIR/.." && pwd)"
 
 APP_VER="$(sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' "$NATIVE_DIR/version.py" | head -n 1)"
-APP_VER="${APP_VER:-0.9.1}"
+APP_VER="${APP_VER:-0.9.2}"
 
 chmod +x \
   "$NATIVE_DIR/ui/shell/main.py" \

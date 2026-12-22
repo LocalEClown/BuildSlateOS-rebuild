@@ -35,6 +35,7 @@
     updateStatus: null,
     updatePollTimer: null,
     rollbackBusy: false,
+    uiModeBusy: false,
     bootAcked: false,
     configBackups: null,
     selectedBackupId: "",
@@ -589,6 +590,43 @@
       state.rollbackBusy = false;
       await refreshSession();
     }
+  }
+
+  async function getUiMode() {
+    return apiGet("/api/desktop/ui-mode");
+  }
+
+  async function switchUiMode(mode, restart = true) {
+    const cleanMode = String(mode || "").trim().toLowerCase() === "legacy" ? "legacy" : "native";
+    if (state.uiModeBusy) return { ok: false, error: "Switch already in progress." };
+    state.uiModeBusy = true;
+    notifyUpdateChange();
+    state.hooks.toast(
+      cleanMode === "native"
+        ? "Switching to the new native BuildSlateOS shell…"
+        : "Switching to the old web shell…"
+    );
+    const r = await apiPost("/api/desktop/ui-mode", {
+      mode: cleanMode,
+      restart: Boolean(restart),
+    });
+    if (!r.ok) {
+      state.uiModeBusy = false;
+      notifyUpdateChange();
+      const errMsg = (r.data && r.data.error) || "Could not switch shell mode.";
+      state.hooks.toast(errMsg);
+      return { ok: false, error: errMsg };
+    }
+    state.hooks.toast(
+      (r.data && r.data.message)
+      || (cleanMode === "native" ? "Opening the new native shell…" : "Opening the old web shell…")
+    );
+    if (!(r.data && r.data.restarting)) {
+      state.uiModeBusy = false;
+      notifyUpdateChange();
+      await refreshSession();
+    }
+    return { ok: true, data: r.data };
   }
 
   /* ---------- Unified Settings Folder & Rotating Backups ---------- */
@@ -2804,6 +2842,8 @@
     getRollbackInfo,
     getRollbackCardUiState,
     runRollback,
+    getUiMode,
+    switchUiMode,
     getBackupCardUiState,
     getBackupOptions,
     getSelectedBackup,

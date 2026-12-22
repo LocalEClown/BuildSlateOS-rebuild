@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -8703,7 +8703,11 @@ def _perform_power_action(action, target_session="plasma"):
                 entry_py = os.path.abspath(os.path.join(APP_DIR, "launcher.py"))
                 if not os.path.isfile(entry_py):
                     entry_py = os.path.abspath(sys.argv[0])
-                relaunch_argv = [sys.executable, entry_py] + list(sys.argv[1:])
+                extra_args = list(sys.argv[1:])
+                if _get_ui_mode() == "native":
+                    extra_args = [a for a in extra_args if a != "--legacy"]
+                    os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)
+                relaunch_argv = [sys.executable, entry_py] + extra_args
                 try:
                     os.execv(sys.executable, relaunch_argv)
                 except Exception:
@@ -17100,6 +17104,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "version": VERSION, "pid": os.getpid()})
         if path == "/api/desktop/rollback/status":
             return self._json(200, {"ok": True, **_resolve_install_info()})
+        if path == "/api/desktop/ui-mode":
+            return self._json(200, _desktop_ui_mode_info())
         if path == "/api/desktop/session":
             return self._json(200, _desktop_session_info())
         if path == "/api/desktop/update/config":
@@ -17722,6 +17728,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "version": VERSION})
         if path == "/api/desktop/rollback":
             code, payload = _desktop_apply_rollback(req)
+            return self._json(code, payload)
+        if path == "/api/desktop/ui-mode":
+            code, payload = _desktop_set_ui_mode(req)
             return self._json(code, payload)
         if path == "/api/desktop/displays":
             return self._json(200, _desktop_apply_display(req))
@@ -20020,6 +20029,62 @@ def _native_qt_ready():
         "/usr/lib/aarch64-linux-gnu/libLayerShellQtInterface.so",
     )
     return has_pyside and any(os.path.exists(p) for p in ls_paths)
+
+
+def _desktop_ui_mode_info():
+    native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
+    native_exists = os.path.isfile(native_entry)
+    try:
+        import importlib.util
+        pyside_ok = importlib.util.find_spec("PySide6") is not None
+    except Exception:
+        pyside_ok = False
+    return {
+        "ok": True,
+        "mode": _get_ui_mode(),
+        "nativeEntryExists": native_exists,
+        "pysideAvailable": pyside_ok,
+        "nativeReady": _native_qt_ready(),
+        "canSwitchToNative": native_exists and pyside_ok,
+        "version": VERSION,
+    }
+
+
+def _desktop_set_ui_mode(req_body=None):
+    req = req_body if isinstance(req_body, dict) else {}
+    raw_mode = str(req.get("mode") or "").strip().lower()
+    if raw_mode not in ("native", "legacy"):
+        return 400, {"ok": False, "error": "mode must be 'native' or 'legacy'"}
+    info = _desktop_ui_mode_info()
+    if raw_mode == "native":
+        if not info["nativeEntryExists"]:
+            return 400, {"ok": False, "error": "The new native shell files are not present in this install yet."}
+        if not info["pysideAvailable"]:
+            return 400, {
+                "ok": False,
+                "error": "PySide6 is not installed on this PC yet. Run System Update to install it automatically.",
+            }
+    _set_ui_mode(raw_mode)
+    if raw_mode == "native":
+        os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)
+    want_restart = bool(req.get("restart", False))
+    msg = (
+        "Switching to the new BuildSlateOS native shell…"
+        if raw_mode == "native"
+        else "Switching to the legacy web shell (v0.7.41 UI)…"
+    )
+    if want_restart and not DRY_LAUNCH:
+        def _delayed_switch_restart():
+            time.sleep(0.8)
+            _perform_power_action("restart")
+        threading.Thread(target=_delayed_switch_restart, daemon=True, name="ui-mode-restart").start()
+    return 200, {
+        "ok": True,
+        "mode": raw_mode,
+        "restarting": bool(want_restart and not DRY_LAUNCH),
+        "message": msg if want_restart else ("Saved UI mode: %s" % raw_mode),
+        "version": VERSION,
+    }
 
 
 def _try_launch_native_shell(session_mode=False, backend_url="", session_token=""):

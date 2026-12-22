@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.1).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.2).
 
 Connects directly to the existing v0.7.41 launcher.py loopback HTTP backend
 (via BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real

@@ -7766,6 +7766,19 @@
     },
     {
       group: "desktop",
+      label: "Switch to New Native Version",
+      desc: "Return to the new native BuildSlateOS Qt6/QML home shell and Quick Guide bar",
+      action: true,
+      getActionVariant: () => "ready",
+      getActionLabel: () => "Switch to Native Shell",
+      run: () => {
+        if (window.DesktopShell && typeof window.DesktopShell.switchUiMode === "function") {
+          window.DesktopShell.switchUiMode("native", true);
+        }
+      },
+    },
+    {
+      group: "desktop",
       label: "Settings Folder & Backups",
       desc: "All settings live in ~/.config/buildslate-de/ with rotating automatic backups before saves",
       getDesc: () => getSettingsBackupUi().statusDesc,
@@ -17784,6 +17797,10 @@
       const u = getSettingsUpdateUi();
       if (u.disabled) return;
       window.DesktopShell.checkUpdates();
+    });
+    $("#guide-switch-native-btn")?.addEventListener("click", () => {
+      if (!window.DesktopShell || typeof window.DesktopShell.switchUiMode !== "function") return;
+      window.DesktopShell.switchUiMode("native", true);
     });
     $("#guide-back-btn")?.addEventListener("click", () => setGuideSubView("main"));
     $("#guide-tasks-refresh-btn")?.addEventListener("click", () => refreshGuideTasks().then(() => updateGuideFocusRing()));

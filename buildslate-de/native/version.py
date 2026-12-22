@@ -1,5 +1,5 @@
 """BuildSlateOS Native version metadata."""
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 PHASE = "N0-B"
 LEGACY_BASELINE_VERSION = "0.7.41"
