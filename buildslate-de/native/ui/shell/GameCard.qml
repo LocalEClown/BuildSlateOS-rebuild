@@ -2,10 +2,13 @@ import QtQuick
 import tokens 1.0
 
 // Exact 1:1 port of .tile, .tile.focus, .badge, .star, .tile-playtime in styles.css
+// Centered hero focus: focused card is bigger (Theme.focusScale) with soft multi-ring cyan/purple glow;
+// unfocused neighbor cards are smaller and noticeably dimmer so the centered card pops dramatically.
 Item {
     id: card
     property var itemData: ({})
     property bool focused: false
+    property int distanceFromFocus: 0
     property real uiScale: 1.0
     property real xShift: 0.0
 
@@ -15,13 +18,26 @@ Item {
     readonly property int cardH: Math.round(Theme.cardHeight * uiScale)
     readonly property int cardW: Math.round(cardH * 2 / 3)
     readonly property int cornerR: Math.round(Theme.cardRadius * uiScale)
-    readonly property int borderW: Math.max(1, Math.round(Theme.focusBorderWidth * uiScale))
-    readonly property int glowSpread: Math.round(Theme.focusGlow * uiScale)
-    readonly property int playtimeAreaH: Theme.playtimeOnCards ? Math.round(32 * uiScale) : 0
+    readonly property int borderW: Math.max(2, Math.round(Theme.focusBorderWidth * uiScale))
+    readonly property int glowSpread: Math.max(18, Math.round(Theme.focusGlow * uiScale))
+    readonly property int playtimeAreaH: Theme.playtimeOnCards ? Math.round(34 * uiScale) : 0
+
+    // Distance-aware subtle scale & opacity taper so centered focused card dominates cleanly
+    readonly property real targetScale: {
+        if (card.focused) return Math.max(1.12, Theme.focusScale)
+        if (Math.abs(card.distanceFromFocus) <= 1) return 0.88
+        return 0.83
+    }
+    readonly property real targetOpacity: {
+        if (card.focused) return 1.0
+        var baseDim = Math.max(0.32, Math.min(0.62, Theme.unfocusedDim * 0.84))
+        if (Math.abs(card.distanceFromFocus) >= 2) return Math.max(0.28, baseDim * 0.78)
+        return baseDim
+    }
 
     width: cardW
     height: cardH + playtimeAreaH
-    z: focused ? 20 : 1
+    z: focused ? 25 : Math.max(1, 12 - Math.abs(distanceFromFocus))
 
     Item {
         id: visualBox
@@ -29,42 +45,56 @@ Item {
         height: card.cardH
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
-        scale: card.focused ? Theme.focusScale : 0.95
-        opacity: card.focused ? 1.0 : Theme.unfocusedDim
+        scale: card.targetScale
+        opacity: card.targetOpacity
 
         transform: Translate {
             x: card.xShift
             Behavior on x { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
         }
 
-        Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-        Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 230; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 210; easing.type: Easing.OutCubic } }
 
-        // Soft outer cyan-purple glow halo (matches --focus-glow + box-shadow on .tile.focus)
+        // Multi-layer feathered cyan-to-purple outer glow halo (exact visual match to CSS box-shadow)
         Rectangle {
             visible: card.focused && card.glowSpread > 0
             anchors.fill: parent
-            anchors.margins: -Math.round(card.glowSpread * 0.56)
-            radius: card.cornerR + Math.round(card.glowSpread * 0.42)
+            anchors.margins: -Math.round(card.glowSpread * 0.92)
+            radius: card.cornerR + Math.round(card.glowSpread * 0.72)
+            color: Theme.withAlpha(Theme.accent2, 0.08)
+        }
+        Rectangle {
+            visible: card.focused && card.glowSpread > 0
+            anchors.fill: parent
+            anchors.margins: -Math.round(card.glowSpread * 0.62)
+            radius: card.cornerR + Math.round(card.glowSpread * 0.48)
             color: Theme.withAlpha(Theme.cardGlowColor, 0.14)
         }
         Rectangle {
             visible: card.focused && card.glowSpread > 0
             anchors.fill: parent
-            anchors.margins: -Math.round(card.glowSpread * 0.30)
-            radius: card.cornerR + Math.round(card.glowSpread * 0.24)
-            color: Theme.withAlpha(Theme.cardGlowColor, 0.24)
+            anchors.margins: -Math.round(card.glowSpread * 0.34)
+            radius: card.cornerR + Math.round(card.glowSpread * 0.28)
+            color: Theme.withAlpha(Theme.focusBorderColor, 0.22)
         }
-        // Deep bottom drop shadow (0 20px 36px rgba(0,0,0,0.55))
+        Rectangle {
+            visible: card.focused && card.glowSpread > 0
+            anchors.fill: parent
+            anchors.margins: -Math.round(card.glowSpread * 0.16)
+            radius: card.cornerR + Math.round(card.glowSpread * 0.14)
+            color: Theme.withAlpha(Theme.focusBorderColor, 0.30)
+        }
+        // Deep bottom drop shadow (0 20px 36px rgba(0,0,0,0.58))
         Rectangle {
             visible: card.focused
             anchors.fill: parent
-            anchors.topMargin: Math.round(14 * card.uiScale)
-            anchors.bottomMargin: -Math.round(18 * card.uiScale)
-            anchors.leftMargin: -Math.round(4 * card.uiScale)
-            anchors.rightMargin: -Math.round(4 * card.uiScale)
-            radius: card.cornerR + Math.round(6 * card.uiScale)
-            color: Qt.rgba(0, 0, 0, 0.42)
+            anchors.topMargin: Math.round(16 * card.uiScale)
+            anchors.bottomMargin: -Math.round(22 * card.uiScale)
+            anchors.leftMargin: -Math.round(6 * card.uiScale)
+            anchors.rightMargin: -Math.round(6 * card.uiScale)
+            radius: card.cornerR + Math.round(8 * card.uiScale)
+            color: Qt.rgba(0, 0, 0, 0.48)
         }
 
         // Card art frame (antialiased rounded art via image://art/round/<r>/... -> ZERO square bleed!)
@@ -124,6 +154,15 @@ Item {
                 smooth: true
                 mipmap: true
                 cache: true
+            }
+
+            // Subtle dark veil on unfocused cards so the focused center card stands out sharply
+            Rectangle {
+                anchors.fill: parent
+                radius: card.cornerR
+                color: Theme.isLight ? Qt.rgba(15/255, 23/255, 42/255, 0.14) : Qt.rgba(4/255, 6/255, 14/255, 0.34)
+                opacity: card.focused ? 0.0 : 1.0
+                Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
             }
 
             // Running indicator pill (bottom-center inside frame when active)
@@ -214,17 +253,17 @@ Item {
     Text {
         visible: Theme.playtimeOnCards && String(card.itemData.playtimeShort || "").length > 0
         anchors.top: visualBox.bottom
-        anchors.topMargin: Math.round((card.focused ? 24 : 11) * card.uiScale)
+        anchors.topMargin: Math.round((card.focused ? 28 : 8) * card.uiScale)
         anchors.horizontalCenter: parent.horizontalCenter
         width: card.cardW + Math.round(24 * card.uiScale)
         horizontalAlignment: Text.AlignHCenter
         text: String(card.itemData.playtimeShort || "")
         color: card.focused
-               ? (Theme.isLight ? Qt.rgba(15/255, 23/255, 42/255, 0.90) : Qt.rgba(226/255, 232/255, 240/255, 0.88))
-               : (Theme.isLight ? Qt.rgba(51/255, 65/255, 85/255, 0.72) : Qt.rgba(203/255, 213/255, 225/255, 0.72))
+               ? (Theme.isLight ? Qt.rgba(15/255, 23/255, 42/255, 0.92) : Qt.rgba(226/255, 232/255, 240/255, 0.92))
+               : (Theme.isLight ? Qt.rgba(51/255, 65/255, 85/255, 0.56) : Qt.rgba(203/255, 213/255, 225/255, 0.54))
         font.family: Theme.fontFamily
         font.pixelSize: Math.round(13 * card.uiScale)
-        font.weight: Font.DemiBold
+        font.weight: card.focused ? Font.Bold : Font.DemiBold
         elide: Text.ElideRight
 
         Behavior on anchors.topMargin { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }

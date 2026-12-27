@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.9.9")
+        self.assertEqual(VERSION, "0.9.10")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 
@@ -256,16 +256,16 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
     def test_update_checker_logic(self) -> None:
         from services.updater import check_for_updates
 
-        newer = check_for_updates("0.9.9", fetch_fn=lambda repo, cur: ("0.9.10", ""))
+        newer = check_for_updates("0.9.10", fetch_fn=lambda repo, cur: ("0.9.11", ""))
         self.assertTrue(newer.ok)
         self.assertTrue(newer.update_available)
-        self.assertEqual(newer.latest_version, "0.9.10")
+        self.assertEqual(newer.latest_version, "0.9.11")
 
-        same = check_for_updates("0.9.9", fetch_fn=lambda repo, cur: ("0.9.9", ""))
+        same = check_for_updates("0.9.10", fetch_fn=lambda repo, cur: ("0.9.10", ""))
         self.assertTrue(same.ok)
         self.assertFalse(same.update_available)
 
-        err = check_for_updates("0.9.9", fetch_fn=lambda repo, cur: ("", "offline"))
+        err = check_for_updates("0.9.10", fetch_fn=lambda repo, cur: ("", "offline"))
         self.assertFalse(err.ok)
         self.assertFalse(err.update_available)
         self.assertIn("offline", err.message)
@@ -333,14 +333,14 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
         self.assertIn('s_native = os.path.join(src_dir, "native")', launcher_src)
 
         main_qml = (NATIVE_ROOT / "ui" / "shell" / "Main.qml").read_text(encoding="utf-8")
-        self.assertIn("Switch Back to Old Version", main_qml)
+        self.assertIn("onSwitchToLegacyRequested:", main_qml)
         self.assertIn("bridge.checkOrInstallUpdate()", main_qml)
         self.assertIn("bridge.switchToLegacy()", main_qml)
         self.assertIn("TopBar {", main_qml)
         self.assertIn("DockBar {", main_qml)
         self.assertIn("GuideBar {", main_qml)
         self.assertIn("GameCard {", main_qml)
-        self.assertIn("ApplyRange", main_qml)
+        self.assertIn("StrictlyEnforceRange", main_qml)
         self.assertTrue((NATIVE_ROOT / "ui" / "shell" / "VectorIcon.qml").is_file())
         topbar_qml = (NATIVE_ROOT / "ui" / "shell" / "TopBar.qml").read_text(encoding="utf-8")
         self.assertIn("VectorIcon {", topbar_qml)

@@ -505,6 +505,7 @@ def enrich_item_for_qml(
     tokens = extract_ui_tokens(cfg)
     card_radius = int(tokens["cardRadius"])
     favs = {str(x) for x in (cfg.get("favs") or []) if x}
+    pinned_ids = {str(x) for x in (cfg.get("dockPinnedIds") or []) if x}
     iid = str(item.get("id") or "")
     title = str(item.get("title") or iid or "Untitled")
     itype = _type_lower(item)
@@ -517,13 +518,17 @@ def enrich_item_for_qml(
     hero_url = resolve_art_url(item.get("hero"), use_art_provider) or grid_url
     logo_url = resolve_art_url(item.get("logo"), use_art_provider)
     desc = str(item.get("description") or "").strip()
+    genres = item.get("genres") if isinstance(item.get("genres"), list) else []
     return {
         "id": iid,
         "title": title,
         "type": itype,
         "source": src,
+        "runner": str(item.get("runner") or ""),
+        "appid": int(item.get("appid") or 0) if str(item.get("appid") or "").isdigit() else 0,
         "installed": item.get("installed", True) is not False,
         "favorite": iid in favs,
+        "pinned": iid in pinned_ids,
         "running": bool(running_ids and iid in running_ids),
         "color": compute_accent_color(item),
         "initial": item_initial(title),
@@ -531,6 +536,13 @@ def enrich_item_for_qml(
         "playtimeShort": format_card_playtime(item.get("playtimeMinutes")),
         "playtimeMinutes": int(item.get("playtimeMinutes") or 0),
         "description": desc,
+        "genres": genres,
+        "developer": str(item.get("developer") or ""),
+        "releaseDate": str(item.get("releaseDate") or ""),
+        "playersNow": int(item.get("playersNow") or 0),
+        "hltbMain": str(item.get("hltbMain") or ""),
+        "hltbExtra": str(item.get("hltbExtra") or ""),
+        "hltbComp": str(item.get("hltbComp") or ""),
         "gridUrl": grid_url,
         "gridRoundedUrl": grid_rounded_url,
         "dockCircleUrl": dock_circle_url,
@@ -806,6 +818,84 @@ class BackendClient:
         merged_ui = deep_merge_dict(existing_ui, patch)
         ok_post, _, _ = self._request_json("POST", "/api/config", {"ui": merged_ui}, timeout=5.0)
         return ok_post
+
+    def fetch_game_info(self, item_id: str, title: str = "", appid: int = 0) -> Dict[str, Any]:
+        if not self.configured or not item_id:
+            return {}
+        params = {"id": str(item_id)}
+        if title:
+            params["title"] = str(title)
+        if appid and int(appid) > 0:
+            params["appid"] = str(int(appid))
+        qs = urllib.parse.urlencode(params)
+        ok, _, data = self._request_json("GET", f"/api/game-info?{qs}", timeout=8.0)
+        if not ok or not isinstance(data, dict):
+            return {}
+        info = data.get("info") if isinstance(data.get("info"), dict) else data
+        hltb = info.get("hltb") if isinstance(info.get("hltb"), dict) else {}
+        def _fmt_hltb(v: Any) -> str:
+            try:
+                f = float(v)
+                if f > 0:
+                    return f"{int(round(f))} h"
+            except (TypeError, ValueError):
+                pass
+            s = str(v or "").strip()
+            return s
+        return {
+            "description": str(info.get("description") or "").strip(),
+            "genres": info.get("genres") if isinstance(info.get("genres"), list) else [],
+            "developer": str(info.get("developer") or info.get("developers") or "").strip(),
+            "releaseDate": str(info.get("releaseDate") or info.get("release_date") or "").strip(),
+            "playersNow": int(info.get("playersNow") or info.get("currentPlayers") or 0),
+            "hltbMain": _fmt_hltb(info.get("hltbMain") or hltb.get("main")),
+            "hltbExtra": _fmt_hltb(info.get("hltbExtra") or hltb.get("mainExtra") or hltb.get("extra")),
+            "hltbComp": _fmt_hltb(info.get("hltbComp") or hltb.get("completionist") or hltb.get("comp")),
+        }
+
+    def uninstall_item(self, item: Dict[str, Any]) -> Tuple[bool, str]:
+        if not self.configured or not isinstance(item, dict) or not item.get("id"):
+            return False, "Backend unavailable."
+        body = {
+            "id": str(item.get("id") or ""),
+            "title": str(item.get("title") or ""),
+            "appid": int(item.get("appid") or 0),
+            "runner": str(item.get("runner") or ""),
+            "source": str(item.get("source") or ""),
+            "path": str(item.get("path") or item.get("execPath") or ""),
+            "deleteSavesAndProton": False,
+        }
+        ok, _, data = self._request_json("POST", "/api/storefronts/uninstall", body, timeout=15.0)
+        msg = str(data.get("message") or data.get("error") or "")
+        return bool(ok and data.get("ok", ok)), msg
+
+    def list_backups(self) -> List[Dict[str, Any]]:
+        if not self.configured:
+            return []
+        ok, _, data = self._request_json("GET", "/api/config/backups", timeout=4.0)
+        bks = data.get("backups") if ok and isinstance(data, dict) else None
+        return [b for b in bks if isinstance(b, dict)] if isinstance(bks, list) else []
+
+    def create_backup(self) -> Tuple[bool, str]:
+        if not self.configured:
+            return False, "Backend unavailable."
+        ok, _, data = self._request_json("POST", "/api/config/backups/create", {}, timeout=6.0)
+        return bool(ok and data.get("ok", ok)), str(data.get("message") or data.get("error") or "")
+
+    def restore_latest_backup(self) -> Tuple[bool, str]:
+        bks = self.list_backups()
+        if not bks:
+            return False, "No settings backups saved yet."
+        latest_id = str(bks[0].get("id") or "")
+        if not latest_id:
+            return False, "Invalid backup entry."
+        ok, _, data = self._request_json(
+            "POST",
+            "/api/config/backups/restore",
+            {"confirmed": True, "backupId": latest_id},
+            timeout=6.0,
+        )
+        return bool(ok and data.get("ok", ok)), str(data.get("message") or data.get("error") or "")
 
     def fetch_art_bytes(self, provider_id: str) -> bytes:
         """Fetch /art/*, /api/local-file, or approved local image file bytes."""

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.9).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.10).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -42,6 +42,7 @@ from services.library_client import (
     parse_art_provider_request,
 )
 from services.self_check import run_self_check, summarize_results, to_dict_list
+from services.sound_engine import SoundEngine, extract_audio_config
 from services.ui_mode import EXIT_SWITCH_TO_LEGACY, MODE_LEGACY, write_ui_mode
 from services.updater import check_for_updates, find_updater_script
 from services.watchdog import clear_pending_update, read_pending_update
@@ -98,6 +99,7 @@ def main() -> int:
     app.setApplicationVersion(VERSION)
 
     client = BackendClient()
+    sound_engine = SoundEngine()
 
     class ArtImageProvider(QQuickImageProvider):
         """Fetches & antialiased-masks artwork (circle dock icons, rounded 2:3 cards, raw heroes/logos)."""
@@ -210,6 +212,10 @@ def main() -> int:
         statusChanged = Signal()
         alertsChanged = Signal()
         updateStateChanged = Signal()
+        detailsInfoChanged = Signal()
+        audioConfigChanged = Signal()
+        backupCountChanged = Signal()
+        launchOverlayChanged = Signal()
         guideToggleRequested = Signal()
         guideStateSyncRequested = Signal(bool, bool)
         inputAction = Signal(str)
@@ -220,6 +226,9 @@ def main() -> int:
         _launchStatusFromThread = Signal(dict, list)
         _telemetryFromThread = Signal(bool, str, bool, dict)
         _updateStateFromThread = Signal(bool, bool, str, str)
+        _detailsInfoFromThread = Signal(dict)
+        _backupCountFromThread = Signal(int)
+        _launchOverlayFromThread = Signal(bool, str)
         _padActionFromThread = Signal(str)
         _guideSyncFromThread = Signal(bool, bool)
 
@@ -231,6 +240,9 @@ def main() -> int:
             self._launchStatusFromThread.connect(self._apply_launch_status)
             self._telemetryFromThread.connect(self._apply_telemetry)
             self._updateStateFromThread.connect(self._apply_update_state)
+            self._detailsInfoFromThread.connect(self._apply_details_info)
+            self._backupCountFromThread.connect(self._apply_backup_count)
+            self._launchOverlayFromThread.connect(self._apply_launch_overlay)
             self._padActionFromThread.connect(self.inputAction.emit)
             self._guideSyncFromThread.connect(self._emit_guide_sync)
 
@@ -257,12 +269,23 @@ def main() -> int:
             # Live quick status & real telemetry
             self._volume = 100
             self._muted = False
+            self._mic_muted = False
             self._wifi_available = False
             self._wifi_enabled = False
             self._bt_available = False
             self._bt_enabled = False
             self._game_mode_enabled = False
+            self._night_light_enabled = False
+            self._stay_awake_enabled = False
+            self._airplane_enabled = False
+            self._dnd_enabled = False
             self._fps_hud_enabled = False
+            self._audio_config: Dict[str, Any] = extract_audio_config({})
+            self._details_info: Dict[str, Any] = {}
+            self._backup_count = 0
+            self._launch_overlay_open = False
+            self._launch_overlay_item: Dict[str, Any] = {}
+            self._launch_overlay_status = "Launching…"
             self._performance_pill_text = ""
             self._perf_metrics: Dict[str, Any] = {
                 "fps": "--",
@@ -466,6 +489,66 @@ def main() -> int:
         def updateButtonLabel(self) -> str:
             return self._update_button_label
 
+        @Property("QVariantMap", notify=audioConfigChanged)
+        def audioConfig(self) -> Dict[str, Any]:
+            return self._audio_config
+
+        @Property(bool, notify=audioConfigChanged)
+        def musicEnabled(self) -> bool:
+            return bool(self._audio_config.get("enableMusic", True))
+
+        @Property(int, notify=audioConfigChanged)
+        def musicVolume(self) -> int:
+            return int(round(float(self._audio_config.get("musicVolume", 0.35)) * 100))
+
+        @Property(int, notify=audioConfigChanged)
+        def sfxVolume(self) -> int:
+            return int(round(float(self._audio_config.get("sfxVolume", 0.55)) * 100))
+
+        @Property(str, notify=audioConfigChanged)
+        def splashStyle(self) -> str:
+            return str(self._audio_config.get("splashStyle") or "bloom")
+
+        @Property(bool, notify=quickStatusChanged)
+        def micMuted(self) -> bool:
+            return self._mic_muted
+
+        @Property(bool, notify=quickStatusChanged)
+        def nightLightEnabled(self) -> bool:
+            return self._night_light_enabled
+
+        @Property(bool, notify=quickStatusChanged)
+        def stayAwakeEnabled(self) -> bool:
+            return self._stay_awake_enabled
+
+        @Property(bool, notify=quickStatusChanged)
+        def airplaneEnabled(self) -> bool:
+            return self._airplane_enabled
+
+        @Property(bool, notify=quickStatusChanged)
+        def dndEnabled(self) -> bool:
+            return self._dnd_enabled
+
+        @Property("QVariantMap", notify=detailsInfoChanged)
+        def detailsInfo(self) -> Dict[str, Any]:
+            return self._details_info
+
+        @Property(int, notify=backupCountChanged)
+        def backupCount(self) -> int:
+            return self._backup_count
+
+        @Property(bool, notify=launchOverlayChanged)
+        def launchOverlayOpen(self) -> bool:
+            return self._launch_overlay_open
+
+        @Property("QVariantMap", notify=launchOverlayChanged)
+        def launchOverlayItem(self) -> Dict[str, Any]:
+            return self._launch_overlay_item
+
+        @Property(str, notify=launchOverlayChanged)
+        def launchOverlayStatus(self) -> str:
+            return self._launch_overlay_status
+
         # ---------------- Internal Helpers ----------------
         def _record_alert(self, msg: str) -> None:
             clean = str(msg or "").strip()
@@ -507,9 +590,25 @@ def main() -> int:
             self._guide_side = str(self._ui_tokens["guideSide"])
             self._guide_width = int(self._ui_tokens["guideWidth"])
             self._fps_hud_enabled = bool(self._ui_tokens["perfHudEnabled"])
+            self._audio_config = sound_engine.update_config(self._ui_cfg)
             self.themeChanged.emit()
+            self.audioConfigChanged.emit()
             self.telemetryChanged.emit()
             self._update_clock()
+
+        def _apply_details_info(self, info: Dict[str, Any]) -> None:
+            self._details_info = dict(info) if isinstance(info, dict) else {}
+            self.detailsInfoChanged.emit()
+
+        def _apply_backup_count(self, count: int) -> None:
+            self._backup_count = max(0, int(count))
+            self.backupCountChanged.emit()
+
+        def _apply_launch_overlay(self, is_open: bool, status_text: str) -> None:
+            self._launch_overlay_open = bool(is_open)
+            if status_text:
+                self._launch_overlay_status = str(status_text)
+            self.launchOverlayChanged.emit()
 
         def _rebuild_views(self) -> None:
             prev_tab_id = ""
@@ -551,6 +650,12 @@ def main() -> int:
                 self._sync_ui_tokens()
             self._rebuild_views()
             self.libraryChanged.emit()
+            if client.configured:
+                threading.Thread(
+                    target=lambda: self._backupCountFromThread.emit(len(client.list_backups())),
+                    daemon=True,
+                    name="native-backups-count",
+                ).start()
 
         def _apply_quick_status(self, st: Dict[str, Any]) -> None:
             if not isinstance(st, dict) or st.get("ok") is False:
@@ -562,16 +667,26 @@ def main() -> int:
                     pass
             if "muted" in st:
                 self._muted = bool(st.get("muted"))
+            if "micMuted" in st:
+                self._mic_muted = bool(st.get("micMuted"))
             if "wifiAvailable" in st:
                 self._wifi_available = bool(st.get("wifiAvailable"))
-            if "wifiEnabled" in st:
-                self._wifi_enabled = bool(st.get("wifiEnabled"))
+            if "wifiEnabled" in st or "wifiOn" in st:
+                self._wifi_enabled = bool(st.get("wifiOn", st.get("wifiEnabled")))
             if "bluetoothAvailable" in st:
                 self._bt_available = bool(st.get("bluetoothAvailable"))
-            if "bluetoothEnabled" in st:
-                self._bt_enabled = bool(st.get("bluetoothEnabled"))
-            if "gameModeEnabled" in st:
-                self._game_mode_enabled = bool(st.get("gameModeEnabled"))
+            if "bluetoothEnabled" in st or "bluetoothOn" in st:
+                self._bt_enabled = bool(st.get("bluetoothOn", st.get("bluetoothEnabled")))
+            if "gameModeEnabled" in st or "gameModeOn" in st:
+                self._game_mode_enabled = bool(st.get("gameModeOn", st.get("gameModeEnabled")))
+            if "nightLightEnabled" in st or "nightLightOn" in st:
+                self._night_light_enabled = bool(st.get("nightLightOn", st.get("nightLightEnabled")))
+            if "stayAwakeEnabled" in st or "stayAwakeOn" in st:
+                self._stay_awake_enabled = bool(st.get("stayAwakeOn", st.get("stayAwakeEnabled")))
+            if "airplaneModeEnabled" in st or "airplaneOn" in st:
+                self._airplane_enabled = bool(st.get("airplaneOn", st.get("airplaneModeEnabled")))
+            if "dndEnabled" in st or "dndOn" in st:
+                self._dnd_enabled = bool(st.get("dndOn", st.get("dndEnabled")))
             if "fpsHudEnabled" in st:
                 self._fps_hud_enabled = bool(st.get("fpsHudEnabled"))
                 self.telemetryChanged.emit()
@@ -768,6 +883,57 @@ def main() -> int:
                 self.visibleItemsChanged.emit()
 
         @Slot(str)
+        def playSfx(self, kind: str) -> None:
+            sound_engine.play_sfx(kind)
+
+        @Slot(str)
+        def previewSfxPreset(self, preset: str) -> None:
+            sound_engine.play_sfx("confirm", force_preset=preset)
+
+        @Slot(str)
+        def playSplashSound(self, preset: str = "") -> None:
+            sound_engine.play_splash(force_preset=preset)
+
+        @Slot(str)
+        def fetchGameDetails(self, item_id: str) -> None:
+            iid = str(item_id or "").strip()
+            self._details_info = {}
+            self.detailsInfoChanged.emit()
+            if not iid or not client.configured:
+                return
+            title = ""
+            appid = 0
+            for it in self._raw_items:
+                if str(it.get("id") or "") == iid:
+                    title = str(it.get("title") or "")
+                    try:
+                        appid = int(it.get("appid") or 0)
+                    except (TypeError, ValueError):
+                        appid = 0
+                    break
+
+            def _worker() -> None:
+                info = client.fetch_game_info(iid, title=title, appid=appid)
+                if info:
+                    self._detailsInfoFromThread.emit(info)
+
+            threading.Thread(target=_worker, daemon=True, name="native-game-info").start()
+
+        @Slot()
+        def dismissLaunchOverlay(self) -> None:
+            self._launch_overlay_open = False
+            self.launchOverlayChanged.emit()
+
+        @Slot()
+        def forceStopLaunched(self) -> None:
+            iid = str(self._launch_overlay_item.get("id") or "")
+            title = str(self._launch_overlay_item.get("title") or self._running_title or "")
+            self._launch_overlay_open = False
+            self.launchOverlayChanged.emit()
+            if iid or title:
+                self.terminateTask(iid, title, 0)
+
+        @Slot(str)
         def launchItem(self, item_id: str) -> None:
             iid = str(item_id or "").strip()
             if not iid:
@@ -775,16 +941,30 @@ def main() -> int:
             if not client.configured:
                 self._set_status("Backend is not connected yet. Switch back to Web Shell or restart BuildSlateOS.")
                 return
+            found_item: Dict[str, Any] = {"id": iid, "title": "Launching…"}
+            for v in self._visible_items:
+                if str(v.get("id") or "") == iid:
+                    found_item = dict(v)
+                    break
+            self._launch_overlay_item = found_item
+            self._launch_overlay_status = "Launching…"
+            self._launch_overlay_open = True
+            self.launchOverlayChanged.emit()
             self._set_status("Launching…", 2500)
 
             def _worker() -> None:
                 ok, msg = client.launch_item(iid)
                 self._statusFromThread.emit(msg)
                 if ok:
-                    time.sleep(0.8)
+                    self._launchOverlayFromThread.emit(True, msg or "Running…")
+                    time.sleep(1.4)
                     ls = client.fetch_launch_status()
                     tasks = client.fetch_tasks()
                     self._launchStatusFromThread.emit(ls, tasks)
+                    time.sleep(1.8)
+                    self._launchOverlayFromThread.emit(False, "")
+                else:
+                    self._launchOverlayFromThread.emit(False, "")
 
             threading.Thread(target=_worker, daemon=True, name="native-launch-item").start()
 
@@ -809,6 +989,105 @@ def main() -> int:
                     daemon=True,
                     name="native-save-favs",
                 ).start()
+
+        @Slot(str)
+        def togglePinToDock(self, item_id: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid:
+                return
+            pinned = [str(x) for x in (self._ui_cfg.get("dockPinnedIds") or []) if x]
+            if iid in pinned:
+                pinned = [x for x in pinned if x != iid]
+                msg = "Unpinned from Dock."
+            else:
+                pinned.append(iid)
+                msg = "Pinned to Dock."
+            self._ui_cfg["dockPinnedIds"] = pinned
+            self._rebuild_views()
+            self._set_status(msg, 2200)
+            if client.configured:
+                threading.Thread(
+                    target=lambda: client.save_ui_patch({"dockPinnedIds": pinned}),
+                    daemon=True,
+                    name="native-save-pins",
+                ).start()
+
+        @Slot()
+        def toggleMusicEnabled(self) -> None:
+            next_val = not bool(self._audio_config.get("enableMusic", True))
+            self.updateUiSetting("audio.enableMusic", next_val)
+            self._set_status("Theme Music ON" if next_val else "Theme Music OFF", 2000)
+
+        @Slot(int)
+        def setMusicVolume(self, pct: int) -> None:
+            clamped = max(0, min(100, int(pct)))
+            self.updateUiSetting("audio.musicVolume", round(clamped / 100.0, 2))
+
+        @Slot(int)
+        def setSfxVolume(self, pct: int) -> None:
+            clamped = max(0, min(100, int(pct)))
+            self.updateUiSetting("audio.sfxVolume", round(clamped / 100.0, 2))
+
+        @Slot(str)
+        def uninstallItem(self, item_id: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid:
+                return
+            target_item: Dict[str, Any] = {"id": iid}
+            for it in self._raw_items:
+                if str(it.get("id") or "") == iid:
+                    target_item = dict(it)
+                    break
+            self._set_status("Removing item…", 3000)
+
+            def _worker() -> None:
+                ok, msg = client.uninstall_item(target_item)
+                self._statusFromThread.emit(msg or ("Removed item." if ok else "Could not remove item."))
+                if ok:
+                    data = client.fetch_library()
+                    self._libraryFromThread.emit(data)
+
+            threading.Thread(target=_worker, daemon=True, name="native-uninstall-item").start()
+
+        @Slot(str, "QVariant")
+        def runQuickAction(self, action: str, payload: Any = None) -> None:
+            act = str(action or "").strip()
+            if not act:
+                return
+            extra = dict(payload) if isinstance(payload, dict) else {}
+
+            def _worker() -> None:
+                ok, msg, data = client.quick_action(act, extra)
+                merged = dict(data) if isinstance(data, dict) else {}
+                if isinstance(merged.get("status"), dict):
+                    merged.update(merged["status"])
+                self._quickStatusFromThread.emit(merged)
+                if msg:
+                    self._statusFromThread.emit(msg)
+                elif not ok:
+                    self._statusFromThread.emit(f"{act} unavailable on this hardware.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-quick-action").start()
+
+        @Slot()
+        def saveSettingsBackup(self) -> None:
+            def _worker() -> None:
+                ok, msg = client.create_backup()
+                self._backupCountFromThread.emit(len(client.list_backups()))
+                self._statusFromThread.emit(msg or ("Settings backup saved." if ok else "Could not save backup."))
+
+            threading.Thread(target=_worker, daemon=True, name="native-backup-save").start()
+
+        @Slot()
+        def restoreLatestBackup(self) -> None:
+            def _worker() -> None:
+                ok, msg = client.restore_latest_backup()
+                self._statusFromThread.emit(msg or ("Settings restored." if ok else "Could not restore backup."))
+                if ok:
+                    data = client.fetch_library()
+                    self._libraryFromThread.emit(data)
+
+            threading.Thread(target=_worker, daemon=True, name="native-backup-restore").start()
 
         @Slot(str)
         def activateStorefront(self, store_id: str) -> None:

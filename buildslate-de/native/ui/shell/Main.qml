@@ -24,6 +24,7 @@ Window {
     property int dockFocusIndex: 0
 
     // Overlays / Modals
+    property bool splashActive: true
     property bool guideOpen: false
     property bool powerModalOpen: false
     property bool detailsModalOpen: false
@@ -36,6 +37,10 @@ Window {
                                        ? items[focusedCardIndex]
                                        : ({})
     readonly property color currentAccentBg: currentItem.color ? currentItem.color : "#334155"
+
+    function sfx(kind) {
+        if (bridge) bridge.playSfx(kind)
+    }
 
     // Sync live UI tokens from backend config
     function syncTokens() {
@@ -56,12 +61,18 @@ Window {
             settingsModalOpen = false
             diagnosticsOpen = false
             guideBar.focusedIndex = 0
+            sfx("confirm")
+        } else if (guideOpen) {
+            sfx("back")
         }
         guideOpen = next
         if (bridge) bridge.notifyGuideOpen(next)
     }
 
     function toggleGuideFromKeyboard() {
+        if (splashActive) {
+            splashOverlay.skipNow()
+        }
         if (bridge && bridge.backendConnected) {
             bridge.toggleGuideAuthoritative()
         } else {
@@ -78,6 +89,7 @@ Window {
 
     function openDetailsForCurrent() {
         if (!currentItem || !currentItem.id) return
+        sfx("confirm")
         if (String(currentItem.type || "") === "app") {
             bridge.launchItem(String(currentItem.id))
             return
@@ -85,9 +97,11 @@ Window {
         detailsItem = currentItem
         detailsModal.focusedBtn = 0
         detailsModalOpen = true
+        if (bridge) bridge.fetchGameDetails(String(currentItem.id))
     }
 
     function openSettingsModal() {
+        sfx("confirm")
         guideOpen = false
         if (bridge) bridge.notifyGuideOpen(false)
         powerModalOpen = false
@@ -99,6 +113,7 @@ Window {
     }
 
     function openPowerModal() {
+        sfx("confirm")
         guideOpen = false
         if (bridge) bridge.notifyGuideOpen(false)
         detailsModalOpen = false
@@ -141,8 +156,11 @@ Window {
                 win.settingsModalOpen = false
                 win.diagnosticsOpen = false
                 guideBar.focusedIndex = 0
+                win.sfx("confirm")
             } else if (openSettingsFlag) {
                 win.openSettingsModal()
+            } else {
+                win.sfx("back")
             }
         }
 
@@ -166,6 +184,7 @@ Window {
 
     function activateTopBarFocused() {
         var tabCount = bridge ? bridge.tabs.length : 0
+        sfx("confirm")
         if (topBarFocusIndex >= 0 && topBarFocusIndex < tabCount) {
             bridge.selectTab(topBarFocusIndex)
             focusedCardIndex = 0
@@ -180,6 +199,7 @@ Window {
     function activateDockFocused() {
         var pinned = bridge ? bridge.dockItems : []
         var stores = bridge ? bridge.dockStorefronts : []
+        sfx("confirm")
         if (dockFocusIndex < pinned.length) {
             bridge.launchItem(String(pinned[dockFocusIndex].id || ""))
             focusZone = "carousel"
@@ -198,6 +218,18 @@ Window {
 
     function handleAction(act) {
         if (!act) return
+        if (splashActive) {
+            if (act === "confirm" || act === "accept" || act === "back" || act === "cancel" || act === "guide") {
+                splashOverlay.skipNow()
+            }
+            return
+        }
+        if (bridge && bridge.launchOverlayOpen) {
+            if (act === "left" || act === "right") { launchOverlay.moveFocus(act === "right" ? 1 : -1); sfx("move") }
+            else if (act === "confirm" || act === "accept") { sfx("confirm"); launchOverlay.triggerFocused() }
+            else if (act === "back" || act === "cancel") { sfx("back"); bridge.dismissLaunchOverlay() }
+            return
+        }
         if (act === "guide" || act === "menu") {
             openGuideLocal(!guideOpen)
             return
@@ -205,18 +237,20 @@ Window {
 
         // Priority modal routing
         if (diagnosticsOpen) {
-            if (act === "back" || act === "cancel") diagnosticsOpen = false
+            if (act === "back" || act === "cancel") { sfx("back"); diagnosticsOpen = false }
             return
         }
         if (powerModalOpen) {
-            if (act === "back" || act === "cancel") powerModal.handleBack()
-            else if (act === "left" || act === "up") powerModal.moveFocus(-1)
-            else if (act === "right" || act === "down") powerModal.moveFocus(1)
-            else if (act === "confirm" || act === "accept") powerModal.triggerFocused()
+            if (act === "back" || act === "cancel") { sfx("back"); powerModal.handleBack() }
+            else if (act === "left" || act === "up") { sfx("move"); powerModal.moveFocus(-1) }
+            else if (act === "right" || act === "down") { sfx("move"); powerModal.moveFocus(1) }
+            else if (act === "confirm" || act === "accept") { sfx("confirm"); powerModal.triggerFocused() }
             return
         }
         if (settingsModalOpen) {
             if (act === "back" || act === "cancel") settingsModal.handleBack()
+            else if (act === "lb") settingsModal.switchCategory(-1)
+            else if (act === "rb") settingsModal.switchCategory(1)
             else if (act === "up") settingsModal.moveVertical(-1)
             else if (act === "down") settingsModal.moveVertical(1)
             else if (act === "left") settingsModal.moveHorizontal(-1)
@@ -225,7 +259,7 @@ Window {
             return
         }
         if (detailsModalOpen) {
-            if (act === "back" || act === "cancel") detailsModalOpen = false
+            if (act === "back" || act === "cancel") { sfx("back"); detailsModal.handleBack() }
             else if (act === "left") detailsModal.moveFocus(-1)
             else if (act === "right") detailsModal.moveFocus(1)
             else if (act === "confirm" || act === "accept") detailsModal.triggerFocused()
@@ -251,36 +285,43 @@ Window {
                 bridge.selectTab(nextIdx)
                 focusedCardIndex = 0
                 topBarFocusIndex = nextIdx
+                sfx("move")
             }
             return
         }
 
         if (focusZone === "carousel") {
-            if (act === "left") focusedCardIndex = clampCarouselIndex(focusedCardIndex - 1)
-            else if (act === "right") focusedCardIndex = clampCarouselIndex(focusedCardIndex + 1)
-            else if (act === "up") {
+            if (act === "left") {
+                var prevC = focusedCardIndex
+                focusedCardIndex = clampCarouselIndex(focusedCardIndex - 1)
+                if (focusedCardIndex !== prevC) sfx("move")
+            } else if (act === "right") {
+                var prevR = focusedCardIndex
+                focusedCardIndex = clampCarouselIndex(focusedCardIndex + 1)
+                if (focusedCardIndex !== prevR) sfx("move")
+            } else if (act === "up") {
                 topBarFocusIndex = bridge ? bridge.activeTabIndex : 0
                 focusZone = "topbar"
+                sfx("move")
             } else if (act === "down") {
                 dockFocusIndex = Math.min(dockFocusIndex, Math.max(0, dockBar.totalCount - 1))
                 focusZone = "dock"
-            } else if (act === "confirm" || act === "accept") {
-                openDetailsForCurrent()
-            } else if (act === "details" || act === "y") {
+                sfx("move")
+            } else if (act === "confirm" || act === "accept" || act === "details" || act === "y") {
                 openDetailsForCurrent()
             } else if (act === "back" || act === "cancel") {
                 openGuideLocal(true)
             }
         } else if (focusZone === "topbar") {
             var topMax = (bridge ? bridge.tabs.length : 0) + 1 // + Settings + Power
-            if (act === "left") topBarFocusIndex = Math.max(0, topBarFocusIndex - 1)
-            else if (act === "right") topBarFocusIndex = Math.min(topMax, topBarFocusIndex + 1)
-            else if (act === "down" || act === "back" || act === "cancel") focusZone = "carousel"
+            if (act === "left") { topBarFocusIndex = Math.max(0, topBarFocusIndex - 1); sfx("move") }
+            else if (act === "right") { topBarFocusIndex = Math.min(topMax, topBarFocusIndex + 1); sfx("move") }
+            else if (act === "down" || act === "back" || act === "cancel") { focusZone = "carousel"; sfx("back") }
             else if (act === "confirm" || act === "accept") activateTopBarFocused()
         } else if (focusZone === "dock") {
-            if (act === "left") dockFocusIndex = Math.max(0, dockFocusIndex - 1)
-            else if (act === "right") dockFocusIndex = Math.min(Math.max(0, dockBar.totalCount - 1), dockFocusIndex + 1)
-            else if (act === "up" || act === "back" || act === "cancel") focusZone = "carousel"
+            if (act === "left") { dockFocusIndex = Math.max(0, dockFocusIndex - 1); sfx("move") }
+            else if (act === "right") { dockFocusIndex = Math.min(Math.max(0, dockBar.totalCount - 1), dockFocusIndex + 1); sfx("move") }
+            else if (act === "up" || act === "back" || act === "cancel") { focusZone = "carousel"; sfx("back") }
             else if (act === "confirm" || act === "accept") activateDockFocused()
         }
     }
@@ -393,7 +434,6 @@ Window {
                     if (w <= 0 || h <= 0) return
                     ctx.clearRect(0, 0, w, h)
 
-                    // 0) Radial ambient glow at 72% 22% (when no hero art, or subtly over hero)
                     var cAcc = Qt.color(win.currentAccentBg)
                     var cBase = Qt.color(Theme.base)
                     var radAmbient = ctx.createRadialGradient(w * 0.72, h * 0.22, 0, w * 0.72, h * 0.22, Math.max(w * 0.58, h * 0.70))
@@ -403,7 +443,6 @@ Window {
                     ctx.fillStyle = radAmbient
                     ctx.fillRect(0, 0, w, h)
 
-                    // 1) Radial vignette at 70% 25% (bgDim * 0.45 -> bgDim at 85%)
                     var dim = Theme.bgDim
                     var vigCol = Theme.isLight ? Qt.rgba(0.95, 0.96, 0.98, 1.0) : Qt.rgba(0, 0, 0, 1.0)
                     var radVig = ctx.createRadialGradient(w * 0.70, h * 0.25, 0, w * 0.70, h * 0.25, Math.max(w, h) * 0.85)
@@ -413,7 +452,6 @@ Window {
                     ctx.fillStyle = radVig
                     ctx.fillRect(0, 0, w, h)
 
-                    // 2) Horizontal left -> right gradient: base 0.88 (0%) -> base 0.42 (55%) -> transparent (100%)
                     var hGrad = ctx.createLinearGradient(0, 0, w, 0)
                     hGrad.addColorStop(0.0, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.88))
                     hGrad.addColorStop(0.55, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.42))
@@ -421,7 +459,6 @@ Window {
                     ctx.fillStyle = hGrad
                     ctx.fillRect(0, 0, w, h)
 
-                    // 3) Bottom -> top gradient: base 0.92 (bottom) -> transparent (50%)
                     var vGrad = ctx.createLinearGradient(0, h, 0, h * 0.50)
                     vGrad.addColorStop(0.0, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.92))
                     vGrad.addColorStop(1.0, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.0))
@@ -431,7 +468,7 @@ Window {
             }
         }
 
-        // ==================== LAYER 2: #ui (Unified Scaling Container for #info + Carousel) ====================
+        // ==================== LAYER 2: #ui (Unified Scaling Container for #info + Centered Carousel) ====================
         Item {
             id: uiCanvas
             anchors.fill: parent
@@ -479,7 +516,6 @@ Window {
                     elide: Text.ElideRight
                 }
 
-                // Subtle hero meta line (source + playtime) matching Web UI
                 Text {
                     id: heroMetaRow
                     visible: Theme.showHeroMeta && Boolean(win.currentItem.id)
@@ -499,13 +535,13 @@ Window {
                 }
             }
 
-            // Center Carousel Row (vertically centered in #ui with padding-top 20, padding-bottom 90)
+            // DEAD-CENTERED Carousel Row (first/focused card always sits in the horizontal middle of the screen!)
             Item {
                 id: carouselStage
                 anchors.left: parent.left
                 anchors.right: parent.right
-                y: Math.round((parent.height - Math.round(70 * win.uiScale) - height) / 2)
-                height: Math.round((Theme.cardHeight * Theme.focusScale + 92) * win.uiScale)
+                y: Math.round((parent.height - Math.round(64 * win.uiScale) - height) / 2)
+                height: Math.round((Theme.cardHeight * Theme.focusScale + 104) * win.uiScale)
                 clip: false
 
                 // Empty state when tab has 0 items
@@ -533,25 +569,30 @@ Window {
 
                 ListView {
                     id: carouselList
+                    readonly property int baseCardW: Math.round(Theme.cardHeight * (2 / 3) * win.uiScale)
+                    readonly property int centerOffset: Math.max(0, Math.round((width - baseCardW) / 2))
+
                     visible: win.items.length > 0
                     anchors.fill: parent
                     orientation: ListView.Horizontal
                     spacing: Math.round(Theme.cardGap * win.uiScale)
                     model: win.items
                     currentIndex: win.focusedCardIndex
-                    highlightRangeMode: ListView.ApplyRange
-                    preferredHighlightBegin: Math.max(64, Math.min(196, Math.round(win.width * 0.095)))
-                    preferredHighlightEnd: preferredHighlightBegin + Math.round(Theme.cardHeight * (2 / 3) * win.uiScale)
+                    highlightRangeMode: ListView.StrictlyEnforceRange
+                    preferredHighlightBegin: centerOffset
+                    preferredHighlightEnd: centerOffset + baseCardW
+                    snapMode: ListView.SnapToItem
                     highlightMoveDuration: 260
                     boundsBehavior: Flickable.StopAtBounds
                     clip: false
 
+                    // Half-viewport header + footer guarantee card index 0 and last card both sit dead-center!
                     header: Item {
-                        width: Math.max(64, Math.min(196, Math.round(win.width * 0.095)))
+                        width: carouselList.centerOffset
                         height: 1
                     }
                     footer: Item {
-                        width: Math.round(win.width * 0.55)
+                        width: carouselList.centerOffset
                         height: 1
                     }
 
@@ -561,11 +602,12 @@ Window {
                         required property int index
 
                         readonly property bool isCardFocused: win.focusZone === "carousel" && index === win.focusedCardIndex
-                        readonly property real extraHalf: (Theme.cardHeight * (2 / 3) * (Theme.focusScale - 1.0) * 0.5 + 14) * win.uiScale
+                        readonly property int distFromFocus: index - win.focusedCardIndex
+                        readonly property real extraHalf: (Theme.cardHeight * (2 / 3) * (Theme.focusScale - 1.0) * 0.5 + 18) * win.uiScale
 
                         width: cardDelegate.width
                         height: carouselList.height
-                        z: isCardFocused ? 20 : 1
+                        z: isCardFocused ? 25 : Math.max(1, 12 - Math.abs(distFromFocus))
 
                         GameCard {
                             id: cardDelegate
@@ -573,8 +615,9 @@ Window {
                             anchors.horizontalCenter: parent.horizontalCenter
                             itemData: cardSlot.modelData
                             focused: cardSlot.isCardFocused
+                            distanceFromFocus: cardSlot.distFromFocus
                             uiScale: win.uiScale
-                            // Push adjacent cards smoothly apart so 1.15x focused card + glow never collides
+                            // Symmetrical push so centered 1.15x+ focused card + cyan/purple halo never touches neighbors
                             xShift: {
                                 if (win.focusZone !== "carousel") return 0
                                 if (cardSlot.index < win.focusedCardIndex) return -cardSlot.extraHalf
@@ -587,11 +630,13 @@ Window {
                                 } else {
                                     win.focusZone = "carousel"
                                     win.focusedCardIndex = cardSlot.index
+                                    win.sfx("move")
                                 }
                             }
                             onDoubleClicked: {
                                 win.focusZone = "carousel"
                                 win.focusedCardIndex = cardSlot.index
+                                win.sfx("confirm")
                                 bridge.launchItem(String(cardSlot.modelData.id || ""))
                             }
                         }
@@ -635,6 +680,7 @@ Window {
             uiScale: win.uiScale
 
             onTabActivated: function(idx) {
+                win.sfx("move")
                 bridge.selectTab(idx)
                 win.focusedCardIndex = 0
                 win.topBarFocusIndex = idx
@@ -658,15 +704,18 @@ Window {
             uiScale: win.uiScale
 
             onLaunchItem: function(itemId) {
+                win.sfx("confirm")
                 bridge.launchItem(itemId)
                 win.focusZone = "carousel"
             }
             onActivateStorefront: function(storeId) {
+                win.sfx("move")
                 bridge.activateStorefront(storeId)
                 win.focusedCardIndex = 0
                 win.focusZone = "carousel"
             }
             onRefreshLibraryClicked: {
+                win.sfx("confirm")
                 bridge.rescanLibrary()
                 win.focusZone = "carousel"
             }
@@ -776,15 +825,23 @@ Window {
             alertsList: bridge ? bridge.alerts : []
             perfMetrics: bridge ? bridge.perfMetrics : ({})
             volume: bridge ? bridge.volume : 100
+            musicVolume: bridge ? bridge.musicVolume : 35
+            sfxVolume: bridge ? bridge.sfxVolume : 55
             muted: bridge ? bridge.muted : false
+            micMuted: bridge ? bridge.micMuted : false
             wifiEnabled: bridge ? bridge.wifiEnabled : false
             bluetoothEnabled: bridge ? bridge.bluetoothEnabled : false
             gameModeEnabled: bridge ? bridge.gameModeEnabled : false
+            nightLightEnabled: bridge ? bridge.nightLightEnabled : false
+            stayAwakeEnabled: bridge ? bridge.stayAwakeEnabled : false
+            airplaneEnabled: bridge ? bridge.airplaneEnabled : false
+            dndEnabled: bridge ? bridge.dndEnabled : false
+            musicEnabled: bridge ? bridge.musicEnabled : true
             fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
             themeName: Theme.themeName
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
             updateAvailable: bridge ? bridge.updateAvailable : false
-            versionText: bridge ? bridge.version : "0.9.9"
+            versionText: bridge ? bridge.version : "0.9.10"
 
             onCloseRequested: win.openGuideLocal(false)
             onOpenPowerRequested: win.openPowerModal()
@@ -801,15 +858,19 @@ Window {
             onToggleMuteRequested: bridge.toggleMute()
             onSetVolumeRequested: function(v) { bridge.setVolume(v) }
             onStepVolumeRequested: function(d) { bridge.stepVolume(d) }
+            onSetMusicVolumeRequested: function(v) { bridge.setMusicVolume(v) }
+            onSetSfxVolumeRequested: function(v) { bridge.setSfxVolume(v) }
+            onSetDrawerWidthRequested: function(px) { bridge.updateUiSetting("guideWidth", px) }
+            onQuickActionRequested: function(act, payload) { bridge.runQuickAction(act, payload) }
             onToggleWifiRequested: bridge.toggleWifi()
             onToggleBluetoothRequested: bridge.toggleBluetooth()
             onToggleGameModeRequested: bridge.toggleGameMode()
             onToggleFpsHudRequested: bridge.toggleFpsHud()
+            onToggleMusicRequested: bridge.toggleMusicEnabled()
             onCycleHudPosRequested: bridge.cyclePerfHudPosition()
             onCycleThemeRequested: bridge.cycleTheme()
             onRescanLibraryRequested: bridge.rescanLibrary()
             onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
-            // Switch Back to Old Version (Web Based UI)
             onSwitchLegacyRequested: bridge.switchToLegacy()
             onFocusTaskRequested: function(iid, title, pid) {
                 bridge.focusTask(iid, title, pid)
@@ -819,6 +880,8 @@ Window {
                 bridge.terminateTask(iid, title, pid)
             }
             onClearAlertsRequested: bridge.clearAlerts()
+            onSfxMove: win.sfx("move")
+            onSfxConfirm: win.sfx("confirm")
         }
 
         // ==================== LAYER 10: Native Modals (Game Details, Settings, Power, Diagnostics) ====================
@@ -826,43 +889,79 @@ Window {
             id: detailsModal
             open: win.detailsModalOpen
             itemData: win.detailsItem
+            extraInfo: bridge ? bridge.detailsInfo : ({})
+            musicEnabled: bridge ? bridge.musicEnabled : true
             uiScale: win.uiScale
-            onCloseRequested: win.detailsModalOpen = false
+            onCloseRequested: { win.sfx("back"); win.detailsModalOpen = false }
             onPlayRequested: function(iid) {
                 win.detailsModalOpen = false
                 bridge.launchItem(iid)
             }
+            onRefreshMetaRequested: function(iid) {
+                bridge.fetchGameDetails(iid)
+                bridge.rescanLibrary()
+            }
+            onStopRunningRequested: function(iid, title) {
+                bridge.terminateTask(iid, title, 0)
+            }
+            onToggleMusicRequested: bridge.toggleMusicEnabled()
             onToggleFavoriteRequested: function(iid) {
                 bridge.toggleFavorite(iid)
             }
+            onTogglePinRequested: function(iid) {
+                bridge.togglePinToDock(iid)
+            }
+            onUninstallRequested: function(iid) {
+                win.detailsModalOpen = false
+                bridge.uninstallItem(iid)
+            }
+            onSfxMove: win.sfx("move")
+            onSfxConfirm: win.sfx("confirm")
         }
 
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.9"
-            updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
+            versionText: bridge ? bridge.version : "0.9.10"
+            updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check Updates"
             fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
+            backendConnected: bridge ? bridge.backendConnected : false
+            backupCount: bridge ? bridge.backupCount : 0
+            runningTasks: bridge ? bridge.runningTasks : []
+            audioConfig: bridge ? bridge.audioConfig : ({})
+            systemVolume: bridge ? bridge.volume : 75
+            guideSide: bridge ? bridge.guideSide : "right"
+            guideWidth: bridge ? bridge.guideWidth : 380
             uiScale: win.uiScale
-            onCloseRequested: win.settingsModalOpen = false
+            onCloseRequested: { win.sfx("back"); win.settingsModalOpen = false }
             onOpenDiagnosticsRequested: {
                 win.settingsModalOpen = false
                 bridge.refreshChecks()
                 win.diagnosticsOpen = true
             }
+            onLaunchTestOverlayRequested: bridge.launchTestOverlay()
             onSwitchToLegacyRequested: bridge.switchToLegacy()
             onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
             onRescanLibraryRequested: bridge.rescanLibrary()
+            onSaveBackupRequested: bridge.saveSettingsBackup()
+            onRestoreBackupRequested: bridge.restoreLatestBackup()
             onToggleFpsHudRequested: bridge.toggleFpsHud()
             onCycleHudPosRequested: bridge.cyclePerfHudPosition()
+            onSetSystemVolumeRequested: function(v) { bridge.setVolume(v) }
+            onPreviewSfxRequested: function(p) { bridge.previewSfxPreset(p) }
+            onPreviewSplashSoundRequested: function(p) { bridge.playSplashSound(p) }
+            onFocusTaskRequested: function(iid, title, pid) { bridge.focusTask(iid, title, pid) }
+            onTerminateTaskRequested: function(iid, title, pid) { bridge.terminateTask(iid, title, pid) }
             onUpdateSettingRequested: function(k, v) { bridge.updateUiSetting(k, v) }
+            onSfxMove: win.sfx("move")
+            onSfxConfirm: win.sfx("confirm")
         }
 
         PowerModal {
             id: powerModal
             open: win.powerModalOpen
             uiScale: win.uiScale
-            onCloseRequested: win.powerModalOpen = false
+            onCloseRequested: { win.sfx("back"); win.powerModalOpen = false }
             onActionConfirmed: function(act) {
                 win.powerModalOpen = false
                 bridge.powerAction(act)
@@ -886,6 +985,33 @@ Window {
                 onCloseRequested: win.diagnosticsOpen = false
                 onRefreshRequested: bridge.refreshChecks()
                 onTestOverlayRequested: bridge.launchTestOverlay()
+            }
+        }
+
+        // ==================== LAYER 10.5: Cinematic Launch Loading Overlay ====================
+        LaunchOverlay {
+            id: launchOverlay
+            open: Boolean(bridge && bridge.launchOverlayOpen)
+            itemData: bridge ? bridge.launchOverlayItem : ({})
+            statusText: bridge ? bridge.launchOverlayStatus : "Launching…"
+            uiScale: win.uiScale
+            onReturnRequested: bridge.dismissLaunchOverlay()
+            onForceStopRequested: bridge.forceStopLaunched()
+        }
+
+        // ==================== LAYER 11: Animated Startup Splash Screen ====================
+        SplashOverlay {
+            id: splashOverlay
+            active: win.splashActive
+            libraryReady: Boolean(bridge && !bridge.libraryLoading)
+            splashStyle: bridge ? bridge.splashStyle : "bloom"
+            versionText: bridge ? bridge.version : "0.9.10"
+            uiScale: win.uiScale
+            onSoundRequested: {
+                if (bridge) bridge.playSplashSound("")
+            }
+            onFinished: {
+                win.splashActive = false
             }
         }
     }

@@ -1,8 +1,8 @@
 import QtQuick
 import tokens 1.0
 
-// Crisp two-tone vector icons drawn via QtQuick Canvas (zero external SVG dependencies).
-// Matches buildslate-de two-tone cyan (#6ee7ff) + purple (#a855f7) dock, topbar & guide glyphs.
+// Crisp vector icons drawn via QtQuick Canvas matching every Web UI SVG icon 1:1
+// (TopBar, Dock, Game Details 6-icon strip, Guide Bar Quick Controls, Settings, Power Modal).
 Canvas {
     id: icon
     property string name: "gear"
@@ -42,7 +42,78 @@ Canvas {
         ctx.lineCap = "round"
         ctx.lineJoin = "round"
 
-        if (glyph === "power") {
+        if (glyph === "play") {
+            ctx.beginPath()
+            ctx.moveTo(7.5, 5.0)
+            ctx.lineTo(19.0, 12.0)
+            ctx.lineTo(7.5, 19.0)
+            ctx.closePath()
+            ctx.fill()
+        } else if (glyph === "close" || glyph === "x") {
+            ctx.beginPath()
+            ctx.moveTo(6.5, 6.5)
+            ctx.lineTo(17.5, 17.5)
+            ctx.moveTo(17.5, 6.5)
+            ctx.lineTo(6.5, 17.5)
+            ctx.stroke()
+        } else if (glyph === "chevron_right") {
+            ctx.beginPath()
+            ctx.moveTo(9.0, 6.0)
+            ctx.lineTo(15.0, 12.0)
+            ctx.lineTo(9.0, 18.0)
+            ctx.stroke()
+        } else if (glyph === "chevron_left") {
+            ctx.beginPath()
+            ctx.moveTo(15.0, 6.0)
+            ctx.lineTo(9.0, 12.0)
+            ctx.lineTo(15.0, 18.0)
+            ctx.stroke()
+        } else if (glyph === "star" || glyph === "star_filled") {
+            ctx.beginPath()
+            var pts = [
+                [12, 2.5], [14.9, 8.4], [21.4, 9.35], [16.7, 13.9], [17.8, 20.4],
+                [12, 17.3], [6.2, 20.4], [7.3, 13.9], [2.6, 9.35], [9.1, 8.4]
+            ]
+            ctx.moveTo(pts[0][0], pts[0][1])
+            for (var si = 1; si < pts.length; si++) ctx.lineTo(pts[si][0], pts[si][1])
+            ctx.closePath()
+            if (glyph === "star_filled") ctx.fill()
+            else ctx.stroke()
+        } else if (glyph === "pin" || glyph === "pin_filled") {
+            ctx.beginPath()
+            ctx.moveTo(12, 17)
+            ctx.lineTo(12, 22)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(8, 3.5)
+            ctx.lineTo(16, 3.5)
+            ctx.lineTo(15, 10.5)
+            ctx.lineTo(18.5, 14.5)
+            ctx.lineTo(18.5, 16.5)
+            ctx.lineTo(5.5, 16.5)
+            ctx.lineTo(5.5, 14.5)
+            ctx.lineTo(9, 10.5)
+            ctx.closePath()
+            if (glyph === "pin_filled") ctx.fill()
+            else ctx.stroke()
+        } else if (glyph === "trash") {
+            ctx.beginPath()
+            ctx.moveTo(3.5, 6.0)
+            ctx.lineTo(20.5, 6.0)
+            ctx.moveTo(9.0, 6.0)
+            ctx.lineTo(9.0, 3.8)
+            ctx.lineTo(15.0, 3.8)
+            ctx.lineTo(15.0, 6.0)
+            ctx.moveTo(5.5, 6.0)
+            ctx.lineTo(6.6, 19.6)
+            ctx.lineTo(17.4, 19.6)
+            ctx.lineTo(18.5, 6.0)
+            ctx.moveTo(10.0, 10.2)
+            ctx.lineTo(10.0, 16.2)
+            ctx.moveTo(14.0, 10.2)
+            ctx.lineTo(14.0, 16.2)
+            ctx.stroke()
+        } else if (glyph === "power") {
             ctx.beginPath()
             ctx.arc(12, 13, 7.2, -Math.PI * 0.25, Math.PI * 1.25, false)
             ctx.stroke()
@@ -107,30 +178,157 @@ Canvas {
             ctx.stroke()
         } else if (glyph === "volume" || glyph === "mute" || glyph === "volume_mute") {
             ctx.beginPath()
-            ctx.moveTo(4, 9.2)
-            ctx.lineTo(8.2, 9.2)
-            ctx.lineTo(12.6, 5.6)
-            ctx.lineTo(12.6, 18.4)
-            ctx.lineTo(8.2, 14.8)
-            ctx.lineTo(4, 14.8)
+            ctx.moveTo(3.5, 9.2)
+            ctx.lineTo(7.8, 9.2)
+            ctx.lineTo(12.2, 5.6)
+            ctx.lineTo(12.2, 18.4)
+            ctx.lineTo(7.8, 14.8)
+            ctx.lineTo(3.5, 14.8)
             ctx.closePath()
             ctx.stroke()
             if (glyph === "volume") {
                 ctx.beginPath()
-                ctx.arc(12.6, 12, 3.6, -Math.PI * 0.32, Math.PI * 0.32)
+                ctx.arc(12.2, 12, 3.6, -Math.PI * 0.32, Math.PI * 0.32)
                 ctx.stroke()
                 ctx.beginPath()
-                ctx.arc(12.6, 12, 6.5, -Math.PI * 0.35, Math.PI * 0.35)
+                ctx.arc(12.2, 12, 6.6, -Math.PI * 0.35, Math.PI * 0.35)
                 ctx.stroke()
             } else {
                 ctx.beginPath()
                 ctx.moveTo(15.8, 9.2)
-                ctx.lineTo(20.2, 14.8)
-                ctx.moveTo(20.2, 9.2)
+                ctx.lineTo(20.4, 14.8)
+                ctx.moveTo(20.4, 9.2)
                 ctx.lineTo(15.8, 14.8)
                 ctx.stroke()
             }
-        } else if (glyph === "hud") {
+        } else if (glyph === "mic" || glyph === "mic_mute") {
+            ctx.beginPath()
+            ctx.roundedRect(9.0, 3.5, 6.0, 10.5, 3.0, 3.0)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(12, 11.5, 6.2, 0.12 * Math.PI, 0.88 * Math.PI, false)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(12, 17.7)
+            ctx.lineTo(12, 21.0)
+            ctx.moveTo(8.5, 21.0)
+            ctx.lineTo(15.5, 21.0)
+            ctx.stroke()
+            if (glyph === "mic_mute") {
+                ctx.beginPath()
+                ctx.moveTo(4.0, 4.0)
+                ctx.lineTo(20.0, 20.0)
+                ctx.stroke()
+            }
+        } else if (glyph === "night_light" || glyph === "moon") {
+            ctx.beginPath()
+            ctx.arc(12.5, 12.2, 7.6, 0.35 * Math.PI, 1.72 * Math.PI, false)
+            ctx.quadraticCurveTo(11.5, 12.5, 16.0, 18.6)
+            ctx.stroke()
+        } else if (glyph === "stay_awake" || glyph === "eye") {
+            ctx.beginPath()
+            ctx.moveTo(2.8, 12.0)
+            ctx.quadraticCurveTo(12.0, 4.5, 21.2, 12.0)
+            ctx.quadraticCurveTo(12.0, 19.5, 2.8, 12.0)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(12.0, 12.0, 2.9, 0, Math.PI * 2)
+            ctx.stroke()
+        } else if (glyph === "airplane") {
+            ctx.beginPath()
+            ctx.moveTo(12, 3.0)
+            ctx.lineTo(14, 9.5)
+            ctx.lineTo(20.5, 12.5)
+            ctx.lineTo(20.5, 14.2)
+            ctx.lineTo(14, 13.0)
+            ctx.lineTo(13.6, 18.2)
+            ctx.lineTo(16.4, 20.0)
+            ctx.lineTo(16.4, 21.2)
+            ctx.lineTo(12, 19.8)
+            ctx.lineTo(7.6, 21.2)
+            ctx.lineTo(7.6, 20.0)
+            ctx.lineTo(10.4, 18.2)
+            ctx.lineTo(10, 13.0)
+            ctx.lineTo(3.5, 14.2)
+            ctx.lineTo(3.5, 12.5)
+            ctx.lineTo(10, 9.5)
+            ctx.closePath()
+            ctx.stroke()
+        } else if (glyph === "dnd" || glyph === "bell") {
+            ctx.beginPath()
+            ctx.moveTo(6.2, 15.6)
+            ctx.lineTo(6.2, 10.6)
+            ctx.arc(12, 10.6, 5.8, Math.PI, 0, false)
+            ctx.lineTo(17.8, 15.6)
+            ctx.lineTo(19.6, 17.6)
+            ctx.lineTo(4.4, 17.6)
+            ctx.closePath()
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(12, 19.2, 1.6, 0, Math.PI)
+            ctx.stroke()
+            if (glyph === "dnd") {
+                ctx.beginPath()
+                ctx.moveTo(4.0, 4.0)
+                ctx.lineTo(20.0, 20.0)
+                ctx.stroke()
+            }
+        } else if (glyph === "brightness_up" || glyph === "brightness_down") {
+            var rad = glyph === "brightness_up" ? 4.2 : 3.4
+            ctx.beginPath()
+            ctx.arc(12, 12, rad, 0, Math.PI * 2)
+            ctx.stroke()
+            var rays = glyph === "brightness_up" ? 8 : 6
+            for (var bi = 0; bi < rays; bi++) {
+                var ba = (bi * Math.PI * 2) / rays
+                ctx.beginPath()
+                ctx.moveTo(12 + Math.cos(ba) * (rad + 2.4), 12 + Math.sin(ba) * (rad + 2.4))
+                ctx.lineTo(12 + Math.cos(ba) * (rad + (glyph === "brightness_up" ? 4.8 : 3.8)), 12 + Math.sin(ba) * (rad + (glyph === "brightness_up" ? 4.8 : 3.8)))
+                ctx.stroke()
+            }
+        } else if (glyph === "music") {
+            ctx.beginPath()
+            ctx.moveTo(9.5, 17.2)
+            ctx.lineTo(9.5, 6.2)
+            ctx.lineTo(19.0, 4.2)
+            ctx.lineTo(19.0, 15.2)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(7.2, 17.6, 2.6, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(16.7, 15.6, 2.6, 0, Math.PI * 2)
+            ctx.stroke()
+        } else if (glyph === "terminal") {
+            ctx.beginPath()
+            ctx.roundedRect(3.2, 4.8, 17.6, 14.4, 2.8, 2.8)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(7.2, 9.2)
+            ctx.lineTo(10.4, 12.0)
+            ctx.lineTo(7.2, 14.8)
+            ctx.moveTo(12.2, 14.8)
+            ctx.lineTo(16.6, 14.8)
+            ctx.stroke()
+        } else if (glyph === "folder") {
+            ctx.beginPath()
+            ctx.moveTo(3.5, 6.5)
+            ctx.lineTo(9.5, 6.5)
+            ctx.lineTo(11.5, 8.8)
+            ctx.lineTo(20.5, 8.8)
+            ctx.lineTo(20.5, 18.5)
+            ctx.lineTo(3.5, 18.5)
+            ctx.closePath()
+            ctx.stroke()
+        } else if (glyph === "mouse") {
+            ctx.beginPath()
+            ctx.roundedRect(6.5, 3.2, 11.0, 17.6, 5.5, 5.5)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(12.0, 6.5)
+            ctx.lineTo(12.0, 10.5)
+            ctx.stroke()
+        } else if (glyph === "hud" || glyph === "sysmon") {
             ctx.beginPath()
             ctx.roundedRect(3.2, 5.2, 17.6, 13.6, 2.8, 2.8)
             ctx.stroke()
