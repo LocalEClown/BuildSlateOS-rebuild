@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.8).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.9).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -712,6 +712,25 @@ def main() -> int:
                     daemon=True,
                     name="native-guide-sync",
                 ).start()
+
+        @Slot()
+        def toggleGuideAuthoritative(self) -> None:
+            """Toggle Quick Guide via launcher.py's shared debounce so global evdev/compositor + QML never double-toggle."""
+            if (time.monotonic() - self._last_guide_sync_ts) < 0.45:
+                return
+            if not client.configured:
+                self._last_guide_sync_ts = time.monotonic()
+                self.guideToggleRequested.emit()
+                return
+
+            def _worker() -> None:
+                ok, next_open = client.toggle_guide_layer(resume_game=True)
+                if ok:
+                    self._last_guide_sync_ts = time.monotonic()
+                    if next_open != self._guide_open_known:
+                        self._guideSyncFromThread.emit(next_open, False)
+
+            threading.Thread(target=_worker, daemon=True, name="native-guide-toggle").start()
 
         @Slot()
         def refreshLibrary(self) -> None:

@@ -727,6 +727,17 @@ class BackendClient:
         )
         return ok
 
+    def toggle_guide_layer(self, resume_game: bool = True) -> Tuple[bool, bool]:
+        if not self.configured:
+            return False, False
+        ok, _, data = self._request_json(
+            "POST",
+            "/api/system/guide-toggle",
+            {"resumeGame": bool(resume_game)},
+            timeout=3.0,
+        )
+        return ok, bool(data.get("open")) if ok and isinstance(data, dict) else False
+
     def launch_item(self, item_id: str) -> Tuple[bool, str]:
         iid = str(item_id or "").strip()
         if not iid:

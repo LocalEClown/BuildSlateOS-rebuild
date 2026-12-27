@@ -61,6 +61,21 @@ Window {
         if (bridge) bridge.notifyGuideOpen(next)
     }
 
+    function toggleGuideFromKeyboard() {
+        if (bridge && bridge.backendConnected) {
+            bridge.toggleGuideAuthoritative()
+        } else {
+            openGuideLocal(!guideOpen)
+        }
+    }
+
+    onActiveChanged: {
+        if (!active) {
+            keyRoot.metaSoloPending = false
+            keyRoot.metaPressedAt = 0
+        }
+    }
+
     function openDetailsForCurrent() {
         if (!currentItem || !currentItem.id) return
         if (String(currentItem.type || "") === "app") {
@@ -275,8 +290,38 @@ Window {
         id: keyRoot
         anchors.fill: parent
         focus: true
+        property bool metaSoloPending: false
+        property double metaPressedAt: 0
+
+        function isSuperKey(k) {
+            return k === Qt.Key_Meta || k === Qt.Key_Super_L || k === Qt.Key_Super_R
+        }
 
         Keys.onPressed: function(event) {
+            if (isSuperKey(event.key)) {
+                if (!event.isAutoRepeat) {
+                    var otherMods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier)
+                    if (!otherMods) {
+                        metaSoloPending = true
+                        metaPressedAt = Date.now()
+                    } else {
+                        metaSoloPending = false
+                    }
+                }
+                event.accepted = true
+                return
+            }
+
+            // Any other key pressed while Super/Meta is held cancels bare-Super tap
+            metaSoloPending = false
+
+            if ((event.key === Qt.Key_G && (event.modifiers & (Qt.MetaModifier | Qt.ControlModifier)))
+                || (event.key === Qt.Key_Home && (event.modifiers & Qt.AltModifier))) {
+                win.toggleGuideFromKeyboard()
+                event.accepted = true
+                return
+            }
+
             if (event.key === Qt.Key_Left) { win.handleAction("left"); event.accepted = true }
             else if (event.key === Qt.Key_Right) { win.handleAction("right"); event.accepted = true }
             else if (event.key === Qt.Key_Up) { win.handleAction("up"); event.accepted = true }
@@ -291,6 +336,19 @@ Window {
                 win.handleAction("rb"); event.accepted = true
             } else if (event.key === Qt.Key_G || event.key === Qt.Key_Tab || event.key === Qt.Key_F1) {
                 win.openGuideLocal(!win.guideOpen); event.accepted = true
+            }
+        }
+
+        Keys.onReleased: function(event) {
+            if (isSuperKey(event.key)) {
+                var wasSolo = metaSoloPending
+                var elapsed = Date.now() - metaPressedAt
+                metaSoloPending = false
+                metaPressedAt = 0
+                if (wasSolo && elapsed >= 0 && elapsed <= 1250) {
+                    win.toggleGuideFromKeyboard()
+                }
+                event.accepted = true
             }
         }
 
@@ -466,7 +524,7 @@ Window {
                     }
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Use LB / RB to switch tabs, or press G / Guide to rescan."
+                        text: "Use LB / RB to switch tabs, or press Win / Super / Guide to open the Quick Guide."
                         color: Theme.fg2
                         font.family: Theme.fontFamily
                         font.pixelSize: Math.round(14 * win.uiScale)
@@ -726,7 +784,7 @@ Window {
             themeName: Theme.themeName
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
             updateAvailable: bridge ? bridge.updateAvailable : false
-            versionText: bridge ? bridge.version : "0.9.8"
+            versionText: bridge ? bridge.version : "0.9.9"
 
             onCloseRequested: win.openGuideLocal(false)
             onOpenPowerRequested: win.openPowerModal()
@@ -782,7 +840,7 @@ Window {
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.8"
+            versionText: bridge ? bridge.version : "0.9.9"
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
             fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
             uiScale: win.uiScale

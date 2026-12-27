@@ -7003,7 +7003,12 @@
 
   let lastGuideToggleSeq = 0;
   let lastGuideToggleAt = 0;
+  let lastGuideSyncAt = 0;
+  let metaSoloPending = false;
+  let metaSoloPressedAt = 0;
   const GUIDE_TOGGLE_DEBOUNCE_MS = 650;
+  const GUIDE_KEYBOARD_DEDUPE_MS = 450;
+  const SUPER_MAX_TAP_MS = 1250;
   let guideToggleBaselineReady = false;
   let lastBackendMouseSeq = 0;
   let mouseSeqBaselineReady = false;
@@ -11849,6 +11854,50 @@
     else openGuide();
   }
 
+  function requestAuthoritativeGuideToggle() {
+    const nowMs = Date.now();
+    if (nowMs - lastGuideSyncAt < GUIDE_KEYBOARD_DEDUPE_MS) return;
+    if (nowMs - lastGuideToggleAt < GUIDE_KEYBOARD_DEDUPE_MS) return;
+    if (window.LIBRARY && window.LIBRARY.live) {
+      clearServiceTransientButtons();
+      lastGuideToggleAt = nowMs;
+      fetch("/api/system/guide-toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resumeGame: true }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data || data.ok === false || typeof data.open !== "boolean") return;
+          if (!IS_GUIDE_OVERLAY_ONLY && (inputServiceState.nativeGuideLayer || data.nativeGuideLayer)) return;
+          if (data.open && !guideOpen) {
+            openGuide(undefined, { fromBackendSync: true });
+          } else if (!data.open && guideOpen) {
+            closeGuide({ resumeGame: true, fromBackendSync: true });
+          }
+        })
+        .catch(() => {
+          if (guideOpen) closeGuide();
+          else openGuide();
+        });
+      return;
+    }
+    if (guideOpen) closeGuide();
+    else openGuide();
+  }
+
+  function isSuperKeyEvent(e) {
+    if (!e) return false;
+    return (
+      e.key === "Meta"
+      || e.key === "OS"
+      || e.code === "MetaLeft"
+      || e.code === "MetaRight"
+      || e.code === "OSLeft"
+      || e.code === "OSRight"
+    );
+  }
+
   function guideAction(a) {
     if (a === "prevTab" || a === "nextTab") {
       const order = ["main", "perf", "tasks", "notifs"];
@@ -15341,6 +15390,7 @@
       const wantOpen = data.guideOpen !== undefined ? Boolean(data.guideOpen) : Boolean(data.open);
       const seq = Number(data.guideToggleSeq !== undefined ? data.guideToggleSeq : data.seq) || 0;
       const nativeLayer = Boolean(data.nativeGuideLayer);
+      lastGuideSyncAt = Date.now();
       if (seq > lastGuideToggleSeq) lastGuideToggleSeq = seq;
       guideToggleBaselineReady = true;
       inputServiceState.guideOpen = wantOpen;
@@ -16191,6 +16241,20 @@
   window.addEventListener("keydown", (e) => {
     const hasFocus = typeof document.hasFocus !== "function" || document.hasFocus();
     if (!hasFocus) return;
+    if (isSuperKeyEvent(e)) {
+      if (!oskListenKey && !e.repeat) {
+        if (!e.ctrlKey && !e.altKey && !e.shiftKey) {
+          metaSoloPending = true;
+          metaSoloPressedAt = Date.now();
+        } else {
+          metaSoloPending = false;
+        }
+      }
+      e.preventDefault();
+      return;
+    }
+    // Any other key pressed while Windows/Super is held cancels bare-Super tap
+    metaSoloPending = false;
     if (oskListenKey && e.key === "Escape") {
       e.preventDefault();
       cancelOskShortcutListening(true);
@@ -16211,7 +16275,7 @@
       || (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "Home")
     )) {
       e.preventDefault();
-      toggleGuide();
+      requestAuthoritativeGuideToggle();
       return;
     }
     if (launchedSession && e.key === "Escape" && !guideOpen) {
@@ -16320,6 +16384,18 @@
   });
 
   window.addEventListener("keyup", (e) => {
+    if (isSuperKeyEvent(e)) {
+      const wasSolo = metaSoloPending;
+      const elapsed = Date.now() - metaSoloPressedAt;
+      metaSoloPending = false;
+      metaSoloPressedAt = 0;
+      if (wasSolo && !oskListenKey && elapsed >= 0 && elapsed <= SUPER_MAX_TAP_MS) {
+        e.preventDefault();
+        requestAuthoritativeGuideToggle();
+      }
+      wakeInputLoop("keyup");
+      return;
+    }
     const a = resolveKeyAction(e.key);
     if (a) {
       kbDown.delete(a);
@@ -16340,7 +16416,14 @@
     wakeInputLoop("keyup");
   });
 
+  window.addEventListener("mousedown", () => {
+    metaSoloPending = false;
+    metaSoloPressedAt = 0;
+  }, true);
+
   window.addEventListener("blur", () => {
+    metaSoloPending = false;
+    metaSoloPressedAt = 0;
     kbDown.clear();
     for (const k of Object.keys(held)) delete held[k];
     analogDirHeld.left = false;

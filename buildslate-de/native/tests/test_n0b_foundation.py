@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.9.8")
+        self.assertEqual(VERSION, "0.9.9")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 
@@ -256,16 +256,16 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
     def test_update_checker_logic(self) -> None:
         from services.updater import check_for_updates
 
-        newer = check_for_updates("0.9.8", fetch_fn=lambda repo, cur: ("0.9.9", ""))
+        newer = check_for_updates("0.9.9", fetch_fn=lambda repo, cur: ("0.9.10", ""))
         self.assertTrue(newer.ok)
         self.assertTrue(newer.update_available)
-        self.assertEqual(newer.latest_version, "0.9.9")
+        self.assertEqual(newer.latest_version, "0.9.10")
 
-        same = check_for_updates("0.9.8", fetch_fn=lambda repo, cur: ("0.9.8", ""))
+        same = check_for_updates("0.9.9", fetch_fn=lambda repo, cur: ("0.9.9", ""))
         self.assertTrue(same.ok)
         self.assertFalse(same.update_available)
 
-        err = check_for_updates("0.9.8", fetch_fn=lambda repo, cur: ("", "offline"))
+        err = check_for_updates("0.9.9", fetch_fn=lambda repo, cur: ("", "offline"))
         self.assertFalse(err.ok)
         self.assertFalse(err.update_available)
         self.assertIn("offline", err.message)

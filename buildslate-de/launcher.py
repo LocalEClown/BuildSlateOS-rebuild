@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.8"
+VERSION = "0.9.9"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -15836,6 +15836,72 @@ def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0
     return next_open, False
 
 
+_KEY_LEFTMETA = 125
+_KEY_RIGHTMETA = 126
+_SUPER_KEY_CODES = frozenset({_KEY_LEFTMETA, _KEY_RIGHTMETA})
+_ALT_KEY_CODES = frozenset({56, 100})
+_KEY_G = 34
+_KEY_HOME = 102
+
+
+class _KeyboardShortcutTracker:
+    """Tracks physical keyboard shortcuts (bare Windows/Super tap, Super+G, Alt+Home).
+
+    Bare Windows/Super triggers ONLY on key release when no other key was pressed while
+    Super was held (so Super+G, Super+Tab, Super+Left/Right/Up, etc. never misfire).
+    """
+
+    def __init__(self, super_max_tap_s: float = 1.25):
+        self.held = set()
+        self.super_solo_pending = False
+        self.super_pressed_at = 0.0
+        self.super_max_tap_s = float(super_max_tap_s)
+
+    def reset(self):
+        self.held.clear()
+        self.super_solo_pending = False
+        self.super_pressed_at = 0.0
+
+    def process_key(self, code: int, value: int, now: float):
+        if value == 2:
+            # Kernel key auto-repeat: keep held state updated without re-firing shortcuts
+            self.held.add(code)
+            return None
+
+        if value == 1:
+            if code in _SUPER_KEY_CODES:
+                already_super = bool(self.held & _SUPER_KEY_CODES)
+                other_held = bool(self.held - _SUPER_KEY_CODES)
+                if other_held:
+                    self.super_solo_pending = False
+                elif not already_super:
+                    self.super_solo_pending = True
+                    self.super_pressed_at = float(now)
+                self.held.add(code)
+                return None
+
+            # Any other key pressed while Super is held cancels bare-Super tap
+            self.super_solo_pending = False
+            self.held.add(code)
+            has_super = bool(self.held & _SUPER_KEY_CODES)
+            has_alt = bool(self.held & _ALT_KEY_CODES)
+            if (code == _KEY_G and has_super) or (code == _KEY_HOME and has_alt):
+                return "guide_toggle"
+            return None
+
+        if value == 0:
+            was_super = code in _SUPER_KEY_CODES
+            self.held.discard(code)
+            if was_super and self.super_solo_pending and not (self.held & _SUPER_KEY_CODES):
+                self.super_solo_pending = False
+                elapsed = float(now) - self.super_pressed_at
+                if 0.0 <= elapsed <= self.super_max_tap_s:
+                    return "guide_toggle"
+            return None
+
+        return None
+
+
 def _js_select_exit_watcher():
     global _MOUSE_MODE_ACTIVE, _MOUSE_MODE_SEQ, _MOUSE_MODE_FORCE_SEQ, _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _LAST_FOREGROUND_WIN
     HOLD_SECONDS = 2.5
@@ -15847,8 +15913,8 @@ def _js_select_exit_watcher():
 
     fds = {}       # js_fd -> path
     ev_fds = {}    # ev_fd -> path (gamepads / controller consumer nodes)
-    kbd_fds = {}   # kbd_fd -> path (physical keyboards for global Super+G / Alt+Home)
-    kbd_held = set()
+    kbd_fds = {}   # kbd_fd -> path (physical keyboards for global Super tap / Super+G / Alt+Home)
+    kbd_shortcuts = _KeyboardShortcutTracker()
     ev_meta = {}   # ev_fd -> metadata from _read_evdev_gamepad_meta
     ev_btns = {}   # ev_fd -> {slot: float}
     ev_axes = {}   # ev_fd -> {role: raw_int}
@@ -16118,7 +16184,7 @@ def _js_select_exit_watcher():
                 _close_js_fds(fds)
                 _close_js_fds(ev_fds)
                 _close_js_fds(kbd_fds)
-                kbd_held.clear()
+                kbd_shortcuts.reset()
                 ev_meta.clear()
                 ev_btns.clear()
                 ev_axes.clear()
@@ -16151,16 +16217,10 @@ def _js_select_exit_watcher():
                             break
                         _, _, ev_t, ev_c, ev_v = _INPUT_EVENT.unpack(chunk)
                         if ev_t == _EV_KEY:
-                            if ev_v in (1, 2):
-                                kbd_held.add(ev_c)
-                            elif ev_v == 0:
-                                kbd_held.discard(ev_c)
-                            if ev_v == 1:
-                                has_super = (125 in kbd_held) or (126 in kbd_held)
-                                has_alt = (56 in kbd_held) or (100 in kbd_held)
-                                # Real keyboard shortcuts ONLY (Super+G or Alt+Home); never consumer-control Guide
-                                if (ev_c == 34 and has_super) or (ev_c == 102 and has_alt):
-                                    _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.35)
+                            # Real keyboard shortcuts ONLY (bare Windows/Super tap, Super+G, Alt+Home); never consumer-control Guide
+                            act_kbd = kbd_shortcuts.process_key(ev_c, ev_v, now)
+                            if act_kbd == "guide_toggle":
+                                _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.45)
                     continue
                 if service_connected:
                     continue
@@ -18036,7 +18096,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/system/guide-toggle":
             resume_game = bool(req.get("resumeGame", True))
-            next_open, focused_game = _trigger_global_guide_toggle(force_open=None, resume_game=resume_game, debounce_s=0.35)
+            next_open, focused_game = _trigger_global_guide_toggle(force_open=None, resume_game=resume_game, debounce_s=0.45)
             return self._json(200, {"ok": True, "open": next_open, "keepAbove": next_open, "focusedGame": focused_game})
 
         if path == "/api/system/guide-layer":

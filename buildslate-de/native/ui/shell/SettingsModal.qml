@@ -9,7 +9,7 @@ Item {
     property int activeCategory: 0
     property bool sidebarFocused: true
     property int cardIndex: 0
-    property string versionText: "0.9.8"
+    property string versionText: "0.9.9"
     property string updateButtonLabel: "Check for Updates"
     property bool fpsHudEnabled: false
     property real uiScale: 1.0
