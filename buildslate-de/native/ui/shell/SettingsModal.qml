@@ -11,7 +11,7 @@ Item {
     property int activeCategory: 0
     property bool sidebarFocused: true
     property int cardIndex: 0
-    property string versionText: "0.9.12"
+    property string versionText: "0.9.13"
     property string updateButtonLabel: "Check Updates"
     property bool fpsHudEnabled: false
     property bool backendConnected: false
@@ -366,7 +366,7 @@ Item {
                     anchors.margins: Math.round(16 * settingsModal.uiScale)
                     spacing: Math.round(12 * settingsModal.uiScale)
 
-                    // .s2-brand ("Settings" + "v0.9.12")
+                    // .s2-brand ("Settings" + "v0.9.13")
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: Math.round(8 * settingsModal.uiScale)

@@ -31,6 +31,7 @@ Window {
     property var detailsItem: ({})
     property bool settingsModalOpen: false
     property bool diagnosticsOpen: false
+    property double lastRaiseOrSyncMs: 0
 
     readonly property var items: bridge ? bridge.visibleItems : []
     readonly property var currentItem: (items && items.length > 0 && focusedCardIndex >= 0 && focusedCardIndex < items.length)
@@ -62,6 +63,7 @@ Window {
             diagnosticsOpen = false
             guideBar.focusedIndex = 0
             sfx("confirm")
+            if (bridge) bridge.refreshAppAudio()
         } else if (guideOpen) {
             sfx("back")
         }
@@ -149,6 +151,9 @@ Window {
         }
 
         function onGuideStateSyncRequested(isOpen, openSettingsFlag) {
+            win.lastRaiseOrSyncMs = Date.now()
+            keyRoot.metaSoloPending = false
+            keyRoot.metaPressedAt = 0
             win.guideOpen = Boolean(isOpen)
             if (win.guideOpen) {
                 win.powerModalOpen = false
@@ -156,12 +161,15 @@ Window {
                 win.settingsModalOpen = false
                 win.diagnosticsOpen = false
                 guideBar.focusedIndex = 0
+                if (win.visibility === Window.Minimized) win.visibility = Window.FullScreen
                 win.showFullScreen()
                 win.raise()
                 win.requestActivate()
                 keyRoot.forceActiveFocus()
                 win.sfx("confirm")
+                if (bridge) bridge.refreshAppAudio()
             } else if (openSettingsFlag) {
+                if (win.visibility === Window.Minimized) win.visibility = Window.FullScreen
                 win.showFullScreen()
                 win.raise()
                 win.requestActivate()
@@ -172,6 +180,10 @@ Window {
         }
 
         function onWindowRaiseRequested() {
+            win.lastRaiseOrSyncMs = Date.now()
+            keyRoot.metaSoloPending = false
+            keyRoot.metaPressedAt = 0
+            if (win.visibility === Window.Minimized) win.visibility = Window.FullScreen
             win.showFullScreen()
             win.raise()
             win.requestActivate()
@@ -179,8 +191,10 @@ Window {
         }
 
         function onWindowMinimizeRequested() {
+            // Never minimize the desktop shell window (prevents black screen when exiting apps);
+            // keep it mapped fullscreen behind the running app with lower().
             if (!win.guideOpen) {
-                win.showMinimized()
+                win.lower()
             }
         }
 
@@ -280,13 +294,15 @@ Window {
         }
         if (detailsModalOpen) {
             if (act === "back" || act === "cancel") { sfx("back"); detailsModal.handleBack() }
+            else if (act === "lb") detailsModal.switchOptionsTab(-1)
+            else if (act === "rb") detailsModal.switchOptionsTab(1)
             else if (act === "left") detailsModal.moveFocus(-1)
             else if (act === "right") detailsModal.moveFocus(1)
             else if (act === "confirm" || act === "accept") detailsModal.triggerFocused()
             return
         }
         if (guideOpen) {
-            if (act === "back" || act === "cancel") { openGuideLocal(false); return }
+            if (act === "back" || act === "cancel") { guideBar.handleBack(); return }
             if (act === "lb") { guideBar.moveTab(-1); return }
             if (act === "rb") { guideBar.moveTab(1); return }
             if (act === "up") { guideBar.moveFocus(-1); return }
@@ -383,6 +399,16 @@ Window {
                 return
             }
 
+            // When typing inside a Game Options TextInput, let normal keys pass through cleanly
+            if (win.detailsModalOpen && detailsModal.textInputFocused) {
+                if (event.key === Qt.Key_Escape) {
+                    detailsModal.clearTextFocus()
+                    keyRoot.forceActiveFocus()
+                    event.accepted = true
+                }
+                return
+            }
+
             if (event.key === Qt.Key_Left) { win.handleAction("left"); event.accepted = true }
             else if (event.key === Qt.Key_Right) { win.handleAction("right"); event.accepted = true }
             else if (event.key === Qt.Key_Up) { win.handleAction("up"); event.accepted = true }
@@ -404,9 +430,11 @@ Window {
             if (isSuperKey(event.key)) {
                 var wasSolo = metaSoloPending
                 var elapsed = Date.now() - metaPressedAt
+                var sinceRaise = Date.now() - win.lastRaiseOrSyncMs
                 metaSoloPending = false
                 metaPressedAt = 0
-                if (wasSolo && elapsed >= 0 && elapsed <= 1250) {
+                // Suppress local release toggle if kernel evdev/SIGUSR1 just raised/synced the window
+                if (wasSolo && elapsed >= 0 && elapsed <= 1250 && sinceRaise >= 950) {
                     win.toggleGuideFromKeyboard()
                 }
                 event.accepted = true
@@ -837,13 +865,14 @@ Window {
             id: guideBar
             open: win.guideOpen
             side: bridge ? bridge.guideSide : "right"
-            drawerWidth: bridge ? bridge.guideWidth : 420
+            drawerWidth: bridge ? bridge.guideWidth : 380
             uiScale: win.uiScale
             appRunning: bridge ? bridge.appRunning : false
             runningTitle: bridge ? bridge.runningTitle : ""
             runningTasks: bridge ? bridge.runningTasks : []
             alertsList: bridge ? bridge.alerts : []
             perfMetrics: bridge ? bridge.perfMetrics : ({})
+            appAudioStreams: bridge ? bridge.appAudioStreams : []
             volume: bridge ? bridge.volume : 100
             musicVolume: bridge ? bridge.musicVolume : 35
             sfxVolume: bridge ? bridge.sfxVolume : 55
@@ -858,10 +887,19 @@ Window {
             dndEnabled: bridge ? bridge.dndEnabled : false
             musicEnabled: bridge ? bridge.musicEnabled : true
             fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
+            mangohudEnabled: bridge ? bridge.mangohudEnabled : false
+            perfHudPosition: bridge ? bridge.perfHudPosition : Theme.perfHudPosition
+            perfHudLevelName: bridge ? bridge.perfHudLevelName : "compact"
+            backPaddleMode: bridge ? bridge.backPaddleMode : "hold"
+            quickGridCols: bridge ? bridge.quickGridCols : 4
+            quickHiddenTiles: bridge ? bridge.quickHiddenTiles : []
             themeName: Theme.themeName
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
             updateAvailable: bridge ? bridge.updateAvailable : false
-            versionText: bridge ? bridge.version : "0.9.12"
+            updateBusy: bridge ? bridge.updateBusy : false
+            updateProgressPct: bridge ? bridge.updateProgressPct : 0
+            updateStatusText: bridge ? bridge.updateStatusText : ""
+            versionText: bridge ? bridge.version : "0.9.13"
 
             onCloseRequested: win.openGuideLocal(false)
             onOpenPowerRequested: win.openPowerModal()
@@ -880,18 +918,28 @@ Window {
             onStepVolumeRequested: function(d) { bridge.stepVolume(d) }
             onSetMusicVolumeRequested: function(v) { bridge.setMusicVolume(v) }
             onSetSfxVolumeRequested: function(v) { bridge.setSfxVolume(v) }
-            onSetDrawerWidthRequested: function(px) { bridge.updateUiSetting("guideWidth", px) }
+            onSetDrawerWidthRequested: function(px) { bridge.setGuideWidthLive(px) }
             onQuickActionRequested: function(act, payload) { bridge.runQuickAction(act, payload) }
             onToggleWifiRequested: bridge.toggleWifi()
             onToggleBluetoothRequested: bridge.toggleBluetooth()
             onToggleGameModeRequested: bridge.toggleGameMode()
             onToggleFpsHudRequested: bridge.toggleFpsHud()
+            onSetMangohudRequested: function(en) { bridge.setMangohudEnabled(en) }
+            onSetPerfHudPositionRequested: function(pos) { bridge.setPerfHudPosition(pos) }
+            onSetPerfHudLevelRequested: function(lvl) { bridge.setPerfHudLevel(lvl) }
+            onSetBackPaddleModeRequested: function(m) { bridge.setBackPaddleMode(m) }
+            onSetQuickGridColsRequested: function(c) { bridge.setQuickGridCols(c) }
+            onToggleQuickTileHiddenRequested: function(tid) { bridge.toggleQuickTileHidden(tid) }
             onToggleMusicRequested: bridge.toggleMusicEnabled()
             onCycleHudPosRequested: bridge.cyclePerfHudPosition()
             onCycleThemeRequested: bridge.cycleTheme()
             onRescanLibraryRequested: bridge.rescanLibrary()
             onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
+            onRecheckUpdatesRequested: bridge.recheckUpdates()
             onSwitchLegacyRequested: bridge.switchToLegacy()
+            onRefreshAppAudioRequested: bridge.refreshAppAudio()
+            onSetAppAudioVolumeRequested: function(sid, vol) { bridge.setAppAudioVolume(sid, vol) }
+            onToggleAppAudioMuteRequested: function(sid, mut) { bridge.toggleAppAudioMute(sid, mut) }
             onFocusTaskRequested: function(iid, title, pid) {
                 bridge.focusTask(iid, title, pid)
                 win.openGuideLocal(false)
@@ -900,6 +948,7 @@ Window {
                 bridge.terminateTask(iid, title, pid)
             }
             onClearAlertsRequested: bridge.clearAlerts()
+            onTestAlertRequested: bridge.pushTestAlert()
             onSfxMove: win.sfx("move")
             onSfxConfirm: win.sfx("confirm")
         }
@@ -910,9 +959,16 @@ Window {
             open: win.detailsModalOpen
             itemData: win.detailsItem
             extraInfo: bridge ? bridge.detailsInfo : ({})
+            allTabs: bridge ? bridge.tabs : []
             musicEnabled: bridge ? bridge.musicEnabled : true
+            sgdbSearchResults: bridge ? bridge.sgdbSearchResults : []
+            sgdbAssets: bridge ? bridge.sgdbAssets : []
+            sgdbStatus: bridge ? bridge.sgdbStatus : ""
+            themeCandidates: bridge ? bridge.themeCandidates : []
+            protonTools: bridge ? bridge.protonTools : []
+            protonAssigned: bridge ? bridge.protonAssigned : ({})
             uiScale: win.uiScale
-            onCloseRequested: { win.sfx("back"); win.detailsModalOpen = false }
+            onCloseRequested: { win.sfx("back"); win.detailsModalOpen = false; keyRoot.forceActiveFocus() }
             onPlayRequested: function(iid) {
                 win.detailsModalOpen = false
                 bridge.launchItem(iid)
@@ -920,6 +976,9 @@ Window {
             onRefreshMetaRequested: function(iid) {
                 bridge.fetchGameDetails(iid)
                 bridge.rescanLibrary()
+            }
+            onOptionsOpenedRequested: function(iid) {
+                bridge.loadProtonTools()
             }
             onStopRunningRequested: function(iid, title) {
                 bridge.terminateTask(iid, title, 0)
@@ -931,9 +990,42 @@ Window {
             onTogglePinRequested: function(iid) {
                 bridge.togglePinToDock(iid)
             }
-            onUninstallRequested: function(iid) {
+            onUninstallRequested: function(iid, delSaves) {
                 win.detailsModalOpen = false
-                bridge.uninstallItem(iid)
+                bridge.uninstallItemWithOptions(iid, delSaves)
+            }
+            onSaveMetaRequested: function(iid, title, desc, itemType, inputBridge) {
+                bridge.saveItemMeta(iid, title, desc, itemType, inputBridge)
+            }
+            onToggleTabRequested: function(iid, tid) {
+                bridge.toggleItemTab(iid, tid)
+            }
+            onResetArtworkRequested: function(iid, kind) {
+                bridge.resetItemArtwork(iid, kind)
+            }
+            onRefetchArtworkRequested: function(iid) {
+                bridge.refetchItemArtwork(iid)
+            }
+            onSearchSgdbRequested: function(q) {
+                bridge.searchSgdb(q)
+            }
+            onLoadSgdbAssetsRequested: function(gid, kind) {
+                bridge.loadSgdbAssets(gid, kind)
+            }
+            onApplySgdbAssetRequested: function(iid, kind, url) {
+                bridge.applySgdbAsset(iid, kind, url)
+            }
+            onSearchThemeRequested: function(iid, q) {
+                bridge.searchThemeMusic(iid, q)
+            }
+            onSelectThemeRequested: function(iid, url, title, source, mode) {
+                bridge.selectThemeMusic(iid, url, title, source, mode)
+            }
+            onSetThemeTrimRequested: function(iid, sec) {
+                bridge.setThemeTrim(iid, sec)
+            }
+            onSetProtonRequested: function(iid, tool, appid) {
+                bridge.setItemProton(iid, tool, appid)
             }
             onSfxMove: win.sfx("move")
             onSfxConfirm: win.sfx("confirm")
@@ -942,7 +1034,7 @@ Window {
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.12"
+            versionText: bridge ? bridge.version : "0.9.13"
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check Updates"
             fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
             backendConnected: bridge ? bridge.backendConnected : false
@@ -1025,7 +1117,7 @@ Window {
             active: win.splashActive
             libraryReady: Boolean(bridge && !bridge.libraryLoading)
             splashStyle: bridge ? bridge.splashStyle : "bloom"
-            versionText: bridge ? bridge.version : "0.9.12"
+            versionText: bridge ? bridge.version : "0.9.13"
             uiScale: win.uiScale
             onSoundRequested: {
                 if (bridge) bridge.playSplashSound("")

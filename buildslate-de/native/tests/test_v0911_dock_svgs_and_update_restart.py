@@ -122,14 +122,17 @@ class TestVerbatimTwoToneDockSvgs(unittest.TestCase):
         self.assertIn('image://art/dock/', dock_qml)
         self.assertIn('Theme.accent', dock_qml)
         self.assertIn('Theme.accent2', dock_qml)
-        self.assertIn('=== "amazon" ? 40 : 34', dock_qml)
+        self.assertIn('String(stWrap.modelData.icon) === "amazon"', dock_qml)
+        self.assertIn('String(stWrap.modelData.icon) === "steam"', dock_qml)
+        self.assertIn('String(stWrap.modelData.icon) === "steamlink"', dock_qml)
+        self.assertIn('? 40 : 34', dock_qml)
         self.assertIn('dockRoot.dockSvgUrl("add_app")', dock_qml)
         self.assertIn('dockRoot.dockSvgUrl("settings")', dock_qml)
 
 
 class TestNativeUpdateAndRestartFlow(unittest.TestCase):
     def test_version_bumped_to_0911(self) -> None:
-        self.assertEqual(VERSION, "0.9.12")
+        self.assertEqual(VERSION, "0.9.13")
 
     def test_update_button_action_state_machine(self) -> None:
         self.assertEqual(plan_update_button_action(True, False, False), "noop")

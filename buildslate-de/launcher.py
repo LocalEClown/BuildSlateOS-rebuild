@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.12"
+VERSION = "0.9.13"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -12945,6 +12945,35 @@ def _minimize_launcher_window():
     lpid_set = set(launcher_pids)
     did = _signal_launcher_shell_layer(raise_window=False)
     is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+    # In Native Shell mode, BuildSlateOS IS the desktop background — NEVER minimize it
+    # (minimizing leaves a black Wayland canvas whenever a launched app closes!).
+    # Instead lower it cleanly behind the active app while keeping it mapped fullscreen.
+    if _NATIVE_SHELL_ACTIVE:
+        try:
+            js_lower = _build_kwin_launcher_layer_script(
+                launcher_pids,
+                keep_above=False,
+                focus=False,
+                minimize=True,
+                allow_minimize=False,
+            )
+            if _kwin_run_script(js_lower):
+                did = True
+            if shutil.which("wmctrl") and not is_wayland:
+                r = subprocess.run(["wmctrl", "-lpx"], capture_output=True, text=True, timeout=1.5)
+                for ln in (r.stdout or "").splitlines():
+                    parts = ln.split(None, 5)
+                    if len(parts) < 6:
+                        continue
+                    wid, wpid_s, wclass, wtitle = parts[0], parts[2], parts[3], parts[5].strip()
+                    wpid = int(wpid_s) if wpid_s.isdigit() else 0
+                    if _is_launcher_window_meta(pid=wpid, title=wtitle, res_class=wclass, launcher_pids=lpid_set):
+                        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "remove,above"], capture_output=True, timeout=1.5)
+                        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,below"], capture_output=True, timeout=1.5)
+                        did = True
+        except Exception:
+            pass
+        return did
     try:
         if shutil.which("wlrctl"):
             for pred in ("app_id:org.buildslatede.shell", "app_id:buildslate-de-shell", "title:BuildSlateOS", "title:BuildSlateDE"):
@@ -13216,13 +13245,17 @@ def _capture_foreground_before_guide():
     return _LAST_FOREGROUND_WIN
 
 
-def _build_kwin_launcher_layer_script(launcher_pids, keep_above=False, focus=False, minimize=False):
-    """Build an idempotent KWin script that never flaps fullScreen/keepAbove unless state actually changes."""
+def _build_kwin_launcher_layer_script(launcher_pids, keep_above=False, focus=False, minimize=False, allow_minimize=True):
+    """Build an idempotent KWin script that never flaps fullScreen/keepAbove unless state actually changes.
+    When allow_minimize=False (Native Shell desktop mode), lowering keeps BuildSlateOS mapped fullscreen
+    behind apps (keepBelow=true, minimized=false) so closing any app returns to Home instantly with zero black screen.
+    """
     return (
         "var lpids = %s;\n"
         "var ka = %s;\n"
         "var foc = %s;\n"
         "var minz = %s;\n"
+        "var allowMin = %s;\n"
         "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();\n"
         "var isOverlayHud = function(w) {\n"
         "  var cap = String(w.caption || '').toLowerCase();\n"
@@ -13247,11 +13280,17 @@ def _build_kwin_launcher_layer_script(launcher_pids, keep_above=False, focus=Fal
         "    continue;\n"
         "  }\n"
         "  if (isLauncher(w)) {\n"
-        "    if (minz) {\n"
+        "    if (minz && allowMin) {\n"
         "      try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
         "      try { if (w.fullScreen) w.fullScreen = false; } catch (e) {}\n"
         "      try { if (!w.minimized) w.minimized = true; } catch (e) {}\n"
+        "    } else if (minz && !allowMin) {\n"
+        "      try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
+        "      try { if (w.minimized) w.minimized = false; } catch (e) {}\n"
+        "      try { if (!w.fullScreen) w.fullScreen = true; } catch (e) {}\n"
+        "      try { if (!w.keepBelow) w.keepBelow = true; } catch (e) {}\n"
         "    } else {\n"
+        "      try { if (w.keepBelow) w.keepBelow = false; } catch (e) {}\n"
         "      try { if (w.minimized) w.minimized = false; } catch (e) {}\n"
         "      if (foc) {\n"
         "        try { if (!w.onAllDesktops) w.onAllDesktops = true; } catch (e) {}\n"
@@ -13267,12 +13306,20 @@ def _build_kwin_launcher_layer_script(launcher_pids, keep_above=False, focus=Fal
         "    try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
         "  }\n"
         "}\n"
-    ) % (json.dumps(list(launcher_pids)), "true" if keep_above else "false", "true" if focus else "false", "true" if minimize else "false")
+    ) % (
+        json.dumps(list(launcher_pids)),
+        "true" if keep_above else "false",
+        "true" if focus else "false",
+        "true" if minimize else "false",
+        "true" if allow_minimize else "false",
+    )
 
 
 def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
     if DRY_LAUNCH:
         return True
+    if minimize and _NATIVE_SHELL_ACTIVE:
+        return _minimize_launcher_window()
     launcher_pids = _launcher_browser_pids()
     lpid_set = set(launcher_pids)
     is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
@@ -13363,7 +13410,13 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
                     subprocess.run(["kdotool", "windowactivate", w], capture_output=True, timeout=1.5)
                 did = True
 
-        js_layer = _build_kwin_launcher_layer_script(launcher_pids, keep_above=keep_above, focus=focus, minimize=minimize)
+        js_layer = _build_kwin_launcher_layer_script(
+            launcher_pids,
+            keep_above=keep_above,
+            focus=focus,
+            minimize=minimize,
+            allow_minimize=not _NATIVE_SHELL_ACTIVE,
+        )
         if _kwin_run_script(js_layer):
             did = True
 
@@ -14636,6 +14689,7 @@ class _InputServiceBridge:
         self._stick_dirs = {"left": False, "right": False, "up": False, "down": False}
 
         self._last_guide_open = False
+        self._guide_open_ts = 0.0
         self._last_game_running = False
         self._last_cfg_sig = None
         self._last_renew_ts = 0.0
@@ -15017,6 +15071,8 @@ class _InputServiceBridge:
     def set_guide_open(self, is_open, resume_game=True):
         is_open = bool(is_open)
         if is_open:
+            with self._lock:
+                self._guide_open_ts = time.monotonic()
             return self.set_owner("guide_bar", lease_seconds=15.0, reason="guide-open")
         with self._lock:
             game_running = bool(self._game_running)
@@ -15379,14 +15435,22 @@ class _InputServiceBridge:
             close_stale_guide = False
             with self._lock:
                 prev_owner = self._owner
-                if ev.get("owner"):
-                    self._owner = str(ev["owner"])
+                ev_owner = str(ev.get("owner") or "")
+                in_guide_grace = (
+                    bool(self._guide_open)
+                    and ev_owner
+                    and ev_owner != "guide_bar"
+                    and (time.monotonic() - self._guide_open_ts) < 1.8
+                    and reason not in ("lease_expired", "emergency_ungrab")
+                )
+                if ev_owner and not in_guide_grace:
+                    self._owner = ev_owner
                 if "game_running" in ev:
                     self._game_running = bool(ev["game_running"])
                 if "grabbed" in ev:
                     self._grabbed = bool(ev["grabbed"])
                 new_owner = self._owner
-                if new_owner != "guide_bar" and self._guide_open:
+                if not in_guide_grace and new_owner != "guide_bar" and self._guide_open:
                     self._guide_open = False
                     self._last_guide_open = False
                     close_stale_guide = True
@@ -15777,12 +15841,21 @@ def _plan_guide_wm_transition(next_open, native_layer, resume_game, has_active_s
     }
 
 
-def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55, open_settings=False, block_wm=False):
-    """Toggle or set Quick Guide overlay state without blocking the input-service socket loop."""
+def _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.55, open_settings=False, block_wm=False, source="generic"):
+    """Toggle or set Quick Guide overlay state without blocking the input-service socket loop.
+
+    Deduplicates secondary triggers (e.g. a slow labwc rc.xml python3 subprocess or Qt QML
+    Keys.onReleased arriving 0.5-1.4s after kernel evdev already handled the same Super tap)
+    so pressing Windows/Super never flashes Home/Guide for 1 second and immediately closes it.
+    """
     global _GUIDE_TOGGLE_SEQ, _GUIDE_LAST_TOGGLE_TS, _GUIDE_WM_GEN, _LAST_FOREGROUND_WIN
     now = time.monotonic()
+    src = str(source or "generic").strip().lower()
+    eff_debounce = float(debounce_s or 0.0)
+    if force_open is None and src in ("compositor", "qml"):
+        eff_debounce = max(eff_debounce, 1.50)
     with _active_lock:
-        if force_open is None and debounce_s > 0 and (now - _GUIDE_LAST_TOGGLE_TS < debounce_s):
+        if force_open is None and eff_debounce > 0 and (now - _GUIDE_LAST_TOGGLE_TS < eff_debounce):
             return bool(_BRIDGE_STATE.get("guideOpen")), False
         _GUIDE_LAST_TOGGLE_TS = now
         if force_open is None:
@@ -15977,7 +16050,7 @@ def _js_select_exit_watcher():
     fds = {}       # js_fd -> path
     ev_fds = {}    # ev_fd -> path (gamepads / controller consumer nodes)
     kbd_fds = {}   # kbd_fd -> path (physical keyboards for global Super tap / Super+G / Alt+Home)
-    kbd_shortcuts = _KeyboardShortcutTracker()
+    kbd_trackers = {}  # kbd_fd -> _KeyboardShortcutTracker (per-device so multi-HID receivers never interfere)
     ev_meta = {}   # ev_fd -> metadata from _read_evdev_gamepad_meta
     ev_btns = {}   # ev_fd -> {slot: float}
     ev_axes = {}   # ev_fd -> {role: raw_int}
@@ -15989,6 +16062,7 @@ def _js_select_exit_watcher():
     bp_btns_down = set()
     bp_mouse_active = False
     prev_mouse_active = False
+    prev_session_active = False
     last_force_seq = 0
     triggered = False
     last_scan = 0.0
@@ -16144,6 +16218,12 @@ def _js_select_exit_watcher():
                 manual_mouse = bool(_MOUSE_MODE_ACTIVE)
                 force_seq_now = int(_MOUSE_MODE_FORCE_SEQ)
                 guide_open_now = bool(_BRIDGE_STATE.get("guideOpen"))
+                _BRIDGE_STATE["evdevKeyboardActive"] = bool(kbd_fds)
+            # Whenever the last launched app exits, immediately restore BuildSlateOS Home focus
+            # (clears keepBelow and restores input focus even if buildslate-input is disconnected).
+            if prev_session_active and not session_active and not guide_open_now and not DRY_LAUNCH:
+                threading.Thread(target=_focus_launcher_window, daemon=True, name="watcher-restore-home").start()
+            prev_session_active = session_active
             # Atomically sync explicit UI/API mouse-mode ON/OFF commands so turning OFF never sticks ON
             if force_seq_now != last_force_seq:
                 last_force_seq = force_seq_now
@@ -16183,6 +16263,7 @@ def _js_select_exit_watcher():
                         except OSError:
                             pass
                         kbd_fds.pop(kfd, None)
+                        kbd_trackers.pop(kfd, None)
 
             if now - last_scan >= 1.5:
                 last_scan = now
@@ -16220,6 +16301,7 @@ def _js_select_exit_watcher():
                                 continue
                         if _is_evdev_keyboard_device(fd, evp, excluded_devnodes=excluded_nodes):
                             kbd_fds[fd] = evp
+                            kbd_trackers[fd] = _KeyboardShortcutTracker()
                         else:
                             os.close(fd)
                     except OSError:
@@ -16247,7 +16329,7 @@ def _js_select_exit_watcher():
                 _close_js_fds(fds)
                 _close_js_fds(ev_fds)
                 _close_js_fds(kbd_fds)
-                kbd_shortcuts.reset()
+                kbd_trackers.clear()
                 ev_meta.clear()
                 ev_btns.clear()
                 ev_axes.clear()
@@ -16264,6 +16346,7 @@ def _js_select_exit_watcher():
             now = time.monotonic()
             for fd in readable:
                 if fd in kbd_fds:
+                    tracker = kbd_trackers.setdefault(fd, _KeyboardShortcutTracker())
                     while True:
                         try:
                             chunk = os.read(fd, _INPUT_EVENT.size)
@@ -16275,19 +16358,19 @@ def _js_select_exit_watcher():
                             except OSError:
                                 pass
                             kbd_fds.pop(fd, None)
-                            kbd_shortcuts.reset()
+                            kbd_trackers.pop(fd, None)
                             break
                         if not chunk or len(chunk) < _INPUT_EVENT.size:
                             break
                         _, _, ev_t, ev_c, ev_v = _INPUT_EVENT.unpack(chunk)
                         if ev_t == 0 and ev_c == 3:
                             # EV_SYN / SYN_DROPPED: kernel dropped events, clear held key state
-                            kbd_shortcuts.reset()
+                            tracker.reset()
                         elif ev_t == _EV_KEY:
                             # Real keyboard shortcuts ONLY (bare Windows/Super tap, Super+G, Alt+Home); never consumer-control Guide
-                            act_kbd = kbd_shortcuts.process_key(ev_c, ev_v, now)
+                            act_kbd = tracker.process_key(ev_c, ev_v, now)
                             if act_kbd == "guide_toggle":
-                                _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.45)
+                                _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.45, source="evdev")
                     continue
                 if service_connected:
                     continue
@@ -17206,6 +17289,7 @@ class Handler(BaseHTTPRequestHandler):
                 "launchPhase": bphase,
                 "guideToggleSeq": gseq,
                 "guideOpen": gopen,
+                "evdevKeyboardActive": bool(_BRIDGE_STATE.get("evdevKeyboardActive")),
                 "guideSide": "left" if gside == "left" else "right",
                 "uiScale": ui_scale_pref or "auto",
                 "guideScale": guide_scale_pref,
@@ -18163,7 +18247,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/system/guide-toggle":
             resume_game = bool(req.get("resumeGame", True))
-            next_open, focused_game = _trigger_global_guide_toggle(force_open=None, resume_game=resume_game, debounce_s=0.45)
+            src = str(req.get("source") or "generic")
+            next_open, focused_game = _trigger_global_guide_toggle(force_open=None, resume_game=resume_game, debounce_s=0.45, source=src)
             return self._json(200, {"ok": True, "open": next_open, "keepAbove": next_open, "focusedGame": focused_game})
 
         if path == "/api/system/guide-layer":

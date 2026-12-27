@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 .couch-launcher-data/
+.buildslate-de-data/
+*.tar.gz
+*.tar.gz.sha256

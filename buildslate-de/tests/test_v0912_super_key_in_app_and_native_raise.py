@@ -25,7 +25,7 @@ _SPEC.loader.exec_module(launcher)
 
 class TestV0912SuperKeyInAppAndNativeRaise(unittest.TestCase):
     def test_version_is_0912(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.9.12")
+        self.assertEqual(launcher.VERSION, "0.9.13")
 
     def test_stale_missed_key_release_never_permanently_blocks_super_tap(self) -> None:
         tracker = launcher._KeyboardShortcutTracker(super_max_tap_s=1.25, stale_key_s=4.0)

@@ -2,34 +2,71 @@ import QtQuick
 import QtQuick.Layouts
 import tokens 1.0
 
-// Exact 1:1 visual port of Web UI Game Details Modal (.gd-sheet, styles.css lines 1126-1430)
-// Matches user screenshot: hero art + subtle emblem, top-left logo, top-right source pill + circular X,
-// cyan genre/players line, description, muted release/developer line, and bottom glass action bar with
-// Cyan-Violet Play button, 5 uppercase stats, and 6 square-rounded icon buttons (Gear, Power, Speaker, Star, Pin, Trash).
+// Exact 1:1 visual & functional port of Web UI Game Details Modal (.gd-sheet + .gd-options, styles.css & gamedetails.js)
+// Overview matches the user screenshot 1:1; Gear button opens the full 4-tab Game Options panel
+// (Choose artwork, General, Music, Manage) and Trash opens inline Uninstall confirmation with Delete Saves toggle.
 Item {
     id: detailsModal
     property bool open: false
     property var itemData: ({})
     property var extraInfo: ({})
+    property var allTabs: []
     property bool musicEnabled: true
-    property bool confirmUninstallOpen: false
-    property int focusedBtn: 0 // 0=Play, 1=Options, 2=Stop, 3=Music, 4=Favorite, 5=Pin, 6=Uninstall, 7=Close
+    property var sgdbSearchResults: []
+    property var sgdbAssets: []
+    property string sgdbStatus: ""
+    property var themeCandidates: []
+    property var protonTools: []
+    property var protonAssigned: ({})
     property real uiScale: 1.0
+
+    property bool optionsOpen: false
+    property int optionsTab: 0 // 0=Choose artwork, 1=General, 2=Music, 3=Manage
+    property bool confirmUninstallOpen: false
+    property bool deleteSavesChecked: false
+    property int focusedBtn: 0 // Overview: 0=Play, 1=Options, 2=Stop, 3=Music, 4=Favorite, 5=Pin, 6=Uninstall, 7=Close
+                               // Confirm: 0=Cancel, 1=DeleteSavesToggle, 2=Uninstall
+
+    // Editable options state synced when itemData changes or Options opens
+    property string editTitle: ""
+    property string editDescription: ""
+    property string editType: "game"
+    property string editInputBridge: "auto"
+    property string sgdbQuery: ""
+    property string selectedArtKind: "grid" // "grid" | "hero" | "logo"
+    property int selectedSgdbGameId: 0
+    property string themeQuery: ""
+    property real editTrimSec: 0.0
+
+    readonly property bool textInputFocused: sgdbInput.activeFocus || titleInput.activeFocus || descInput.activeFocus || themeInput.activeFocus
 
     signal closeRequested()
     signal playRequested(string itemId)
     signal refreshMetaRequested(string itemId)
+    signal optionsOpenedRequested(string itemId)
     signal stopRunningRequested(string itemId, string title)
     signal toggleMusicRequested()
     signal toggleFavoriteRequested(string itemId)
     signal togglePinRequested(string itemId)
-    signal uninstallRequested(string itemId)
+    signal uninstallRequested(string itemId, bool deleteSaves)
+    signal saveMetaRequested(string itemId, string title, string description, string itemType, string inputBridge)
+    signal toggleTabRequested(string itemId, string tabId)
+    signal resetArtworkRequested(string itemId, string kind)
+    signal refetchArtworkRequested(string itemId)
+    signal searchSgdbRequested(string query)
+    signal loadSgdbAssetsRequested(int gameId, string kind)
+    signal applySgdbAssetRequested(string itemId, string kind, string url)
+    signal searchThemeRequested(string itemId, string query)
+    signal selectThemeRequested(string itemId, string url, string title, string source, string mode)
+    signal setThemeTrimRequested(string itemId, real trimSec)
+    signal setProtonRequested(string itemId, string tool, int appid)
     signal sfxMove()
     signal sfxConfirm()
 
     readonly property bool isRunning: Boolean(itemData.running)
     readonly property bool isFav: Boolean(itemData.favorite)
     readonly property bool isPinned: Boolean(itemData.pinned)
+    readonly property bool isGameItem: String(itemData.type || "game").toLowerCase() !== "app"
 
     readonly property string playtimeDisplay: {
         var mins = Number(itemData.playtimeMinutes || 0)
@@ -43,11 +80,7 @@ Item {
         return itemData.playtime ? String(itemData.playtime) : "--"
     }
 
-    readonly property string categoryLabel: {
-        var t = String(itemData.type || "game").toLowerCase()
-        return t === "app" ? "App" : "Game"
-    }
-
+    readonly property string categoryLabel: isGameItem ? "Game" : "App"
     readonly property string sourceLabel: String(itemData.source || categoryLabel)
 
     readonly property string genrePlayersLine: {
@@ -87,14 +120,92 @@ Item {
         return parts.join("  ·  ")
     }
 
-    readonly property string hltbMain: String((extraInfo && extraInfo.hltbMain) || itemData.hltbMain || "")
-    readonly property string hltbExtra: String((extraInfo && extraInfo.hltbExtra) || itemData.hltbExtra || "")
-    readonly property string hltbComp: String((extraInfo && extraInfo.hltbComp) || itemData.hltbComp || "")
+    readonly property string hltbMain: {
+        var v = String((extraInfo && extraInfo.hltbMain) || itemData.hltbMain || "").trim()
+        return v.length > 0 ? v : (isGameItem ? "N/A" : "")
+    }
+    readonly property string hltbExtra: {
+        var v = String((extraInfo && extraInfo.hltbExtra) || itemData.hltbExtra || "").trim()
+        return v.length > 0 ? v : (isGameItem ? "N/A" : "")
+    }
+    readonly property string hltbComp: {
+        var v = String((extraInfo && extraInfo.hltbComp) || itemData.hltbComp || "").trim()
+        return v.length > 0 ? v : (isGameItem ? "N/A" : "")
+    }
+
+    readonly property var assignableTabs: {
+        var out = []
+        var src = Array.isArray(allTabs) ? allTabs : []
+        for (var i = 0; i < src.length; i++) {
+            var t = src[i]
+            if (!t) continue
+            var tid = String(t.id || "").toLowerCase()
+            if (tid === "recent" || tid === "all" || tid === "favorites") continue
+            out.push({ id: tid, label: String(t.label || tid) })
+        }
+        return out
+    }
+
+    readonly property var assignedTabsList: {
+        var raw = itemData && itemData.assignedTabs ? itemData.assignedTabs : []
+        return Array.isArray(raw) ? raw : []
+    }
+
+    readonly property string currentProtonLayer: {
+        var iid = String(itemData.id || "")
+        if (protonAssigned && protonAssigned[iid]) return String(protonAssigned[iid])
+        return "Auto (Default)"
+    }
+
+    function hasTabAssigned(tid) {
+        var target = String(tid || "").toLowerCase()
+        for (var i = 0; i < assignedTabsList.length; i++) {
+            if (String(assignedTabsList[i]).toLowerCase() === target) return true
+        }
+        return false
+    }
+
+    function syncEditableFields() {
+        editTitle = String(itemData.title || "")
+        editDescription = String((extraInfo && extraInfo.description) || itemData.description || "")
+        editType = String(itemData.type || "game").toLowerCase() === "app" ? "app" : "game"
+        var ib = String(itemData.inputBridge || "auto").toLowerCase()
+        editInputBridge = (ib === "hybrid" || ib === "keys" || ib === "off") ? ib : "auto"
+        sgdbQuery = String(itemData.title || "")
+        themeQuery = String(itemData.title || "")
+        editTrimSec = Number(itemData.musicTrimStart || 0)
+    }
+
+    function openOptionsPanel() {
+        syncEditableFields()
+        confirmUninstallOpen = false
+        optionsOpen = true
+        optionsTab = 0
+        optionsOpenedRequested(String(itemData.id || ""))
+    }
+
+    function clearTextFocus() {
+        if (sgdbInput.activeFocus) sgdbInput.focus = false
+        if (titleInput.activeFocus) titleInput.focus = false
+        if (descInput.activeFocus) descInput.focus = false
+        if (themeInput.activeFocus) themeInput.focus = false
+    }
+
+    function switchOptionsTab(delta) {
+        if (!optionsOpen) return
+        clearTextFocus()
+        optionsTab = (optionsTab + delta + 4) % 4
+        sfxMove()
+    }
 
     function moveFocus(delta) {
         if (confirmUninstallOpen) {
-            focusedBtn = (focusedBtn === 0) ? 1 : 0
+            focusedBtn = (focusedBtn + delta + 3) % 3
             sfxMove()
+            return
+        }
+        if (optionsOpen) {
+            switchOptionsTab(delta)
             return
         }
         focusedBtn = (focusedBtn + delta + 8) % 8
@@ -102,9 +213,18 @@ Item {
     }
 
     function handleBack() {
+        if (textInputFocused) {
+            clearTextFocus()
+            return
+        }
         if (confirmUninstallOpen) {
             confirmUninstallOpen = false
             focusedBtn = 6
+            return
+        }
+        if (optionsOpen) {
+            optionsOpen = false
+            focusedBtn = 1
             return
         }
         closeRequested()
@@ -114,23 +234,42 @@ Item {
         var iid = String(itemData.id || "")
         if (confirmUninstallOpen) {
             if (focusedBtn === 1) {
+                deleteSavesChecked = !deleteSavesChecked
+                sfxMove()
+            } else if (focusedBtn === 2) {
                 confirmUninstallOpen = false
-                uninstallRequested(iid)
+                optionsOpen = false
+                sfxConfirm()
+                uninstallRequested(iid, deleteSavesChecked)
             } else {
                 confirmUninstallOpen = false
                 focusedBtn = 6
             }
             return
         }
+        if (optionsOpen) {
+            if (optionsTab === 1) {
+                sfxConfirm()
+                saveMetaRequested(iid, editTitle, editDescription, editType, editInputBridge)
+            } else if (optionsTab === 0 && sgdbQuery.trim().length > 0) {
+                sfxConfirm()
+                searchSgdbRequested(sgdbQuery.trim())
+            } else if (optionsTab === 2 && themeQuery.trim().length > 0) {
+                sfxConfirm()
+                searchThemeRequested(iid, themeQuery.trim())
+            }
+            return
+        }
         sfxConfirm()
         if (focusedBtn === 0) playRequested(iid)
-        else if (focusedBtn === 1) refreshMetaRequested(iid)
+        else if (focusedBtn === 1) openOptionsPanel()
         else if (focusedBtn === 2) {
             if (isRunning) stopRunningRequested(iid, String(itemData.title || ""))
         } else if (focusedBtn === 3) toggleMusicRequested()
         else if (focusedBtn === 4) toggleFavoriteRequested(iid)
         else if (focusedBtn === 5) togglePinRequested(iid)
         else if (focusedBtn === 6) {
+            deleteSavesChecked = false
             confirmUninstallOpen = true
             focusedBtn = 0
         } else closeRequested()
@@ -138,8 +277,22 @@ Item {
 
     onOpenChanged: {
         if (open) {
+            optionsOpen = false
+            optionsTab = 0
             confirmUninstallOpen = false
+            deleteSavesChecked = false
             focusedBtn = 0
+            selectedSgdbGameId = 0
+            selectedArtKind = "grid"
+            syncEditableFields()
+        } else {
+            clearTextFocus()
+        }
+    }
+
+    onItemDataChanged: {
+        if (open && !textInputFocused) {
+            syncEditableFields()
         }
     }
 
@@ -181,7 +334,6 @@ Item {
         Item {
             anchors.fill: parent
 
-            // Ambient colored wash top-right
             Rectangle {
                 anchors.fill: parent
                 color: Theme.mixColor(detailsModal.itemData.color || "#3b1d36", sheet.color, 0.36, 1.0)
@@ -194,7 +346,8 @@ Item {
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 smooth: true
-                opacity: status === Image.Ready ? 0.85 : 0.0
+                opacity: status === Image.Ready ? (detailsModal.optionsOpen ? 0.34 : 0.85) : 0.0
+                Behavior on opacity { NumberAnimation { duration: 200 } }
             }
 
             // Subtle geometric ambient rings in upper-right when hero art is absent (matches screenshot aesthetic)
@@ -229,9 +382,9 @@ Item {
             Rectangle {
                 anchors.fill: parent
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: Theme.isLight ? Qt.rgba(248/255, 249/255, 252/255, 0.16) : Qt.rgba(10/255, 11/255, 20/255, 0.24) }
-                    GradientStop { position: 0.52; color: Theme.isLight ? Qt.rgba(248/255, 249/255, 252/255, 0.62) : Qt.rgba(14/255, 15/255, 25/255, 0.66) }
-                    GradientStop { position: 0.82; color: Theme.isLight ? Theme.panelSolid : Qt.rgba(15/255, 16/255, 25/255, 0.95) }
+                    GradientStop { position: 0.0; color: Theme.isLight ? Qt.rgba(248/255, 249/255, 252/255, detailsModal.optionsOpen ? 0.80 : 0.16) : Qt.rgba(10/255, 11/255, 20/255, detailsModal.optionsOpen ? 0.84 : 0.24) }
+                    GradientStop { position: 0.52; color: Theme.isLight ? Qt.rgba(248/255, 249/255, 252/255, detailsModal.optionsOpen ? 0.92 : 0.62) : Qt.rgba(14/255, 15/255, 25/255, detailsModal.optionsOpen ? 0.94 : 0.66) }
+                    GradientStop { position: 0.82; color: Theme.isLight ? Theme.panelSolid : Qt.rgba(15/255, 16/255, 25/255, 0.96) }
                     GradientStop { position: 1.0; color: sheet.color }
                 }
             }
@@ -247,7 +400,9 @@ Item {
             }
         }
 
+        // ==================== MODE A: OVERVIEW VIEW (1:1 HADES SCREENSHOT) ====================
         ColumnLayout {
+            visible: !detailsModal.optionsOpen
             anchors.fill: parent
             anchors.leftMargin: Math.round(34 * detailsModal.uiScale)
             anchors.rightMargin: Math.round(34 * detailsModal.uiScale)
@@ -255,7 +410,7 @@ Item {
             anchors.bottomMargin: Math.round(28 * detailsModal.uiScale)
             spacing: Math.round(18 * detailsModal.uiScale)
 
-            // ==================== TOP BAR: Logo (Left) + Source Pill & Circular Close (Right) ====================
+            // TOP BAR: Logo (Left) + Source Pill & Circular Close (Right)
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Math.round(16 * detailsModal.uiScale)
@@ -346,7 +501,7 @@ Item {
             // Flexible breathing room for hero artwork
             Item { Layout.fillHeight: true }
 
-            // ==================== MIDDLE METADATA: Cyan Genres/Players + Description + Release/Dev ====================
+            // MIDDLE METADATA: Cyan Genres/Players + Description + Release/Dev
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.maximumWidth: Math.round(740 * detailsModal.uiScale)
@@ -387,11 +542,11 @@ Item {
                 }
             }
 
-            // Optional inline Uninstall Confirmation Bar (safe, zero window.confirm)
+            // Inline Uninstall Confirmation Bar with "Also delete saves & Proton prefix data" toggle
             Rectangle {
                 visible: detailsModal.confirmUninstallOpen
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.round(62 * detailsModal.uiScale)
+                Layout.preferredHeight: Math.round(72 * detailsModal.uiScale)
                 radius: Math.round(16 * detailsModal.uiScale)
                 color: Qt.rgba(239/255, 68/255, 68/255, 0.16)
                 border.width: 1
@@ -403,14 +558,67 @@ Item {
                     anchors.rightMargin: Math.round(18 * detailsModal.uiScale)
                     spacing: Math.round(12 * detailsModal.uiScale)
 
-                    Text {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        text: "Remove or uninstall \"" + String(detailsModal.itemData.title || "") + "\"?"
-                        color: "#fecaca"
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Math.round(14 * detailsModal.uiScale)
-                        font.weight: Font.Bold
-                        elide: Text.ElideRight
+                        spacing: Math.round(4 * detailsModal.uiScale)
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Remove or uninstall \"" + String(detailsModal.itemData.title || "") + "\"?"
+                            color: "#fecaca"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(14 * detailsModal.uiScale)
+                            font.weight: Font.Bold
+                            elide: Text.ElideRight
+                        }
+
+                        // Delete saves & Proton prefix checkbox toggle
+                        Row {
+                            spacing: Math.round(8 * detailsModal.uiScale)
+
+                            Rectangle {
+                                width: Math.round(18 * detailsModal.uiScale)
+                                height: width
+                                radius: Math.round(4 * detailsModal.uiScale)
+                                color: detailsModal.deleteSavesChecked ? "#ef4444" : Qt.rgba(1, 1, 1, 0.08)
+                                border.width: detailsModal.focusedBtn === 1 ? 2 : 1
+                                border.color: detailsModal.focusedBtn === 1 ? Theme.accent : (detailsModal.deleteSavesChecked ? "#fca5a5" : Qt.rgba(1, 1, 1, 0.35))
+
+                                Text {
+                                    visible: detailsModal.deleteSavesChecked
+                                    anchors.centerIn: parent
+                                    text: "✓"
+                                    color: "#ffffff"
+                                    font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        detailsModal.deleteSavesChecked = !detailsModal.deleteSavesChecked
+                                        detailsModal.sfxMove()
+                                    }
+                                }
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Also delete saves & Proton prefix data"
+                                color: detailsModal.deleteSavesChecked ? "#fecaca" : Theme.fg2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                font.weight: Font.Medium
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        detailsModal.deleteSavesChecked = !detailsModal.deleteSavesChecked
+                                        detailsModal.sfxMove()
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Rectangle {
@@ -444,7 +652,7 @@ Item {
                         Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
                         radius: Math.round(10 * detailsModal.uiScale)
                         color: "#ef4444"
-                        border.width: detailsModal.focusedBtn === 1 ? 2 : 0
+                        border.width: detailsModal.focusedBtn === 2 ? 2 : 0
                         border.color: "#ffffff"
 
                         Text {
@@ -460,14 +668,14 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 detailsModal.confirmUninstallOpen = false
-                                detailsModal.uninstallRequested(String(detailsModal.itemData.id || ""))
+                                detailsModal.uninstallRequested(String(detailsModal.itemData.id || ""), detailsModal.deleteSavesChecked)
                             }
                         }
                     }
                 }
             }
 
-            // ==================== BOTTOM TRANSLUCENT ACTION BAR (.gd-bar) ====================
+            // BOTTOM TRANSLUCENT ACTION BAR (.gd-bar)
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.round(118 * detailsModal.uiScale)
@@ -490,7 +698,6 @@ Item {
                         Layout.preferredWidth: Math.round(166 * detailsModal.uiScale)
                         Layout.preferredHeight: Math.round(52 * detailsModal.uiScale)
 
-                        // Soft outer glow + crisp focus outline ring matching screenshot
                         Rectangle {
                             visible: parent.isPlayFoc
                             anchors.fill: parent
@@ -558,7 +765,6 @@ Item {
                         columnSpacing: Math.round(24 * detailsModal.uiScale)
                         rowSpacing: Math.round(10 * detailsModal.uiScale)
 
-                        // Stat 1: TOTAL PLAYTIME
                         Column {
                             spacing: Math.round(3 * detailsModal.uiScale)
                             Text {
@@ -578,7 +784,6 @@ Item {
                             }
                         }
 
-                        // Stat 2: CATEGORY
                         Column {
                             spacing: Math.round(3 * detailsModal.uiScale)
                             Text {
@@ -598,7 +803,6 @@ Item {
                             }
                         }
 
-                        // Stat 3: MAIN STORY
                         Column {
                             visible: detailsModal.hltbMain.length > 0
                             spacing: Math.round(3 * detailsModal.uiScale)
@@ -619,7 +823,6 @@ Item {
                             }
                         }
 
-                        // Stat 4: MAIN + EXTRAS
                         Column {
                             visible: detailsModal.hltbExtra.length > 0
                             spacing: Math.round(3 * detailsModal.uiScale)
@@ -640,7 +843,6 @@ Item {
                             }
                         }
 
-                        // Stat 5: COMPLETIONIST
                         Column {
                             visible: detailsModal.hltbComp.length > 0
                             spacing: Math.round(3 * detailsModal.uiScale)
@@ -662,12 +864,12 @@ Item {
                         }
                     }
 
-                    // 3) Right 6 Square-Rounded Action Buttons (Gear, Power, Speaker, Star, Pin, Trash)
+                    // 3) Right 6 Square-Rounded Action Buttons (Gear=Options, Power, Speaker, Star, Pin, Trash)
                     Row {
                         spacing: Math.round(10 * detailsModal.uiScale)
                         Layout.alignment: Qt.AlignVCenter
 
-                        // Button 1: Options / Refresh Metadata (Gear)
+                        // Button 1: Game Options (Gear)
                         Rectangle {
                             readonly property bool foc: !detailsModal.confirmUninstallOpen && detailsModal.focusedBtn === 1
                             width: Math.round(44 * detailsModal.uiScale)
@@ -690,7 +892,10 @@ Item {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onEntered: detailsModal.focusedBtn = 1
-                                onClicked: detailsModal.refreshMetaRequested(String(detailsModal.itemData.id || ""))
+                                onClicked: {
+                                    detailsModal.sfxConfirm()
+                                    detailsModal.openOptionsPanel()
+                                }
                             }
                         }
 
@@ -729,7 +934,7 @@ Item {
                             }
                         }
 
-                        // Button 3: Speaker / Theme Music Toggle (emerald green when on, red when muted)
+                        // Button 3: Speaker / Theme Music Toggle
                         Rectangle {
                             readonly property bool foc: !detailsModal.confirmUninstallOpen && detailsModal.focusedBtn === 3
                             width: Math.round(44 * detailsModal.uiScale)
@@ -836,8 +1041,1180 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 onEntered: detailsModal.focusedBtn = 6
                                 onClicked: {
+                                    detailsModal.deleteSavesChecked = false
                                     detailsModal.confirmUninstallOpen = true
                                     detailsModal.focusedBtn = 0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== MODE B: 4-TAB GAME OPTIONS PANEL (.gd-options) ====================
+        ColumnLayout {
+            visible: detailsModal.optionsOpen
+            anchors.fill: parent
+            anchors.leftMargin: Math.round(30 * detailsModal.uiScale)
+            anchors.rightMargin: Math.round(30 * detailsModal.uiScale)
+            anchors.topMargin: Math.round(24 * detailsModal.uiScale)
+            anchors.bottomMargin: Math.round(24 * detailsModal.uiScale)
+            spacing: Math.round(16 * detailsModal.uiScale)
+
+            // Options Top Header
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Math.round(14 * detailsModal.uiScale)
+
+                Rectangle {
+                    Layout.preferredWidth: Math.round(126 * detailsModal.uiScale)
+                    Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
+                    radius: Math.round(11 * detailsModal.uiScale)
+                    color: backOvMa.containsMouse ? Theme.glassHover : Theme.glass
+                    border.width: 1
+                    border.color: Theme.glassBorder
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: Math.round(6 * detailsModal.uiScale)
+                        VectorIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.round(15 * detailsModal.uiScale)
+                            height: width
+                            iconName: "chevron_left"
+                            color: Theme.fg
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Overview"
+                            color: Theme.fg
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    MouseArea {
+                        id: backOvMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            detailsModal.clearTextFocus()
+                            detailsModal.optionsOpen = false
+                            detailsModal.focusedBtn = 1
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        Layout.fillWidth: true
+                        text: String(detailsModal.itemData.title || "Item Options")
+                        color: Theme.fg
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(20 * detailsModal.uiScale)
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        text: detailsModal.sourceLabel + "  ·  " + detailsModal.categoryLabel + " Options"
+                        color: Theme.fg2
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: Math.round(38 * detailsModal.uiScale)
+                    Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
+                    radius: width / 2
+                    color: optCloseMa.containsMouse ? Theme.glassHover : Theme.glass
+                    border.width: 1
+                    border.color: Theme.glassBorder
+                    VectorIcon {
+                        anchors.centerIn: parent
+                        width: Math.round(16 * detailsModal.uiScale)
+                        height: width
+                        iconName: "close"
+                        color: Theme.fg
+                    }
+                    MouseArea {
+                        id: optCloseMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: detailsModal.closeRequested()
+                    }
+                }
+            }
+
+            // 4-Tab Pill Strip: Choose artwork | General | Music | Manage
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Math.round(8 * detailsModal.uiScale)
+
+                Repeater {
+                    model: ["Choose artwork", "General", "Music", "Manage"]
+                    delegate: Rectangle {
+                        required property string modelData
+                        required property int index
+                        readonly property bool activeTab: detailsModal.optionsTab === index
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.round(40 * detailsModal.uiScale)
+                        radius: Math.round(11 * detailsModal.uiScale)
+                        color: activeTab ? Theme.accent : Theme.glass
+                        border.width: activeTab ? 0 : 1
+                        border.color: Theme.glassBorder
+                        gradient: activeTab ? optTabGrad : null
+
+                        Gradient {
+                            id: optTabGrad
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: "#8be7ff" }
+                            GradientStop { position: 1.0; color: Theme.accent2 }
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData
+                            color: activeTab ? "#090c12" : Theme.fg
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(13.5 * detailsModal.uiScale)
+                            font.weight: activeTab ? Font.Bold : Font.DemiBold
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                detailsModal.clearTextFocus()
+                                detailsModal.optionsTab = index
+                                detailsModal.sfxMove()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Scrollable Tab Content Area
+            Flickable {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: width
+                contentHeight: optBody.implicitHeight + Math.round(24 * detailsModal.uiScale)
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                ColumnLayout {
+                    id: optBody
+                    width: parent.width
+                    spacing: Math.round(14 * detailsModal.uiScale)
+
+                    // -------- OPTIONS TAB 0: CHOOSE ARTWORK --------
+                    ColumnLayout {
+                        visible: detailsModal.optionsTab === 0
+                        Layout.fillWidth: true
+                        spacing: Math.round(14 * detailsModal.uiScale)
+
+                        // Current Artwork Preview Strip (Box Art / Hero / Logo)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Math.round(12 * detailsModal.uiScale)
+
+                            Repeater {
+                                model: [
+                                    { kind: "grid", label: "Box Art (2:3)", url: String(detailsModal.itemData.gridUrl || "") },
+                                    { kind: "hero", label: "Hero Background", url: String(detailsModal.itemData.heroUrl || "") },
+                                    { kind: "logo", label: "Title Logo", url: String(detailsModal.itemData.logoUrl || "") }
+                                ]
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool selKind: detailsModal.selectedArtKind === modelData.kind
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.round(136 * detailsModal.uiScale)
+                                    radius: Math.round(14 * detailsModal.uiScale)
+                                    color: Theme.glass
+                                    border.width: selKind ? 2 : 1
+                                    border.color: selKind ? Theme.accent : Theme.glassBorder
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: Math.round(10 * detailsModal.uiScale)
+                                        spacing: Math.round(10 * detailsModal.uiScale)
+
+                                        Rectangle {
+                                            Layout.preferredWidth: Math.round(86 * detailsModal.uiScale)
+                                            Layout.fillHeight: true
+                                            radius: Math.round(9 * detailsModal.uiScale)
+                                            color: Qt.rgba(0, 0, 0, 0.35)
+                                            clip: true
+                                            Image {
+                                                anchors.fill: parent
+                                                source: modelData.url
+                                                fillMode: modelData.kind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                                                asynchronous: true
+                                                smooth: true
+                                            }
+                                            Text {
+                                                visible: !modelData.url
+                                                anchors.centerIn: parent
+                                                text: "None"
+                                                color: Theme.fg2
+                                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            spacing: Math.round(6 * detailsModal.uiScale)
+
+                                            Text {
+                                                text: modelData.label
+                                                color: Theme.fg
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                                font.weight: Font.Bold
+                                            }
+                                            Text {
+                                                text: selKind ? "Selected for SteamGridDB" : "Click to target"
+                                                color: selKind ? Theme.accent : Theme.fg2
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                            }
+                                            Item { Layout.fillHeight: true }
+                                            Rectangle {
+                                                Layout.preferredWidth: Math.round(84 * detailsModal.uiScale)
+                                                Layout.preferredHeight: Math.round(28 * detailsModal.uiScale)
+                                                radius: Math.round(8 * detailsModal.uiScale)
+                                                color: Qt.rgba(1, 1, 1, 0.08)
+                                                border.width: 1
+                                                border.color: Theme.glassBorder
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: "Reset"
+                                                    color: Theme.fg
+                                                    font.family: Theme.fontFamily
+                                                    font.pixelSize: Math.round(11.5 * detailsModal.uiScale)
+                                                    font.weight: Font.DemiBold
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: detailsModal.resetArtworkRequested(String(detailsModal.itemData.id || ""), modelData.kind)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        z: -1
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            detailsModal.selectedArtKind = modelData.kind
+                                            if (detailsModal.selectedSgdbGameId > 0) {
+                                                detailsModal.loadSgdbAssetsRequested(detailsModal.selectedSgdbGameId, modelData.kind)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // SteamGridDB Search & Auto Re-Fetch Row
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Math.round(10 * detailsModal.uiScale)
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                color: Qt.rgba(0, 0, 0, 0.28)
+                                border.width: sgdbInput.activeFocus ? 2 : 1
+                                border.color: sgdbInput.activeFocus ? Theme.accent : Theme.glassBorder
+
+                                TextInput {
+                                    id: sgdbInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Math.round(12 * detailsModal.uiScale)
+                                    anchors.rightMargin: Math.round(12 * detailsModal.uiScale)
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    text: detailsModal.sgdbQuery
+                                    onTextEdited: detailsModal.sgdbQuery = text
+                                    color: Theme.fg
+                                    selectionColor: Theme.accent
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13.5 * detailsModal.uiScale)
+                                    clip: true
+                                    onAccepted: {
+                                        if (text.trim().length > 0) detailsModal.searchSgdbRequested(text.trim())
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(156 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: "#8be7ff" }
+                                    GradientStop { position: 1.0; color: Theme.accent2 }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Search SteamGridDB"
+                                    color: "#090c12"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        detailsModal.clearTextFocus()
+                                        if (detailsModal.sgdbQuery.trim().length > 0) {
+                                            detailsModal.searchSgdbRequested(detailsModal.sgdbQuery.trim())
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(146 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                color: Theme.glass
+                                border.width: 1
+                                border.color: Theme.glassBorder
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Auto Re-Fetch"
+                                    color: Theme.fg
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                    font.weight: Font.DemiBold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: detailsModal.refetchArtworkRequested(String(detailsModal.itemData.id || ""))
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: detailsModal.sgdbStatus.length > 0
+                            Layout.fillWidth: true
+                            text: detailsModal.sgdbStatus
+                            color: Theme.accent
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        // Matching SteamGridDB Games Pills
+                        Flow {
+                            visible: detailsModal.sgdbSearchResults && detailsModal.sgdbSearchResults.length > 0
+                            Layout.fillWidth: true
+                            spacing: Math.round(8 * detailsModal.uiScale)
+
+                            Repeater {
+                                model: detailsModal.sgdbSearchResults
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool isPicked: Number(modelData.id || 0) === detailsModal.selectedSgdbGameId
+                                    width: Math.round(sgdbGameLbl.implicitWidth + 24 * detailsModal.uiScale)
+                                    height: Math.round(32 * detailsModal.uiScale)
+                                    radius: Math.round(9 * detailsModal.uiScale)
+                                    color: isPicked ? Theme.withAlpha(Theme.accent, 0.25) : Theme.glass
+                                    border.width: 1
+                                    border.color: isPicked ? Theme.accent : Theme.glassBorder
+
+                                    Text {
+                                        id: sgdbGameLbl
+                                        anchors.centerIn: parent
+                                        text: String(modelData.name || "Game")
+                                        color: isPicked ? Theme.accent : Theme.fg
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                        font.weight: Font.DemiBold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            detailsModal.selectedSgdbGameId = Number(modelData.id || 0)
+                                            detailsModal.loadSgdbAssetsRequested(detailsModal.selectedSgdbGameId, detailsModal.selectedArtKind)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Clickable Artwork Asset Grid
+                        GridLayout {
+                            visible: detailsModal.sgdbAssets && detailsModal.sgdbAssets.length > 0
+                            Layout.fillWidth: true
+                            columns: detailsModal.selectedArtKind === "grid" ? 6 : 3
+                            columnSpacing: Math.round(10 * detailsModal.uiScale)
+                            rowSpacing: Math.round(10 * detailsModal.uiScale)
+
+                            Repeater {
+                                model: detailsModal.sgdbAssets
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.round((detailsModal.selectedArtKind === "grid" ? 168 : 112) * detailsModal.uiScale)
+                                    radius: Math.round(10 * detailsModal.uiScale)
+                                    color: Qt.rgba(0, 0, 0, 0.38)
+                                    border.width: artMa.containsMouse ? 2 : 1
+                                    border.color: artMa.containsMouse ? Theme.accent : Theme.glassBorder
+                                    clip: true
+
+                                    Image {
+                                        anchors.fill: parent
+                                        source: String(modelData.thumb || modelData.url || "")
+                                        fillMode: detailsModal.selectedArtKind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                                        asynchronous: true
+                                        smooth: true
+                                    }
+
+                                    MouseArea {
+                                        id: artMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            detailsModal.sfxConfirm()
+                                            detailsModal.applySgdbAssetRequested(
+                                                String(detailsModal.itemData.id || ""),
+                                                detailsModal.selectedArtKind,
+                                                String(modelData.url || modelData.thumb || "")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // -------- OPTIONS TAB 1: GENERAL --------
+                    ColumnLayout {
+                        visible: detailsModal.optionsTab === 1
+                        Layout.fillWidth: true
+                        spacing: Math.round(14 * detailsModal.uiScale)
+
+                        // Title + Description Inputs
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: Math.round(14 * detailsModal.uiScale)
+                            rowSpacing: Math.round(10 * detailsModal.uiScale)
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: Math.round(5 * detailsModal.uiScale)
+                                Text {
+                                    text: "DISPLAY TITLE"
+                                    color: Theme.fg2
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: 0.9
+                                }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                    radius: Math.round(10 * detailsModal.uiScale)
+                                    color: Qt.rgba(0, 0, 0, 0.28)
+                                    border.width: titleInput.activeFocus ? 2 : 1
+                                    border.color: titleInput.activeFocus ? Theme.accent : Theme.glassBorder
+                                    TextInput {
+                                        id: titleInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Math.round(12 * detailsModal.uiScale)
+                                        anchors.rightMargin: Math.round(12 * detailsModal.uiScale)
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        text: detailsModal.editTitle
+                                        onTextEdited: detailsModal.editTitle = text
+                                        color: Theme.fg
+                                        selectionColor: Theme.accent
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(13.5 * detailsModal.uiScale)
+                                        clip: true
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: Math.round(5 * detailsModal.uiScale)
+                                Text {
+                                    text: "CATEGORY"
+                                    color: Theme.fg2
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: 0.9
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Math.round(8 * detailsModal.uiScale)
+                                    Repeater {
+                                        model: [{ id: "game", label: "Game" }, { id: "app", label: "App" }]
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            readonly property bool isSel: detailsModal.editType === modelData.id
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                            radius: Math.round(10 * detailsModal.uiScale)
+                                            color: isSel ? Theme.withAlpha(Theme.accent, 0.24) : Theme.glass
+                                            border.width: isSel ? 2 : 1
+                                            border.color: isSel ? Theme.accent : Theme.glassBorder
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: modelData.label
+                                                color: isSel ? Theme.accent : Theme.fg
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                                font.weight: Font.Bold
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: detailsModal.editType = modelData.id
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Math.round(5 * detailsModal.uiScale)
+                            Text {
+                                text: "DESCRIPTION"
+                                color: Theme.fg2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.9
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(44 * detailsModal.uiScale)
+                                radius: Math.round(10 * detailsModal.uiScale)
+                                color: Qt.rgba(0, 0, 0, 0.28)
+                                border.width: descInput.activeFocus ? 2 : 1
+                                border.color: descInput.activeFocus ? Theme.accent : Theme.glassBorder
+                                TextInput {
+                                    id: descInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Math.round(12 * detailsModal.uiScale)
+                                    anchors.rightMargin: Math.round(12 * detailsModal.uiScale)
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    text: detailsModal.editDescription
+                                    onTextEdited: detailsModal.editDescription = text
+                                    color: Theme.fg
+                                    selectionColor: Theme.accent
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                    clip: true
+                                }
+                            }
+                        }
+
+                        // Per-App Controller Input Bridge
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Math.round(6 * detailsModal.uiScale)
+                            Text {
+                                text: "PER-APP CONTROLLER INPUT BRIDGE"
+                                color: Theme.fg2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.9
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Math.round(8 * detailsModal.uiScale)
+                                Repeater {
+                                    model: [
+                                        { id: "auto", label: "Auto" },
+                                        { id: "hybrid", label: "Keys + Cursor" },
+                                        { id: "keys", label: "Keys Only" },
+                                        { id: "off", label: "Off (Native Pad)" }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool isSel: detailsModal.editInputBridge === modelData.id
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
+                                        radius: Math.round(10 * detailsModal.uiScale)
+                                        color: isSel ? Theme.withAlpha(Theme.accent, 0.24) : Theme.glass
+                                        border.width: isSel ? 2 : 1
+                                        border.color: isSel ? Theme.accent : Theme.glassBorder
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            color: isSel ? Theme.accent : Theme.fg
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                            font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: detailsModal.editInputBridge = modelData.id
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Top Navigation Tab Assignment
+                        ColumnLayout {
+                            visible: detailsModal.assignableTabs.length > 0
+                            Layout.fillWidth: true
+                            spacing: Math.round(6 * detailsModal.uiScale)
+                            Text {
+                                text: "SHOW IN TOP NAVIGATION TABS"
+                                color: Theme.fg2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.9
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: Math.round(8 * detailsModal.uiScale)
+                                Repeater {
+                                    model: detailsModal.assignableTabs
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool activeAssign: detailsModal.hasTabAssigned(modelData.id)
+                                        width: Math.round(tabChipLbl.implicitWidth + 26 * detailsModal.uiScale)
+                                        height: Math.round(34 * detailsModal.uiScale)
+                                        radius: height / 2
+                                        color: activeAssign ? Theme.withAlpha(Theme.accent, 0.24) : Theme.glass
+                                        border.width: 1
+                                        border.color: activeAssign ? Theme.accent : Theme.glassBorder
+                                        Text {
+                                            id: tabChipLbl
+                                            anchors.centerIn: parent
+                                            text: (activeAssign ? "✓ " : "+ ") + modelData.label
+                                            color: activeAssign ? Theme.accent : Theme.fg
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                            font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: detailsModal.toggleTabRequested(String(detailsModal.itemData.id || ""), modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Save Button
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(170 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: "#8be7ff" }
+                                    GradientStop { position: 1.0; color: Theme.accent2 }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Save Changes"
+                                    color: "#090c12"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13.5 * detailsModal.uiScale)
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        detailsModal.clearTextFocus()
+                                        detailsModal.sfxConfirm()
+                                        detailsModal.saveMetaRequested(
+                                            String(detailsModal.itemData.id || ""),
+                                            detailsModal.editTitle,
+                                            detailsModal.editDescription,
+                                            detailsModal.editType,
+                                            detailsModal.editInputBridge
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // -------- OPTIONS TAB 2: MUSIC --------
+                    ColumnLayout {
+                        visible: detailsModal.optionsTab === 2
+                        Layout.fillWidth: true
+                        spacing: Math.round(14 * detailsModal.uiScale)
+
+                        // Current Theme Summary + Global Toggle
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(68 * detailsModal.uiScale)
+                            radius: Math.round(14 * detailsModal.uiScale)
+                            color: Theme.glass
+                            border.width: 1
+                            border.color: Theme.glassBorder
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: Math.round(16 * detailsModal.uiScale)
+                                anchors.rightMargin: Math.round(16 * detailsModal.uiScale)
+                                spacing: Math.round(12 * detailsModal.uiScale)
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Text {
+                                        text: String(detailsModal.itemData.musicTitle || "Auto-matched Theme Track")
+                                        color: Theme.fg
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(14 * detailsModal.uiScale)
+                                        font.weight: Font.Bold
+                                        elide: Text.ElideRight
+                                    }
+                                    Text {
+                                        text: detailsModal.itemData.musicUrl
+                                              ? ("Source: " + String(detailsModal.itemData.musicSource || "Custom"))
+                                              : "Search below to pick a specific soundtrack theme for this item."
+                                        color: Theme.fg2
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.preferredWidth: Math.round(138 * detailsModal.uiScale)
+                                    Layout.preferredHeight: Math.round(36 * detailsModal.uiScale)
+                                    radius: Math.round(10 * detailsModal.uiScale)
+                                    color: detailsModal.musicEnabled ? Qt.rgba(16/255, 185/255, 129/255, 0.24) : Qt.rgba(239/255, 68/255, 68/255, 0.24)
+                                    border.width: 1
+                                    border.color: detailsModal.musicEnabled ? "#34d399" : "#f87171"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: detailsModal.musicEnabled ? "Music: ON" : "Music: MUTED"
+                                        color: detailsModal.musicEnabled ? "#34d399" : "#fca5a5"
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                        font.weight: Font.Bold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: detailsModal.toggleMusicRequested()
+                                    }
+                                }
+                            }
+                        }
+
+                        // Search Theme Music Row
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Math.round(10 * detailsModal.uiScale)
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                color: Qt.rgba(0, 0, 0, 0.28)
+                                border.width: themeInput.activeFocus ? 2 : 1
+                                border.color: themeInput.activeFocus ? Theme.accent : Theme.glassBorder
+                                TextInput {
+                                    id: themeInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Math.round(12 * detailsModal.uiScale)
+                                    anchors.rightMargin: Math.round(12 * detailsModal.uiScale)
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    text: detailsModal.themeQuery
+                                    onTextEdited: detailsModal.themeQuery = text
+                                    color: Theme.fg
+                                    selectionColor: Theme.accent
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13.5 * detailsModal.uiScale)
+                                    clip: true
+                                    onAccepted: {
+                                        if (text.trim().length > 0) detailsModal.searchThemeRequested(String(detailsModal.itemData.id || ""), text.trim())
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(138 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: "#8be7ff" }
+                                    GradientStop { position: 1.0; color: Theme.accent2 }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Search Themes"
+                                    color: "#090c12"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        detailsModal.clearTextFocus()
+                                        detailsModal.searchThemeRequested(String(detailsModal.itemData.id || ""), detailsModal.themeQuery.trim())
+                                    }
+                                }
+                            }
+                        }
+
+                        // Trim Start Offset + Reset/Disable Actions
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Math.round(10 * detailsModal.uiScale)
+
+                            Text {
+                                text: "Intro Trim Start:"
+                                color: Theme.fg2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                font.weight: Font.DemiBold
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(38 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(34 * detailsModal.uiScale)
+                                radius: Math.round(8 * detailsModal.uiScale)
+                                color: Theme.glass
+                                border.width: 1
+                                border.color: Theme.glassBorder
+                                Text { anchors.centerIn: parent; text: "-1s"; color: Theme.fg; font.pixelSize: Math.round(12 * detailsModal.uiScale); font.weight: Font.Bold }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: detailsModal.editTrimSec = Math.max(0, detailsModal.editTrimSec - 1) }
+                            }
+                            Text {
+                                text: detailsModal.editTrimSec.toFixed(1) + "s"
+                                color: Theme.accent
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(13.5 * detailsModal.uiScale)
+                                font.weight: Font.Bold
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(38 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(34 * detailsModal.uiScale)
+                                radius: Math.round(8 * detailsModal.uiScale)
+                                color: Theme.glass
+                                border.width: 1
+                                border.color: Theme.glassBorder
+                                Text { anchors.centerIn: parent; text: "+1s"; color: Theme.fg; font.pixelSize: Math.round(12 * detailsModal.uiScale); font.weight: Font.Bold }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: detailsModal.editTrimSec = Math.min(180, detailsModal.editTrimSec + 1) }
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(98 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(34 * detailsModal.uiScale)
+                                radius: Math.round(8 * detailsModal.uiScale)
+                                color: Theme.withAlpha(Theme.accent, 0.22)
+                                border.width: 1
+                                border.color: Theme.accent
+                                Text { anchors.centerIn: parent; text: "Apply Trim"; color: Theme.accent; font.pixelSize: Math.round(12 * detailsModal.uiScale); font.weight: Font.Bold }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: detailsModal.setThemeTrimRequested(String(detailsModal.itemData.id || ""), detailsModal.editTrimSec) }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(108 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(34 * detailsModal.uiScale)
+                                radius: Math.round(8 * detailsModal.uiScale)
+                                color: Theme.glass
+                                border.width: 1
+                                border.color: Theme.glassBorder
+                                Text { anchors.centerIn: parent; text: "Reset Auto"; color: Theme.fg; font.pixelSize: Math.round(12 * detailsModal.uiScale); font.weight: Font.DemiBold }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: detailsModal.selectThemeRequested(String(detailsModal.itemData.id || ""), "", "", "", "auto") }
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(118 * detailsModal.uiScale)
+                                Layout.preferredHeight: Math.round(34 * detailsModal.uiScale)
+                                radius: Math.round(8 * detailsModal.uiScale)
+                                color: Qt.rgba(239/255, 68/255, 68/255, 0.14)
+                                border.width: 1
+                                border.color: Qt.rgba(248/255, 113/255, 113/255, 0.45)
+                                Text { anchors.centerIn: parent; text: "Disable Theme"; color: "#fca5a5"; font.pixelSize: Math.round(12 * detailsModal.uiScale); font.weight: Font.DemiBold }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: detailsModal.selectThemeRequested(String(detailsModal.itemData.id || ""), "", "", "", "off") }
+                            }
+                        }
+
+                        // Theme Search Candidates List
+                        Repeater {
+                            model: detailsModal.themeCandidates
+                            delegate: Rectangle {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(46 * detailsModal.uiScale)
+                                radius: Math.round(10 * detailsModal.uiScale)
+                                color: candMa.containsMouse ? Theme.glassHover : Theme.glass
+                                border.width: 1
+                                border.color: candMa.containsMouse ? Theme.accent : Theme.glassBorder
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Math.round(14 * detailsModal.uiScale)
+                                    anchors.rightMargin: Math.round(14 * detailsModal.uiScale)
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: String(modelData.title || modelData.name || "Track")
+                                        color: Theme.fg
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Text {
+                                        text: String(modelData.source || "Select")
+                                        color: Theme.accent
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(11.5 * detailsModal.uiScale)
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                                MouseArea {
+                                    id: candMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        detailsModal.sfxConfirm()
+                                        detailsModal.selectThemeRequested(
+                                            String(detailsModal.itemData.id || ""),
+                                            String(modelData.url || ""),
+                                            String(modelData.title || modelData.name || ""),
+                                            String(modelData.source || "custom"),
+                                            "custom"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // -------- OPTIONS TAB 3: MANAGE --------
+                    ColumnLayout {
+                        visible: detailsModal.optionsTab === 3
+                        Layout.fillWidth: true
+                        spacing: Math.round(14 * detailsModal.uiScale)
+
+                        // Item Metadata Summary Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(92 * detailsModal.uiScale)
+                            radius: Math.round(14 * detailsModal.uiScale)
+                            color: Theme.glass
+                            border.width: 1
+                            border.color: Theme.glassBorder
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: Math.round(14 * detailsModal.uiScale)
+                                spacing: Math.round(4 * detailsModal.uiScale)
+                                Text {
+                                    text: "SOURCE: " + detailsModal.sourceLabel + "   ·   CATEGORY: " + detailsModal.categoryLabel + (Number(detailsModal.itemData.appid || 0) > 0 ? ("   ·   APPID: " + Number(detailsModal.itemData.appid)) : "")
+                                    color: Theme.accent
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(11.5 * detailsModal.uiScale)
+                                    font.weight: Font.Bold
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: String(detailsModal.itemData.execPath || detailsModal.itemData.id || "")
+                                    color: Theme.fg2
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                    elide: Text.ElideMiddle
+                                }
+                                Text {
+                                    text: "Compatibility Layer: " + detailsModal.currentProtonLayer
+                                    color: Theme.fg
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+                        }
+
+                        // Proton / Compatibility Layer Selector
+                        ColumnLayout {
+                            visible: detailsModal.protonTools && detailsModal.protonTools.length > 0
+                            Layout.fillWidth: true
+                            spacing: Math.round(8 * detailsModal.uiScale)
+
+                            Text {
+                                text: "PROTON / COMPATIBILITY LAYER"
+                                color: Theme.fg2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.9
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: Math.round(8 * detailsModal.uiScale)
+
+                                Repeater {
+                                    model: detailsModal.protonTools
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property string tName: typeof modelData === "string" ? modelData : String(modelData.id || modelData.name || "")
+                                        readonly property string tLabel: typeof modelData === "string" ? modelData : String(modelData.label || modelData.name || modelData.id || "")
+                                        readonly property bool isCur: detailsModal.currentProtonLayer === tName || detailsModal.currentProtonLayer === tLabel
+                                        width: Math.round(pLbl.implicitWidth + 24 * detailsModal.uiScale)
+                                        height: Math.round(34 * detailsModal.uiScale)
+                                        radius: Math.round(9 * detailsModal.uiScale)
+                                        color: isCur ? Theme.withAlpha(Theme.accent, 0.24) : Theme.glass
+                                        border.width: isCur ? 2 : 1
+                                        border.color: isCur ? Theme.accent : Theme.glassBorder
+
+                                        Text {
+                                            id: pLbl
+                                            anchors.centerIn: parent
+                                            text: tLabel
+                                            color: isCur ? Theme.accent : Theme.fg
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                            font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                detailsModal.sfxConfirm()
+                                                detailsModal.setProtonRequested(String(detailsModal.itemData.id || ""), tName, Number(detailsModal.itemData.appid || 0))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Manage Action Buttons Row
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Math.round(10 * detailsModal.uiScale)
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                color: Theme.glass
+                                border.width: 1
+                                border.color: Theme.glassBorder
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: detailsModal.isFav ? "Remove Favorite" : "Add to Favorites"
+                                    color: Theme.fg
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                    font.weight: Font.DemiBold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: detailsModal.toggleFavoriteRequested(String(detailsModal.itemData.id || ""))
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                color: Theme.glass
+                                border.width: 1
+                                border.color: Theme.glassBorder
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: detailsModal.isPinned ? "Unpin from Dock" : "Pin to Dock"
+                                    color: Theme.fg
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                    font.weight: Font.DemiBold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: detailsModal.togglePinRequested(String(detailsModal.itemData.id || ""))
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                color: Theme.glass
+                                border.width: 1
+                                border.color: Theme.glassBorder
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Refresh Metadata"
+                                    color: Theme.fg
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                    font.weight: Font.DemiBold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: detailsModal.refreshMetaRequested(String(detailsModal.itemData.id || ""))
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
+                                radius: Math.round(11 * detailsModal.uiScale)
+                                color: Qt.rgba(239/255, 68/255, 68/255, 0.22)
+                                border.width: 1
+                                border.color: "#f87171"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Uninstall / Remove"
+                                    color: "#fecaca"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        detailsModal.optionsOpen = false
+                                        detailsModal.deleteSavesChecked = false
+                                        detailsModal.confirmUninstallOpen = true
+                                        detailsModal.focusedBtn = 0
+                                    }
                                 }
                             }
                         }

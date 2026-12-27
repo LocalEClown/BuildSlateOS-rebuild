@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.12).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.13).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -278,6 +278,8 @@ def main() -> int:
         audioConfigChanged = Signal()
         backupCountChanged = Signal()
         launchOverlayChanged = Signal()
+        appAudioChanged = Signal()
+        optionsDataChanged = Signal()
         guideToggleRequested = Signal()
         guideStateSyncRequested = Signal(bool, bool)
         windowRaiseRequested = Signal()
@@ -289,10 +291,12 @@ def main() -> int:
         _quickStatusFromThread = Signal(dict)
         _launchStatusFromThread = Signal(dict, list)
         _telemetryFromThread = Signal(bool, str, bool, dict)
-        _updateStateFromThread = Signal(bool, bool, bool, str, str)
+        _updateStateFromThread = Signal(bool, bool, bool, str, str, int, str)
         _detailsInfoFromThread = Signal(dict)
         _backupCountFromThread = Signal(int)
         _launchOverlayFromThread = Signal(bool, str)
+        _appAudioFromThread = Signal(list)
+        _optionsDataFromThread = Signal(str, "QVariant")
         _padActionFromThread = Signal(str)
         _guideSyncFromThread = Signal(bool, bool)
         _restartFallbackFromThread = Signal(int)
@@ -308,6 +312,8 @@ def main() -> int:
             self._detailsInfoFromThread.connect(self._apply_details_info)
             self._backupCountFromThread.connect(self._apply_backup_count)
             self._launchOverlayFromThread.connect(self._apply_launch_overlay)
+            self._appAudioFromThread.connect(self._apply_app_audio)
+            self._optionsDataFromThread.connect(self._apply_options_data)
             self._padActionFromThread.connect(self.inputAction.emit)
             self._guideSyncFromThread.connect(self._emit_guide_sync)
             self._restartFallbackFromThread.connect(self._schedule_restart_fallback)
@@ -331,6 +337,7 @@ def main() -> int:
             self._last_guide_seq = -1
             self._last_guide_sync_ts = 0.0
             self._guide_open_known = False
+            self._evdev_keyboard_active = False
 
             # Live quick status & real telemetry
             self._volume = 100
@@ -352,6 +359,13 @@ def main() -> int:
             self._launch_overlay_open = False
             self._launch_overlay_item: Dict[str, Any] = {}
             self._launch_overlay_status = "Launching…"
+            self._app_audio_streams: List[Dict[str, Any]] = []
+            self._sgdb_results: List[Dict[str, Any]] = []
+            self._sgdb_assets: List[Dict[str, Any]] = []
+            self._sgdb_status = ""
+            self._theme_candidates: List[Dict[str, Any]] = []
+            self._proton_tools: List[Dict[str, Any]] = []
+            self._proton_assigned: Dict[str, str] = {}
             self._performance_pill_text = ""
             self._perf_metrics: Dict[str, Any] = {
                 "fps": "--",
@@ -390,6 +404,8 @@ def main() -> int:
             self._update_restart_pending = False
             self._latest_version = ""
             self._update_button_label = "Check for Updates"
+            self._update_progress_pct = 0
+            self._update_status_text = ""
             self._pending_update_meta: Dict[str, Any] = {}
 
             # SSE stop handle
@@ -617,6 +633,70 @@ def main() -> int:
         def launchOverlayStatus(self) -> str:
             return self._launch_overlay_status
 
+        @Property(int, notify=updateStateChanged)
+        def updateProgressPct(self) -> int:
+            return self._update_progress_pct
+
+        @Property(str, notify=updateStateChanged)
+        def updateStatusText(self) -> str:
+            return self._update_status_text
+
+        @Property(bool, notify=launchStatusChanged)
+        def evdevKeyboardActive(self) -> bool:
+            return self._evdev_keyboard_active
+
+        @Property(bool, notify=themeChanged)
+        def mangohudEnabled(self) -> bool:
+            return bool(self._ui_tokens.get("perfHudMangohud", False))
+
+        @Property(str, notify=themeChanged)
+        def perfHudPosition(self) -> str:
+            return str(self._ui_tokens.get("perfHudPosition") or "top-right")
+
+        @Property(str, notify=themeChanged)
+        def perfHudLevelName(self) -> str:
+            return str(self._ui_tokens.get("perfHudLevelName") or "compact")
+
+        @Property(str, notify=themeChanged)
+        def backPaddleMode(self) -> str:
+            return str(self._ui_tokens.get("backPaddleMode") or "hold")
+
+        @Property(int, notify=themeChanged)
+        def quickGridCols(self) -> int:
+            return int(self._ui_tokens.get("quickGridCols") or 4)
+
+        @Property("QVariantList", notify=themeChanged)
+        def quickHiddenTiles(self) -> List[str]:
+            return list(self._ui_tokens.get("quickHiddenTiles") or [])
+
+        @Property("QVariantList", notify=appAudioChanged)
+        def appAudioStreams(self) -> List[Dict[str, Any]]:
+            return self._app_audio_streams
+
+        @Property("QVariantList", notify=optionsDataChanged)
+        def sgdbSearchResults(self) -> List[Dict[str, Any]]:
+            return self._sgdb_results
+
+        @Property("QVariantList", notify=optionsDataChanged)
+        def sgdbAssets(self) -> List[Dict[str, Any]]:
+            return self._sgdb_assets
+
+        @Property(str, notify=optionsDataChanged)
+        def sgdbStatus(self) -> str:
+            return self._sgdb_status
+
+        @Property("QVariantList", notify=optionsDataChanged)
+        def themeCandidates(self) -> List[Dict[str, Any]]:
+            return self._theme_candidates
+
+        @Property("QVariantList", notify=optionsDataChanged)
+        def protonTools(self) -> List[Dict[str, Any]]:
+            return self._proton_tools
+
+        @Property("QVariantMap", notify=optionsDataChanged)
+        def protonAssigned(self) -> Dict[str, str]:
+            return self._proton_assigned
+
         # ---------------- Internal Helpers ----------------
         def _record_alert(self, msg: str) -> None:
             clean = str(msg or "").strip()
@@ -770,11 +850,43 @@ def main() -> int:
                 self._perf_metrics = metrics
             self.telemetryChanged.emit()
 
+        def _apply_app_audio(self, streams: List[Dict[str, Any]]) -> None:
+            self._app_audio_streams = [s for s in streams if isinstance(s, dict)] if isinstance(streams, list) else []
+            self.appAudioChanged.emit()
+
+        def _apply_options_data(self, kind: str, payload: Any) -> None:
+            if kind == "sgdb_results":
+                self._sgdb_results = list(payload) if isinstance(payload, list) else []
+            elif kind == "sgdb_assets":
+                self._sgdb_assets = list(payload) if isinstance(payload, list) else []
+            elif kind == "sgdb_status":
+                self._sgdb_status = str(payload or "")
+            elif kind == "theme_candidates":
+                self._theme_candidates = list(payload) if isinstance(payload, list) else []
+            elif kind == "proton_tools" and isinstance(payload, dict):
+                self._proton_tools = list(payload.get("tools") or [])
+                self._proton_assigned = dict(payload.get("assigned") or {})
+            self.optionsDataChanged.emit()
+
         def _apply_launch_status(self, ls: Dict[str, Any], tasks: List[Dict[str, Any]]) -> None:
             running = bool(ls.get("running")) or bool(tasks)
             title = str(ls.get("title") or ls.get("focusedTitle") or "")
             if not title and tasks:
                 title = str(tasks[0].get("title") or tasks[0].get("name") or "")
+            if "evdevKeyboardActive" in ls:
+                self._evdev_keyboard_active = bool(ls.get("evdevKeyboardActive"))
+            # Belt-and-suspenders Guide Bar sync from /api/launch-status in case SSE was momentarily reconnecting
+            if "guideToggleSeq" in ls and "guideOpen" in ls:
+                try:
+                    gseq = int(ls.get("guideToggleSeq") or -1)
+                    gopen = bool(ls.get("guideOpen"))
+                    if gseq > self._last_guide_seq:
+                        self._last_guide_seq = gseq
+                        if gopen != self._guide_open_known:
+                            self._last_guide_sync_ts = time.monotonic()
+                            self._emit_guide_sync(gopen, False)
+                except (TypeError, ValueError):
+                    pass
             norm_tasks: List[Dict[str, Any]] = []
             for t in tasks:
                 if not isinstance(t, dict):
@@ -802,13 +914,38 @@ def main() -> int:
             restart_pending: bool,
             latest: str,
             label: str,
+            progress_pct: int = 0,
+            status_text: str = "",
         ) -> None:
             self._update_busy = busy
             self._update_available = avail
             self._update_restart_pending = restart_pending
             self._latest_version = latest
             self._update_button_label = label
+            self._update_progress_pct = max(0, min(100, int(progress_pct or 0)))
+            if status_text or not busy:
+                self._update_status_text = str(status_text or "")
             self.updateStateChanged.emit()
+
+        def syncGuideStateFromBackend(self) -> None:
+            """Fast loopback check on SIGUSR1 so raising the shell ALWAYS opens Quick Guide if backend says guideOpen=True."""
+            if not client.configured:
+                return
+
+            def _worker() -> None:
+                ls = client.fetch_launch_status()
+                if not isinstance(ls, dict) or ls.get("ok") is False:
+                    return
+                if "guideOpen" in ls:
+                    gseq = int(ls.get("guideToggleSeq") or -1)
+                    gopen = bool(ls.get("guideOpen"))
+                    if gseq > self._last_guide_seq or (gopen and not self._guide_open_known):
+                        if gseq > self._last_guide_seq:
+                            self._last_guide_seq = gseq
+                        self._last_guide_sync_ts = time.monotonic()
+                        self._guideSyncFromThread.emit(gopen, False)
+
+            threading.Thread(target=_worker, daemon=True, name="native-sigusr1-guide-sync").start()
 
         def _poll_system_async(self) -> None:
             if not client.configured:
@@ -909,7 +1046,7 @@ def main() -> int:
         @Slot()
         def toggleGuideAuthoritative(self) -> None:
             """Toggle Quick Guide via launcher.py's shared debounce so global evdev/compositor + QML never double-toggle."""
-            if (time.monotonic() - self._last_guide_sync_ts) < 0.45:
+            if (time.monotonic() - self._last_guide_sync_ts) < 0.90:
                 return
             if not client.configured:
                 self._last_guide_sync_ts = time.monotonic()
@@ -917,7 +1054,7 @@ def main() -> int:
                 return
 
             def _worker() -> None:
-                ok, next_open = client.toggle_guide_layer(resume_game=True)
+                ok, next_open = client.toggle_guide_layer(resume_game=True, source="qml")
                 if ok:
                     self._last_guide_sync_ts = time.monotonic()
                     if next_open != self._guide_open_known:
@@ -1108,6 +1245,10 @@ def main() -> int:
 
         @Slot(str)
         def uninstallItem(self, item_id: str) -> None:
+            self.uninstallItemWithOptions(item_id, False)
+
+        @Slot(str, bool)
+        def uninstallItemWithOptions(self, item_id: str, delete_saves: bool) -> None:
             iid = str(item_id or "").strip()
             if not iid:
                 return
@@ -1119,13 +1260,333 @@ def main() -> int:
             self._set_status("Removing item…", 3000)
 
             def _worker() -> None:
-                ok, msg = client.uninstall_item(target_item)
+                ok, msg = client.uninstall_item(target_item, delete_saves=bool(delete_saves))
                 self._statusFromThread.emit(msg or ("Removed item." if ok else "Could not remove item."))
                 if ok:
                     data = client.fetch_library()
                     self._libraryFromThread.emit(data)
 
             threading.Thread(target=_worker, daemon=True, name="native-uninstall-item").start()
+
+        # ---------------- Card Menu Game Options Slots ----------------
+        @Slot(str, str, str, str, str)
+        def saveItemMeta(self, item_id: str, title: str, description: str, item_type: str, input_bridge: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid or not client.configured:
+                return
+            self._set_status("Saving item settings…", 2200)
+
+            def _worker() -> None:
+                ok, msg = client.set_item_meta(
+                    iid,
+                    title=title,
+                    description=description,
+                    item_type=item_type if item_type in ("game", "app") else None,
+                    input_bridge=input_bridge if input_bridge in ("auto", "hybrid", "keys", "off") else None,
+                )
+                if ok:
+                    data = client.fetch_library()
+                    self._libraryFromThread.emit(data)
+                    self._statusFromThread.emit("Saved item settings.")
+                else:
+                    self._statusFromThread.emit(msg or "Could not save item settings.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-item-meta").start()
+
+        @Slot(str, str)
+        def toggleItemTab(self, item_id: str, tab_id: str) -> None:
+            iid = str(item_id or "").strip()
+            tid = str(tab_id or "").strip().lower()
+            if not iid or not tid:
+                return
+            tmap = dict(self._ui_cfg.get("tabAssignments") or {}) if isinstance(self._ui_cfg.get("tabAssignments"), dict) else {}
+            raw = tmap.get(iid)
+            cur = [str(x).strip().lower() for x in raw if x] if isinstance(raw, list) else ([str(raw).strip().lower()] if isinstance(raw, str) and raw.strip() else [])
+            if tid in cur:
+                cur = [x for x in cur if x != tid]
+            else:
+                cur.append(tid)
+            tmap[iid] = cur
+            self._ui_cfg["tabAssignments"] = tmap
+            self._rebuild_views()
+            if client.configured:
+                threading.Thread(target=lambda: client.save_ui_patch({"tabAssignments": tmap}), daemon=True, name="native-tab-assign").start()
+
+        @Slot(str, str)
+        def resetItemArtwork(self, item_id: str, kind: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid or not client.configured:
+                return
+            self._set_status(f"Resetting {kind} artwork…", 2200)
+
+            def _worker() -> None:
+                ok, msg = client.set_item_media(iid, kind, None)
+                if ok:
+                    data = client.fetch_library()
+                    self._libraryFromThread.emit(data)
+                    self._statusFromThread.emit(f"Reset {kind} artwork.")
+                else:
+                    self._statusFromThread.emit(msg or "Could not reset artwork.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-art-reset").start()
+
+        @Slot(str)
+        def refetchItemArtwork(self, item_id: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid or not client.configured:
+                return
+            self._set_status("Re-fetching artwork from SteamGridDB…", 3500)
+
+            def _worker() -> None:
+                ok, msg = client.sgdb_refetch(iid)
+                if ok:
+                    data = client.fetch_library()
+                    self._libraryFromThread.emit(data)
+                self._statusFromThread.emit(msg)
+
+            threading.Thread(target=_worker, daemon=True, name="native-sgdb-refetch").start()
+
+        @Slot(str)
+        def searchSgdb(self, query: str) -> None:
+            q = str(query or "").strip()
+            if not q or not client.configured:
+                return
+            self._sgdb_status = f"Searching SteamGridDB for \"{q}\"…"
+            self.optionsDataChanged.emit()
+
+            def _worker() -> None:
+                ok, results, err = client.sgdb_search(q)
+                self._optionsDataFromThread.emit("sgdb_results", results)
+                if not ok:
+                    self._optionsDataFromThread.emit("sgdb_status", err or "SteamGridDB search failed (check API key in Settings).")
+                elif not results:
+                    self._optionsDataFromThread.emit("sgdb_status", f"No SteamGridDB matches for \"{q}\".")
+                else:
+                    self._optionsDataFromThread.emit("sgdb_status", f"Found {len(results)} match(es). Select a game to load artwork.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-sgdb-search").start()
+
+        @Slot(int, str)
+        def loadSgdbAssets(self, game_id: int, kind: str) -> None:
+            if int(game_id or 0) <= 0 or not client.configured:
+                return
+            self._sgdb_status = f"Loading {kind} artwork…"
+            self.optionsDataChanged.emit()
+
+            def _worker() -> None:
+                ok, assets, err = client.sgdb_assets(int(game_id), kind)
+                self._optionsDataFromThread.emit("sgdb_assets", assets[:24])
+                if not ok:
+                    self._optionsDataFromThread.emit("sgdb_status", err or "Could not load artwork.")
+                elif not assets:
+                    self._optionsDataFromThread.emit("sgdb_status", f"No {kind} artwork found for this match.")
+                else:
+                    self._optionsDataFromThread.emit("sgdb_status", f"Loaded {min(len(assets), 24)} {kind} option(s). Click any tile to apply.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-sgdb-assets").start()
+
+        @Slot(str, str, str)
+        def applySgdbAsset(self, item_id: str, kind: str, url: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid or not url or not client.configured:
+                return
+            self._set_status(f"Applying {kind} artwork…", 3000)
+
+            def _worker() -> None:
+                ok, err = client.sgdb_apply(iid, kind, url)
+                if ok:
+                    data = client.fetch_library()
+                    self._libraryFromThread.emit(data)
+                    self._statusFromThread.emit(f"Applied new {kind} artwork!")
+                else:
+                    self._statusFromThread.emit(err or "Could not apply artwork.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-sgdb-apply").start()
+
+        @Slot(str, str)
+        def searchThemeMusic(self, item_id: str, query: str) -> None:
+            if not client.configured:
+                return
+            self._set_status("Searching theme music…", 2500)
+
+            def _worker() -> None:
+                ok, cands, err = client.theme_search(item_id, query)
+                self._optionsDataFromThread.emit("theme_candidates", cands[:12])
+                if not ok:
+                    self._statusFromThread.emit(err or "Theme search unavailable.")
+                elif not cands:
+                    self._statusFromThread.emit("No theme tracks found.")
+                else:
+                    self._statusFromThread.emit(f"Found {len(cands)} theme track(s).")
+
+            threading.Thread(target=_worker, daemon=True, name="native-theme-search").start()
+
+        @Slot(str, str, str, str, str)
+        def selectThemeMusic(self, item_id: str, url: str, title: str, source: str, mode: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid or not client.configured:
+                return
+            self._set_status("Updating theme music…", 2500)
+
+            def _worker() -> None:
+                ok, err = client.theme_select(iid, url=url, title=title, source=source, mode=mode)
+                if ok:
+                    data = client.fetch_library()
+                    self._libraryFromThread.emit(data)
+                    self._statusFromThread.emit("Theme music updated.")
+                else:
+                    self._statusFromThread.emit(err or "Could not update theme music.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-theme-select").start()
+
+        @Slot(str, float)
+        def setThemeTrim(self, item_id: str, trim_sec: float) -> None:
+            iid = str(item_id or "").strip()
+            if not iid or not client.configured:
+                return
+
+            def _worker() -> None:
+                ok, err = client.theme_trim(iid, trim_sec=float(trim_sec), auto_trim=False)
+                self._statusFromThread.emit(f"Theme trim set to {float(trim_sec):.1f}s." if ok else (err or "Could not save trim."))
+
+            threading.Thread(target=_worker, daemon=True, name="native-theme-trim").start()
+
+        @Slot()
+        def loadProtonTools(self) -> None:
+            if not client.configured:
+                return
+
+            def _worker() -> None:
+                tools, assigned = client.fetch_proton_tools()
+                self._optionsDataFromThread.emit("proton_tools", {"tools": tools, "assigned": assigned})
+
+            threading.Thread(target=_worker, daemon=True, name="native-proton-tools").start()
+
+        @Slot(str, str, int)
+        def setItemProton(self, item_id: str, tool: str, appid: int) -> None:
+            iid = str(item_id or "").strip()
+            if not iid or not client.configured:
+                return
+
+            def _worker() -> None:
+                ok, err = client.set_item_proton(iid, tool=tool, appid=appid)
+                if ok:
+                    tools, assigned = client.fetch_proton_tools()
+                    self._optionsDataFromThread.emit("proton_tools", {"tools": tools, "assigned": assigned})
+                    self._statusFromThread.emit(f"Compatibility layer set to {tool}.")
+                else:
+                    self._statusFromThread.emit(err or "Could not update Proton layer.")
+
+            threading.Thread(target=_worker, daemon=True, name="native-set-proton").start()
+
+        # ---------------- Quick Guide Bar Audio / Overlay / Customize Slots ----------------
+        @Slot()
+        def refreshAppAudio(self) -> None:
+            if not client.configured:
+                return
+
+            def _worker() -> None:
+                streams = client.fetch_app_audio()
+                self._appAudioFromThread.emit(streams)
+
+            threading.Thread(target=_worker, daemon=True, name="native-app-audio-get").start()
+
+        @Slot("QVariant", int)
+        def setAppAudioVolume(self, stream_id: Any, volume: int) -> None:
+            if not client.configured:
+                return
+
+            def _worker() -> None:
+                _, streams = client.set_app_audio(stream_id, volume=max(0, min(150, int(volume))))
+                self._appAudioFromThread.emit(streams)
+
+            threading.Thread(target=_worker, daemon=True, name="native-app-audio-vol").start()
+
+        @Slot("QVariant", bool)
+        def toggleAppAudioMute(self, stream_id: Any, muted: bool) -> None:
+            if not client.configured:
+                return
+
+            def _worker() -> None:
+                _, streams = client.set_app_audio(stream_id, muted=bool(muted))
+                self._appAudioFromThread.emit(streams)
+
+            threading.Thread(target=_worker, daemon=True, name="native-app-audio-mute").start()
+
+        @Slot(bool)
+        def setMangohudEnabled(self, enabled: bool) -> None:
+            val = bool(enabled)
+            patch = {"performanceHud": {"mangohud": val}}
+            self._ui_cfg = deep_merge_dict(self._ui_cfg, patch)
+            self._sync_ui_tokens()
+            self._set_status("MangoHud In-Game FPS ON (new launches)." if val else "MangoHud In-Game FPS OFF.", 2400)
+            if client.configured:
+                threading.Thread(target=lambda: client.set_performance_config(mangohud=val), daemon=True, name="native-mangohud").start()
+
+        @Slot(str)
+        def setPerfHudPosition(self, pos: str) -> None:
+            p = str(pos or "top-right").strip().lower()
+            if p not in VALID_HUD_POSITIONS:
+                return
+            patch = {"performanceHud": {"position": p}}
+            self._ui_cfg = deep_merge_dict(self._ui_cfg, patch)
+            self._sync_ui_tokens()
+            if client.configured:
+                threading.Thread(target=lambda: client.set_performance_config(position=p), daemon=True, name="native-hud-pos-set").start()
+
+        @Slot(str)
+        def setPerfHudLevel(self, level: str) -> None:
+            lvl = str(level or "compact").strip().lower()
+            if lvl not in ("fps", "compact", "detailed"):
+                lvl = "compact"
+            patch = {"performanceHud": {"level": lvl}}
+            self._ui_cfg = deep_merge_dict(self._ui_cfg, patch)
+            self._sync_ui_tokens()
+            if client.configured:
+                threading.Thread(target=lambda: client.set_performance_config(level=lvl), daemon=True, name="native-hud-lvl-set").start()
+
+        @Slot(str)
+        def setBackPaddleMode(self, mode: str) -> None:
+            m = str(mode or "hold").strip().lower()
+            if m not in ("hold", "toggle", "modifier"):
+                return
+            self.updateUiSetting("gamepad.backPaddleMode", m)
+            self._set_status(f"Back-paddle mouse mode: {m}.", 2000)
+
+        @Slot(int)
+        def setGuideWidthLive(self, width_px: int) -> None:
+            clamped = max(240, min(760, int(width_px)))
+            self._ui_cfg = deep_merge_dict(self._ui_cfg, {"guideWidth": clamped})
+            self._sync_ui_tokens()
+            if client.configured:
+                threading.Thread(target=lambda: client.set_guide_width(clamped), daemon=True, name="native-guide-width").start()
+
+        @Slot(int)
+        def setQuickGridCols(self, cols: int) -> None:
+            c = 5 if int(cols) == 5 else 4
+            self.updateUiSetting("quickGridCols", c)
+
+        @Slot(str)
+        def toggleQuickTileHidden(self, tile_id: str) -> None:
+            tid = str(tile_id or "").strip()
+            if not tid:
+                return
+            cur = [str(x) for x in (self._ui_cfg.get("quickHiddenTiles") or []) if x]
+            if tid in cur:
+                cur = [x for x in cur if x != tid]
+            else:
+                cur.append(tid)
+            self.updateUiSetting("quickHiddenTiles", cur)
+
+        @Slot()
+        def pushTestAlert(self) -> None:
+            self._set_status("Test Alert: BuildSlateOS notifications are active.", 3500)
+
+        @Slot()
+        def recheckUpdates(self) -> None:
+            if self._update_busy:
+                return
+            self._start_check_update()
 
         @Slot(str, "QVariant")
         def runQuickAction(self, action: str, payload: Any = None) -> None:
@@ -1488,13 +1949,13 @@ def main() -> int:
         @Slot()
         def restartShell(self) -> None:
             """Cleanly restart BuildSlateOS (re-execs launcher.py + updated native shell)."""
-            self._apply_update_state(True, False, True, self._latest_version, "Restarting…")
+            self._apply_update_state(True, False, True, self._latest_version, "Restarting…", 100, "Restarting BuildSlateOS…")
             self._set_status("Restarting BuildSlateOS into the updated version…", 0)
 
             if client.configured:
                 def _worker() -> None:
-                    res = client.power_action("restart")
-                    if not res.get("ok"):
+                    ok, _ = client.power_action("restart")
+                    if not ok:
                         self._statusFromThread.emit("Backend restart unavailable — relaunching updated shell directly…")
                         self._restartFallbackFromThread.emit(250)
                         return
@@ -1524,23 +1985,16 @@ def main() -> int:
             self._start_check_update()
 
         def _start_check_update(self) -> None:
-            self._apply_update_state(True, False, False, self._latest_version, "Checking…")
+            self._apply_update_state(True, False, False, self._latest_version, "Checking…", 0, "Checking GitHub for updates…")
             self._set_status("Checking GitHub for updates…", 0)
 
             def _worker() -> None:
                 # If files on disk were ALREADY updated past our running VERSION, offer immediate Restart
                 disk_ver = read_disk_launcher_version(APP_ROOT)
                 if disk_ver and parse_semver(disk_ver) > parse_semver(VERSION):
-                    self._updateStateFromThread.emit(
-                        False,
-                        False,
-                        True,
-                        disk_ver,
-                        f"Restart Now (v{disk_ver})",
-                    )
-                    self._statusFromThread.emit(
-                        f"v{disk_ver} is already installed on disk (currently running v{VERSION}). Press Restart Now to launch v{disk_ver}."
-                    )
+                    msg = f"v{disk_ver} is already installed on disk (currently running v{VERSION}). Press Restart Now to launch v{disk_ver}."
+                    self._updateStateFromThread.emit(False, False, True, disk_ver, f"Restart Now (v{disk_ver})", 100, msg)
+                    self._statusFromThread.emit(msg)
                     return
 
                 # Prefer backend /api/desktop/update/check so repo, release asset, and .sha256 match Web Shell 1:1
@@ -1557,34 +2011,26 @@ def main() -> int:
                             "confirmedSha256": "",
                         }
                         if avail and latest:
-                            self._updateStateFromThread.emit(
-                                False,
-                                True,
-                                False,
-                                latest,
-                                f"Install Update (v{latest})",
-                            )
-                            self._statusFromThread.emit(
-                                f"Update available: v{latest} (installed: v{VERSION}). Press Confirm to install."
-                            )
+                            msg = f"Update available: v{latest} (installed: v{VERSION}). Press Install Update."
+                            self._updateStateFromThread.emit(False, True, False, latest, f"Install Update (v{latest})", 0, msg)
+                            self._statusFromThread.emit(msg)
                         else:
-                            self._updateStateFromThread.emit(False, False, False, latest or VERSION, "Check for Updates")
-                            self._statusFromThread.emit(
-                                str(info.get("message") or f"You are up to date (v{VERSION}).")
-                            )
+                            msg = str(info.get("message") or f"You are up to date (v{VERSION}).")
+                            self._updateStateFromThread.emit(False, False, False, latest or VERSION, "Check for Updates", 0, msg)
+                            self._statusFromThread.emit(msg)
                         return
 
                 res = check_for_updates(VERSION)
                 self._pending_update_meta = {}
                 label = f"Install Update (v{res.latest_version})" if res.update_available else "Check for Updates"
-                self._updateStateFromThread.emit(False, res.update_available, False, res.latest_version, label)
+                self._updateStateFromThread.emit(False, res.update_available, False, res.latest_version, label, 0, res.message)
                 self._statusFromThread.emit(res.message)
 
             threading.Thread(target=_worker, daemon=True, name="native-update-check").start()
 
         def _start_install_update(self) -> None:
             target_label = f"v{self._latest_version}" if self._latest_version else "latest"
-            self._apply_update_state(True, True, False, self._latest_version, f"Updating to {target_label}…")
+            self._apply_update_state(True, True, False, self._latest_version, f"Updating to {target_label}…", 5, f"Downloading & installing {target_label}…")
             self._set_status(f"Downloading & installing {target_label} (enter your password if prompted)…", 0)
 
             # Primary path: use launcher.py's battle-tested /api/desktop/update/apply + live status polling
@@ -1597,7 +2043,7 @@ def main() -> int:
                     start_res = client.apply_desktop_update(payload)
                     if not isinstance(start_res, dict) or (start_res.get("ok") is False and not start_res.get("stage")):
                         err = str((start_res or {}).get("error") or "Backend update endpoint failed.")
-                        self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})")
+                        self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})", 0, f"Update failed: {err}")
                         self._statusFromThread.emit(f"Update failed: {err}")
                         return
 
@@ -1609,24 +2055,28 @@ def main() -> int:
                             # Backend closed connection -> restart is already in progress!
                             disk_ver = read_disk_launcher_version(APP_ROOT)
                             if disk_ver and parse_semver(disk_ver) > parse_semver(VERSION):
-                                self._updateStateFromThread.emit(False, False, True, disk_ver, f"Restart Now (v{disk_ver})")
-                                self._statusFromThread.emit(f"Updated to v{disk_ver}! Restarting BuildSlateOS…")
+                                msg = f"Updated to v{disk_ver}! Restarting BuildSlateOS…"
+                                self._updateStateFromThread.emit(False, False, True, disk_ver, f"Restart Now (v{disk_ver})", 100, msg)
+                                self._statusFromThread.emit(msg)
                                 return
                             time.sleep(0.8)
                             continue
 
                         parsed = interpret_update_status_payload(st, VERSION)
+                        pct = int(st.get("progressPct") or (100 if parsed.get("restartPending") else 0))
                         if parsed.get("needsChecksumConfirm"):
                             self._pending_update_meta["allowUnverified"] = True
                             self._pending_update_meta["confirmedSha256"] = str(parsed.get("computedSha256") or "")
+                        msg = str(parsed["statusMessage"] or "")
                         self._updateStateFromThread.emit(
                             bool(parsed["busy"]),
                             bool(parsed["available"]),
                             bool(parsed["restartPending"]),
                             str(parsed["latestVersion"] or self._latest_version),
                             str(parsed["buttonLabel"]),
+                            pct,
+                            msg,
                         )
-                        msg = str(parsed["statusMessage"] or "")
                         if msg and msg != last_msg:
                             last_msg = msg
                             self._statusFromThread.emit(msg)
@@ -1634,7 +2084,7 @@ def main() -> int:
                             return
                         time.sleep(0.6)
 
-                    self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})")
+                    self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})", 0, "Update timed out.")
                     self._statusFromThread.emit("Update timed out while waiting for installer.")
 
                 threading.Thread(target=_backend_worker, daemon=True, name="native-update-backend").start()
@@ -1643,7 +2093,7 @@ def main() -> int:
             # Fallback standalone path when launcher.py HTTP backend isn't running
             updater = find_updater_script(APP_ROOT)
             if updater is None:
-                self._apply_update_state(False, True, False, self._latest_version, f"Retry Update ({target_label})")
+                self._apply_update_state(False, True, False, self._latest_version, f"Retry Update ({target_label})", 0, "Updater script missing.")
                 self._set_status("Could not find update-de.sh to install the update.")
                 return
 
@@ -1656,34 +2106,20 @@ def main() -> int:
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
                     after_ver = read_disk_launcher_version(APP_ROOT)
                     if proc.returncode == 0 and after_ver and parse_semver(after_ver) > parse_semver(before_ver):
-                        self._updateStateFromThread.emit(
-                            False,
-                            False,
-                            True,
-                            after_ver,
-                            f"Restart Now (v{after_ver})",
-                        )
-                        self._statusFromThread.emit(
-                            f"Updated cleanly to v{after_ver}! Press Restart Now to launch v{after_ver}."
-                        )
+                        msg = f"Updated cleanly to v{after_ver}! Press Restart Now to launch v{after_ver}."
+                        self._updateStateFromThread.emit(False, False, True, after_ver, f"Restart Now (v{after_ver})", 100, msg)
+                        self._statusFromThread.emit(msg)
                     elif proc.returncode == 0:
-                        self._updateStateFromThread.emit(
-                            False,
-                            True,
-                            False,
-                            self._latest_version,
-                            f"Retry Update ({target_label})",
-                        )
-                        self._statusFromThread.emit(
-                            f"Updater finished, but installed version on disk is still v{after_ver or before_ver}. Check network or admin permission."
-                        )
+                        msg = f"Updater finished, but installed version on disk is still v{after_ver or before_ver}. Check network or admin permission."
+                        self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})", 0, msg)
+                        self._statusFromThread.emit(msg)
                     else:
                         err = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
                         tail = err.splitlines()[-1] if err else f"exit code {proc.returncode}"
-                        self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})")
+                        self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})", 0, f"Update failed: {tail}")
                         self._statusFromThread.emit(f"Update failed: {tail}")
                 except Exception as exc:
-                    self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})")
+                    self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})", 0, f"Update failed: {exc}")
                     self._statusFromThread.emit(f"Update failed: {exc}")
 
             threading.Thread(target=_standalone_worker, daemon=True, name="native-update-install").start()
@@ -1728,6 +2164,7 @@ def main() -> int:
                     for b in chunk:
                         if b == ord("R"):
                             bridge.windowRaiseRequested.emit()
+                            bridge.syncGuideStateFromBackend()
                         elif b == ord("M"):
                             bridge.windowMinimizeRequested.emit()
 

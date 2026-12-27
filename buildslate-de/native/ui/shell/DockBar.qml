@@ -257,10 +257,10 @@ Item {
                             Image {
                                 id: stSvgImg
                                 anchors.centerIn: parent
-                                width: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
-                                height: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
-                                sourceSize.width: Math.max(68, width * 2)
-                                sourceSize.height: Math.max(68, height * 2)
+                                width: Math.round(((String(stWrap.modelData.icon) === "amazon" || String(stWrap.modelData.icon) === "steam" || String(stWrap.modelData.icon) === "steamlink") ? 40 : 34) * dockRoot.uiScale)
+                                height: Math.round(((String(stWrap.modelData.icon) === "amazon" || String(stWrap.modelData.icon) === "steam" || String(stWrap.modelData.icon) === "steamlink") ? 40 : 34) * dockRoot.uiScale)
+                                sourceSize.width: Math.max(80, width * 2)
+                                sourceSize.height: Math.max(80, height * 2)
                                 source: dockRoot.dockSvgUrl(String(stWrap.modelData.icon || "steam"))
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
@@ -270,8 +270,8 @@ Item {
                             VectorIcon {
                                 visible: stSvgImg.status !== Image.Ready
                                 anchors.centerIn: parent
-                                width: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
-                                height: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
+                                width: Math.round(((String(stWrap.modelData.icon) === "amazon" || String(stWrap.modelData.icon) === "steam" || String(stWrap.modelData.icon) === "steamlink") ? 40 : 34) * dockRoot.uiScale)
+                                height: Math.round(((String(stWrap.modelData.icon) === "amazon" || String(stWrap.modelData.icon) === "steam" || String(stWrap.modelData.icon) === "steamlink") ? 40 : 34) * dockRoot.uiScale)
                                 iconName: String(stWrap.modelData.icon || "steam")
                                 color: Theme.accent
                             }

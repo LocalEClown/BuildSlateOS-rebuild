@@ -229,6 +229,20 @@ def extract_ui_tokens(ui_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
 
     gside = str(cfg.get("guideSide") or "right").strip().lower()
     guide_side = "left" if gside == "left" else "right"
+    gp_cfg = cfg.get("gamepad") if isinstance(cfg.get("gamepad"), dict) else {}
+    bp_mode = str(gp_cfg.get("backPaddleMode") or "hold").strip().lower()
+    if bp_mode not in ("hold", "toggle", "modifier"):
+        bp_mode = "hold"
+    raw_lvl = phud.get("level", "compact")
+    if isinstance(raw_lvl, int):
+        hud_lvl_num = _clamp_int(raw_lvl, 1, 3, 2)
+        hud_lvl_name = {1: "fps", 2: "compact", 3: "detailed"}.get(hud_lvl_num, "compact")
+    else:
+        s_lvl = str(raw_lvl or "compact").strip().lower()
+        hud_lvl_name = "fps" if s_lvl in ("fps", "minimal") else ("detailed" if s_lvl == "detailed" else "compact")
+        hud_lvl_num = {"fps": 1, "compact": 2, "detailed": 3}[hud_lvl_name]
+    qcols = 5 if _clamp_int(cfg.get("quickGridCols"), 4, 5, 4) == 5 else 4
+    qhidden = [str(x) for x in (cfg.get("quickHiddenTiles") or []) if x]
 
     return {
         "theme": theme,
@@ -250,10 +264,15 @@ def extract_ui_tokens(ui_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
         "playtimeOnCards": bool(cfg.get("playtimeOnCards", True)),
         "showHeroMeta": bool(cfg.get("showHeroMeta", True)),
         "guideSide": guide_side,
-        "guideWidth": _clamp_int(cfg.get("guideWidth"), 280, 680, 380),
+        "guideWidth": _clamp_int(cfg.get("guideWidth"), 240, 760, 380),
         "perfHudEnabled": bool(phud.get("enabled", False)),
+        "perfHudMangohud": bool(phud.get("mangohud", False)),
         "perfHudPosition": hud_pos,
-        "perfHudLevel": _clamp_int(phud.get("level"), 1, 3, 2),
+        "perfHudLevel": hud_lvl_num,
+        "perfHudLevelName": hud_lvl_name,
+        "backPaddleMode": bp_mode,
+        "quickGridCols": qcols,
+        "quickHiddenTiles": qhidden,
     }
 
 
@@ -629,6 +648,14 @@ def enrich_item_for_qml(
     logo_url = resolve_art_url(item.get("logo"), use_art_provider)
     desc = str(item.get("description") or "").strip()
     genres = item.get("genres") if isinstance(item.get("genres"), list) else []
+    tab_assignments = cfg.get("tabAssignments") if isinstance(cfg.get("tabAssignments"), dict) else {}
+    raw_assigned = tab_assignments.get(iid)
+    if isinstance(raw_assigned, list):
+        assigned_tabs = [str(x).strip().lower() for x in raw_assigned if x]
+    elif isinstance(raw_assigned, str) and raw_assigned.strip():
+        assigned_tabs = [raw_assigned.strip().lower()]
+    else:
+        assigned_tabs = []
     return {
         "id": iid,
         "title": title,
@@ -660,6 +687,12 @@ def enrich_item_for_qml(
         "logoUrl": logo_url,
         "hasArt": bool(grid_url),
         "execPath": str(item.get("path") or ""),
+        "inputBridge": str(item.get("inputBridge") or "auto"),
+        "assignedTabs": assigned_tabs,
+        "musicUrl": str(item.get("music") or ""),
+        "musicTitle": str(item.get("musicTitle") or ""),
+        "musicSource": str(item.get("musicSource") or ""),
+        "musicTrimStart": float(item.get("musicTrimStart") or 0.0),
     }
 
 
@@ -849,13 +882,13 @@ class BackendClient:
         )
         return ok
 
-    def toggle_guide_layer(self, resume_game: bool = True) -> Tuple[bool, bool]:
+    def toggle_guide_layer(self, resume_game: bool = True, source: str = "qml") -> Tuple[bool, bool]:
         if not self.configured:
             return False, False
         ok, _, data = self._request_json(
             "POST",
             "/api/system/guide-toggle",
-            {"resumeGame": bool(resume_game)},
+            {"resumeGame": bool(resume_game), "source": str(source or "qml")},
             timeout=3.0,
         )
         return ok, bool(data.get("open")) if ok and isinstance(data, dict) else False
@@ -963,7 +996,7 @@ class BackendClient:
             "hltbComp": _fmt_hltb(info.get("hltbComp") or hltb.get("completionist") or hltb.get("comp")),
         }
 
-    def uninstall_item(self, item: Dict[str, Any]) -> Tuple[bool, str]:
+    def uninstall_item(self, item: Dict[str, Any], delete_saves: bool = False) -> Tuple[bool, str]:
         if not self.configured or not isinstance(item, dict) or not item.get("id"):
             return False, "Backend unavailable."
         body = {
@@ -973,11 +1006,187 @@ class BackendClient:
             "runner": str(item.get("runner") or ""),
             "source": str(item.get("source") or ""),
             "path": str(item.get("path") or item.get("execPath") or ""),
-            "deleteSavesAndProton": False,
+            "deleteSavesAndProton": bool(delete_saves),
         }
         ok, _, data = self._request_json("POST", "/api/storefronts/uninstall", body, timeout=15.0)
         msg = str(data.get("message") or data.get("error") or "")
         return bool(ok and data.get("ok", ok)), msg
+
+    def set_item_meta(
+        self,
+        item_id: str,
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+        item_type: Optional[str] = None,
+        input_bridge: Optional[str] = None,
+    ) -> Tuple[bool, str]:
+        if not self.configured or not item_id:
+            return False, "Backend unavailable."
+        body: Dict[str, Any] = {"id": str(item_id)}
+        if title is not None:
+            body["title"] = str(title)
+        if description is not None:
+            body["description"] = str(description)
+        if item_type is not None:
+            body["type"] = str(item_type)
+        if input_bridge is not None:
+            body["inputBridge"] = str(input_bridge)
+        ok, _, data = self._request_json("POST", "/api/set-item-meta", body, timeout=6.0)
+        return bool(ok and data.get("ok", ok)), str(data.get("error") or data.get("message") or "")
+
+    def set_item_media(self, item_id: str, kind: str, path: Optional[str] = None) -> Tuple[bool, str]:
+        if not self.configured or not item_id:
+            return False, "Backend unavailable."
+        body: Dict[str, Any] = {"id": str(item_id), "kind": str(kind), "path": path}
+        ok, _, data = self._request_json("POST", "/api/set-item-media", body, timeout=10.0)
+        return bool(ok and data.get("ok", ok)), str(data.get("error") or data.get("message") or "")
+
+    def sgdb_search(self, query: str) -> Tuple[bool, List[Dict[str, Any]], str]:
+        if not self.configured:
+            return False, [], "Backend unavailable."
+        qs = urllib.parse.urlencode({"q": str(query or "")})
+        ok, _, data = self._request_json("GET", f"/api/sgdb/search?{qs}", timeout=10.0)
+        results = data.get("results") if isinstance(data.get("results"), list) else []
+        return bool(ok and data.get("ok", ok)), [r for r in results if isinstance(r, dict)], str(data.get("error") or "")
+
+    def sgdb_assets(self, game_id: int, kind: str = "grid") -> Tuple[bool, List[Dict[str, Any]], str]:
+        if not self.configured or int(game_id or 0) <= 0:
+            return False, [], "Invalid game selection."
+        qs = urllib.parse.urlencode({"gameId": str(int(game_id)), "kind": str(kind or "grid"), "types": "all"})
+        ok, _, data = self._request_json("GET", f"/api/sgdb/assets?{qs}", timeout=10.0)
+        assets = data.get("assets") if isinstance(data.get("assets"), list) else []
+        return bool(ok and data.get("ok", ok)), [a for a in assets if isinstance(a, dict)], str(data.get("error") or "")
+
+    def sgdb_apply(self, item_id: str, kind: str, url: str) -> Tuple[bool, str]:
+        if not self.configured or not item_id or not url:
+            return False, "Invalid artwork selection."
+        ok, _, data = self._request_json(
+            "POST",
+            "/api/sgdb/apply",
+            {"id": str(item_id), "kind": str(kind), "url": str(url)},
+            timeout=15.0,
+        )
+        return bool(ok and data.get("ok", ok)), str(data.get("error") or data.get("message") or "")
+
+    def sgdb_refetch(self, item_id: str) -> Tuple[bool, str]:
+        if not self.configured or not item_id:
+            return False, "Backend unavailable."
+        ok, _, data = self._request_json("POST", "/api/sgdb/refetch", {"id": str(item_id)}, timeout=18.0)
+        if ok and data.get("ok", ok):
+            applied = data.get("applied") if isinstance(data.get("applied"), list) else []
+            return True, f"Updated artwork ({', '.join(applied) if applied else 'done'})."
+        return False, str(data.get("error") or "Could not re-fetch artwork.")
+
+    def theme_search(self, item_id: str, query: str = "") -> Tuple[bool, List[Dict[str, Any]], str]:
+        if not self.configured:
+            return False, [], "Backend unavailable."
+        params = {"id": str(item_id or "")}
+        if query:
+            params["q"] = str(query)
+        qs = urllib.parse.urlencode(params)
+        ok, _, data = self._request_json("GET", f"/api/theme/search?{qs}", timeout=12.0)
+        cands = data.get("candidates") if isinstance(data.get("candidates"), list) else []
+        return bool(ok and data.get("ok", ok)), [c for c in cands if isinstance(c, dict)], str(data.get("error") or "")
+
+    def theme_select(
+        self,
+        item_id: str,
+        url: str = "",
+        title: str = "",
+        source: str = "Custom",
+        mode: str = "",
+    ) -> Tuple[bool, str]:
+        if not self.configured or not item_id:
+            return False, "Backend unavailable."
+        body: Dict[str, Any] = {
+            "id": str(item_id),
+            "url": str(url or ""),
+            "title": str(title or ""),
+            "source": str(source or "Custom"),
+        }
+        if mode:
+            body["mode"] = str(mode)
+        ok, _, data = self._request_json("POST", "/api/theme/select", body, timeout=15.0)
+        return bool(ok and data.get("ok", ok)), str(data.get("error") or data.get("message") or "")
+
+    def theme_trim(self, item_id: str, trim_sec: float = 0.0, auto_trim: bool = True) -> Tuple[bool, str]:
+        if not self.configured or not item_id:
+            return False, "Backend unavailable."
+        ok, _, data = self._request_json(
+            "POST",
+            "/api/theme/trim",
+            {"id": str(item_id), "trimStartSec": float(trim_sec), "autoTrim": bool(auto_trim)},
+            timeout=6.0,
+        )
+        return bool(ok and data.get("ok", ok)), str(data.get("error") or "")
+
+    def fetch_proton_tools(self) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+        if not self.configured:
+            return [], {}
+        ok, _, data = self._request_json("GET", "/api/system/proton-tools", timeout=5.0)
+        if not ok or not isinstance(data, dict):
+            return [], {}
+        tools = [t for t in (data.get("tools") or []) if isinstance(t, dict)]
+        assigned = data.get("assigned") if isinstance(data.get("assigned"), dict) else {}
+        return tools, {str(k): str(v) for k, v in assigned.items()}
+
+    def set_item_proton(self, item_id: str, tool: str = "auto", appid: int = 0) -> Tuple[bool, str]:
+        if not self.configured or not item_id:
+            return False, "Backend unavailable."
+        ok, _, data = self._request_json(
+            "POST",
+            "/api/item/proton",
+            {"id": str(item_id), "tool": str(tool or "auto"), "appid": int(appid or 0)},
+            timeout=6.0,
+        )
+        return bool(ok and data.get("ok", ok)), str(data.get("error") or "")
+
+    def fetch_app_audio(self) -> List[Dict[str, Any]]:
+        if not self.configured:
+            return []
+        ok, _, data = self._request_json("GET", "/api/system/app-audio", timeout=3.5)
+        streams = data.get("streams") if ok and isinstance(data, dict) else None
+        return [s for s in streams if isinstance(s, dict)] if isinstance(streams, list) else []
+
+    def set_app_audio(self, stream_id: Any, volume: Optional[int] = None, muted: Optional[bool] = None) -> Tuple[bool, List[Dict[str, Any]]]:
+        if not self.configured:
+            return False, []
+        body: Dict[str, Any] = {"id": stream_id}
+        if volume is not None:
+            body["volume"] = max(0, min(150, int(volume)))
+        if muted is not None:
+            body["muted"] = bool(muted)
+        ok, _, data = self._request_json("POST", "/api/system/app-audio", body, timeout=4.0)
+        streams = data.get("streams") if isinstance(data, dict) and isinstance(data.get("streams"), list) else []
+        return bool(ok and data.get("ok", ok)), [s for s in streams if isinstance(s, dict)]
+
+    def set_performance_config(
+        self,
+        enabled: Optional[bool] = None,
+        mangohud: Optional[bool] = None,
+        position: Optional[str] = None,
+        level: Optional[str] = None,
+    ) -> Tuple[bool, Dict[str, Any]]:
+        if not self.configured:
+            return False, {}
+        body: Dict[str, Any] = {}
+        if enabled is not None:
+            body["enabled"] = bool(enabled)
+        if mangohud is not None:
+            body["mangohud"] = bool(mangohud)
+        if position is not None:
+            body["position"] = str(position)
+        if level is not None:
+            body["level"] = str(level)
+        ok, _, data = self._request_json("POST", "/api/system/performance-config", body, timeout=5.0)
+        return ok, data if isinstance(data, dict) else {}
+
+    def set_guide_width(self, width_px: int) -> bool:
+        if not self.configured:
+            return False
+        clamped = max(240, min(760, int(width_px)))
+        ok, _, _ = self._request_json("POST", "/api/desktop/guide-width", {"guideWidth": clamped}, timeout=4.0)
+        return ok
 
     def list_backups(self) -> List[Dict[str, Any]]:
         if not self.configured:
@@ -1048,16 +1257,28 @@ class BackendClient:
             return b""
 
     def check_desktop_update(self) -> Dict[str, Any]:
-        return self._request_json("GET", "/api/desktop/update/check", timeout=12.0)
+        ok, _, data = self._request_json("GET", "/api/desktop/update/check", timeout=12.0)
+        out = dict(data) if isinstance(data, dict) else {}
+        out.setdefault("ok", ok)
+        return out
 
     def apply_desktop_update(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        return self._request_json("POST", "/api/desktop/update/apply", payload or {}, timeout=12.0)
+        ok, _, data = self._request_json("POST", "/api/desktop/update/apply", payload or {}, timeout=12.0)
+        out = dict(data) if isinstance(data, dict) else {}
+        out.setdefault("ok", ok)
+        return out
 
     def get_desktop_update_status(self) -> Dict[str, Any]:
-        return self._request_json("GET", "/api/desktop/update/status", timeout=5.0)
+        ok, _, data = self._request_json("GET", "/api/desktop/update/status", timeout=5.0)
+        out = dict(data) if isinstance(data, dict) else {}
+        out.setdefault("ok", ok)
+        return out
 
     def cancel_desktop_update(self) -> Dict[str, Any]:
-        return self._request_json("POST", "/api/desktop/update/cancel", {}, timeout=5.0)
+        ok, _, data = self._request_json("POST", "/api/desktop/update/cancel", {}, timeout=5.0)
+        out = dict(data) if isinstance(data, dict) else {}
+        out.setdefault("ok", ok)
+        return out
 
     def stream_input_events(
         self,
