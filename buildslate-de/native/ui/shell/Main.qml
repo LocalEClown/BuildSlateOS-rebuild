@@ -156,11 +156,31 @@ Window {
                 win.settingsModalOpen = false
                 win.diagnosticsOpen = false
                 guideBar.focusedIndex = 0
+                win.showFullScreen()
+                win.raise()
+                win.requestActivate()
+                keyRoot.forceActiveFocus()
                 win.sfx("confirm")
             } else if (openSettingsFlag) {
+                win.showFullScreen()
+                win.raise()
+                win.requestActivate()
                 win.openSettingsModal()
             } else {
                 win.sfx("back")
+            }
+        }
+
+        function onWindowRaiseRequested() {
+            win.showFullScreen()
+            win.raise()
+            win.requestActivate()
+            keyRoot.forceActiveFocus()
+        }
+
+        function onWindowMinimizeRequested() {
+            if (!win.guideOpen) {
+                win.showMinimized()
             }
         }
 
@@ -841,7 +861,7 @@ Window {
             themeName: Theme.themeName
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
             updateAvailable: bridge ? bridge.updateAvailable : false
-            versionText: bridge ? bridge.version : "0.9.10"
+            versionText: bridge ? bridge.version : "0.9.12"
 
             onCloseRequested: win.openGuideLocal(false)
             onOpenPowerRequested: win.openPowerModal()
@@ -922,7 +942,7 @@ Window {
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.10"
+            versionText: bridge ? bridge.version : "0.9.12"
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check Updates"
             fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
             backendConnected: bridge ? bridge.backendConnected : false
@@ -1005,7 +1025,7 @@ Window {
             active: win.splashActive
             libraryReady: Boolean(bridge && !bridge.libraryLoading)
             splashStyle: bridge ? bridge.splashStyle : "bloom"
-            versionText: bridge ? bridge.version : "0.9.10"
+            versionText: bridge ? bridge.version : "0.9.12"
             uiScale: win.uiScale
             onSoundRequested: {
                 if (bridge) bridge.playSplashSound("")

@@ -63,6 +63,116 @@ _FALLBACK_PALETTE = (
     "#4a3525",
 )
 
+_VERSION_LINE_RE = re.compile(r'^VERSION\s*=\s*["\']([^"\']+)["\']', re.M)
+
+
+def read_disk_launcher_version(app_root: Optional[Path] = None) -> str:
+    """Read VERSION directly from launcher.py on disk to verify whether an update actually wrote new files."""
+    candidates: List[Path] = []
+    if app_root is not None:
+        candidates.append(app_root / "launcher.py")
+    env_home = os.environ.get("BUILDSLATE_DE_HOME", "").strip()
+    if env_home:
+        candidates.append(Path(env_home) / "launcher.py")
+    candidates.extend([
+        Path("/opt/buildslate-de/launcher.py"),
+        Path.home() / ".local" / "share" / "buildslate-de" / "launcher.py",
+    ])
+    for path in candidates:
+        try:
+            if path.is_file():
+                head = path.read_text(encoding="utf-8", errors="replace")[:8192]
+                m = _VERSION_LINE_RE.search(head)
+                if m:
+                    return m.group(1).strip()
+        except OSError:
+            continue
+    return ""
+
+
+def plan_update_button_action(
+    update_busy: bool,
+    restart_pending: bool,
+    update_available: bool,
+) -> str:
+    """Pure state-machine decision for the Settings/Guide update button."""
+    if update_busy:
+        return "noop"
+    if restart_pending:
+        return "restart"
+    if update_available:
+        return "install"
+    return "check"
+
+
+def interpret_update_status_payload(
+    payload: Optional[Dict[str, Any]],
+    current_version: str,
+) -> Dict[str, Any]:
+    """Translate /api/desktop/update/status JSON into clean UI state for Native Shell."""
+    st = payload if isinstance(payload, dict) else {}
+    stage = str(st.get("stage") or "idle").strip().lower()
+    running = bool(st.get("running", False))
+    pct = _clamp_int(st.get("progressPct"), 0, 100, 0)
+    latest_raw = str(st.get("latestVersion") or "").strip()
+    latest_clean = latest_raw.lstrip("vV")
+    target_tag = f"v{latest_clean}" if latest_clean else "latest"
+    msg = str(st.get("message") or st.get("error") or "").strip()
+
+    if stage in ("restarting", "done"):
+        return {
+            "busy": False,
+            "available": False,
+            "restartPending": True,
+            "terminal": True,
+            "latestVersion": latest_clean,
+            "buttonLabel": f"Restart Now ({target_tag})",
+            "statusMessage": msg or f"Updated to {target_tag}! Restarting BuildSlateOS…",
+        }
+    if stage == "needs_checksum_confirm":
+        return {
+            "busy": False,
+            "available": True,
+            "restartPending": False,
+            "terminal": True,
+            "needsChecksumConfirm": True,
+            "computedSha256": str(st.get("computedSha256") or ""),
+            "latestVersion": latest_clean,
+            "buttonLabel": f"Install Unverified ({target_tag})",
+            "statusMessage": msg or f"No SHA-256 checksum found for {target_tag}. Press again to confirm install.",
+        }
+    if stage in ("error", "cancelled"):
+        return {
+            "busy": False,
+            "available": bool(latest_clean and latest_clean != str(current_version or "").lstrip("vV")),
+            "restartPending": False,
+            "terminal": True,
+            "latestVersion": latest_clean,
+            "buttonLabel": f"Retry Update ({target_tag})" if stage == "error" else "Check for Updates",
+            "statusMessage": msg or ("Update failed." if stage == "error" else "Update cancelled."),
+        }
+    if running or stage in ("checking", "downloading", "verifying", "extracting", "installing"):
+        stage_label = str(st.get("stageLabel") or stage.title() or "Updating").strip()
+        btn = f"{stage_label} {pct}%…" if pct > 0 else f"{stage_label}…"
+        return {
+            "busy": True,
+            "available": True,
+            "restartPending": False,
+            "terminal": False,
+            "latestVersion": latest_clean,
+            "buttonLabel": btn,
+            "statusMessage": msg or f"{stage_label} {target_tag}…",
+        }
+    return {
+        "busy": False,
+        "available": False,
+        "restartPending": False,
+        "terminal": True,
+        "latestVersion": latest_clean,
+        "buttonLabel": "Check for Updates",
+        "statusMessage": msg,
+    }
+
 
 def normalize_theme(raw: Any) -> str:
     val = str(raw or "").strip().lower()
@@ -936,6 +1046,18 @@ class BackendClient:
                 return resp.read(12 * 1024 * 1024)
         except Exception:
             return b""
+
+    def check_desktop_update(self) -> Dict[str, Any]:
+        return self._request_json("GET", "/api/desktop/update/check", timeout=12.0)
+
+    def apply_desktop_update(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return self._request_json("POST", "/api/desktop/update/apply", payload or {}, timeout=12.0)
+
+    def get_desktop_update_status(self) -> Dict[str, Any]:
+        return self._request_json("GET", "/api/desktop/update/status", timeout=5.0)
+
+    def cancel_desktop_update(self) -> Dict[str, Any]:
+        return self._request_json("POST", "/api/desktop/update/cancel", {}, timeout=5.0)
 
     def stream_input_events(
         self,

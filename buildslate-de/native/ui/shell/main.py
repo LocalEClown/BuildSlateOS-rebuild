@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.10).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.12).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,7 @@ APP_ROOT = NATIVE_ROOT.parent
 if str(NATIVE_ROOT) not in sys.path:
     sys.path.insert(0, str(NATIVE_ROOT))
 
+from services.dock_svgs import parse_dock_svg_request, render_dock_svg
 from services.library_client import (
     VALID_HUD_POSITIONS,
     VALID_THEMES,
@@ -38,13 +41,16 @@ from services.library_client import (
     enrich_item_for_qml,
     extract_ui_tokens,
     filter_items_for_tab,
+    interpret_update_status_payload,
     normalize_theme,
     parse_art_provider_request,
+    plan_update_button_action,
+    read_disk_launcher_version,
 )
 from services.self_check import run_self_check, summarize_results, to_dict_list
 from services.sound_engine import SoundEngine, extract_audio_config
 from services.ui_mode import EXIT_SWITCH_TO_LEGACY, MODE_LEGACY, write_ui_mode
-from services.updater import check_for_updates, find_updater_script
+from services.updater import check_for_updates, find_updater_script, parse_semver
 from services.watchdog import clear_pending_update, read_pending_update
 from version import LEGACY_BASELINE_VERSION, VERSION
 
@@ -82,7 +88,7 @@ def _find_legacy_launcher() -> Path | None:
 
 def main() -> int:
     try:
-        from PySide6.QtCore import Property, QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
+        from PySide6.QtCore import Property, QObject, QRectF, QSize, QSocketNotifier, Qt, QTimer, QUrl, Signal, Slot
         from PySide6.QtGui import QGuiApplication, QImage, QPainter, QPainterPath
         from PySide6.QtQml import QQmlApplicationEngine
         from PySide6.QtQuick import QQuickImageProvider
@@ -97,6 +103,10 @@ def main() -> int:
     app = QGuiApplication(sys.argv)
     app.setApplicationName("BuildSlateOS Native")
     app.setApplicationVersion(VERSION)
+    try:
+        app.setDesktopFileName("org.buildslatede.shell")
+    except Exception:
+        pass
 
     client = BackendClient()
     sound_engine = SoundEngine()
@@ -157,8 +167,43 @@ def main() -> int:
             painter.end()
             return out
 
+        def _render_svg_image(self, svg_text: str, dim: int = 96) -> QImage:
+            raw_bytes = svg_text.encode("utf-8")
+            try:
+                from PySide6.QtCore import QByteArray
+                from PySide6.QtSvg import QSvgRenderer
+
+                renderer = QSvgRenderer(QByteArray(raw_bytes))
+                if renderer.isValid():
+                    out = QImage(dim, dim, QImage.Format.Format_ARGB32_Premultiplied)
+                    out.fill(Qt.GlobalColor.transparent)
+                    painter = QPainter(out)
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                    vb = renderer.viewBoxF()
+                    if vb.width() > 0 and vb.height() > 0:
+                        scale = min(float(dim) / vb.width(), float(dim) / vb.height())
+                        tw = vb.width() * scale
+                        th = vb.height() * scale
+                        rx = (float(dim) - tw) * 0.5
+                        ry = (float(dim) - th) * 0.5
+                        renderer.render(painter, QRectF(rx, ry, tw, th))
+                    else:
+                        renderer.render(painter, QRectF(0.0, 0.0, float(dim), float(dim)))
+                    painter.end()
+                    return out
+            except Exception:
+                pass
+            img = QImage.fromData(raw_bytes, "SVG")
+            if not img.isNull():
+                return img.scaled(
+                    QSize(dim, dim),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            return QImage()
+
         def requestImage(self, img_id: str, size, requestedSize):  # noqa: N802
-            mode, radius_px, _ = parse_art_provider_request(img_id)
             req_w = requestedSize.width() if (requestedSize and requestedSize.isValid()) else 0
             req_h = requestedSize.height() if (requestedSize and requestedSize.isValid()) else 0
             cache_key = f"{img_id}|{req_w}x{req_h}"
@@ -169,6 +214,23 @@ def main() -> int:
                     self._cache.move_to_end(cache_key)
                     return cached
 
+            dock_req = parse_dock_svg_request(img_id)
+            if dock_req is not None:
+                icon_name, c1, c2 = dock_req
+                svg_text = render_dock_svg(icon_name, accent=c1, accent2=c2)
+                if not svg_text:
+                    return QImage()
+                dim = max(80, min(256, max(req_w, req_h) if (req_w > 0 or req_h > 0) else 96))
+                out_img = self._render_svg_image(svg_text, dim=dim)
+                if not out_img.isNull():
+                    with self._cache_lock:
+                        self._cache[cache_key] = out_img
+                        self._cache.move_to_end(cache_key)
+                        while len(self._cache) > self._max_cache:
+                            self._cache.popitem(last=False)
+                return out_img
+
+            mode, radius_px, _ = parse_art_provider_request(img_id)
             raw = client.fetch_art_bytes(img_id)
             if not raw:
                 return QImage()
@@ -218,6 +280,8 @@ def main() -> int:
         launchOverlayChanged = Signal()
         guideToggleRequested = Signal()
         guideStateSyncRequested = Signal(bool, bool)
+        windowRaiseRequested = Signal()
+        windowMinimizeRequested = Signal()
         inputAction = Signal(str)
 
         _statusFromThread = Signal(str)
@@ -225,12 +289,13 @@ def main() -> int:
         _quickStatusFromThread = Signal(dict)
         _launchStatusFromThread = Signal(dict, list)
         _telemetryFromThread = Signal(bool, str, bool, dict)
-        _updateStateFromThread = Signal(bool, bool, str, str)
+        _updateStateFromThread = Signal(bool, bool, bool, str, str)
         _detailsInfoFromThread = Signal(dict)
         _backupCountFromThread = Signal(int)
         _launchOverlayFromThread = Signal(bool, str)
         _padActionFromThread = Signal(str)
         _guideSyncFromThread = Signal(bool, bool)
+        _restartFallbackFromThread = Signal(int)
 
         def __init__(self) -> None:
             super().__init__()
@@ -245,6 +310,7 @@ def main() -> int:
             self._launchOverlayFromThread.connect(self._apply_launch_overlay)
             self._padActionFromThread.connect(self.inputAction.emit)
             self._guideSyncFromThread.connect(self._emit_guide_sync)
+            self._restartFallbackFromThread.connect(self._schedule_restart_fallback)
 
             self._raw_items: List[Dict[str, Any]] = []
             self._ui_cfg: Dict[str, Any] = {}
@@ -321,8 +387,10 @@ def main() -> int:
             # Update state
             self._update_busy = False
             self._update_available = False
+            self._update_restart_pending = False
             self._latest_version = ""
             self._update_button_label = "Check for Updates"
+            self._pending_update_meta: Dict[str, Any] = {}
 
             # SSE stop handle
             self._stop_event = threading.Event()
@@ -575,6 +643,8 @@ def main() -> int:
 
         def _emit_guide_sync(self, is_open: bool, open_settings: bool) -> None:
             self._guide_open_known = bool(is_open)
+            if self._guide_open_known:
+                self.windowRaiseRequested.emit()
             self.guideStateSyncRequested.emit(bool(is_open), bool(open_settings))
 
         def _update_clock(self) -> None:
@@ -725,9 +795,17 @@ def main() -> int:
             if changed_ids:
                 self._rebuild_views()
 
-        def _apply_update_state(self, busy: bool, avail: bool, latest: str, label: str) -> None:
+        def _apply_update_state(
+            self,
+            busy: bool,
+            avail: bool,
+            restart_pending: bool,
+            latest: str,
+            label: str,
+        ) -> None:
             self._update_busy = busy
             self._update_available = avail
+            self._update_restart_pending = restart_pending
             self._latest_version = latest
             self._update_button_label = label
             self.updateStateChanged.emit()
@@ -1388,57 +1466,227 @@ def main() -> int:
                     return
             self._set_status(f"Could not find legacy launcher.py (v{LEGACY_BASELINE_VERSION}).")
 
+        def _do_fallback_relaunch(self) -> None:
+            launcher = _find_legacy_launcher()
+            env = dict(os.environ)
+            env.pop("BUILDSLATE_FORCE_LEGACY", None)
+            try:
+                if launcher is not None:
+                    argv = [sys.executable, str(launcher)]
+                    if env.get("BUILDSLATE_DE_SESSION") == "1" or env.get("COUCH_DE_SESSION") == "1":
+                        argv.append("--session")
+                    subprocess.Popen(argv, env=env, start_new_session=True)
+                else:
+                    subprocess.Popen([sys.executable, str(Path(__file__).resolve())], env=env, start_new_session=True)
+            except OSError:
+                pass
+            app.exit(0)
+
+        def _schedule_restart_fallback(self, delay_ms: int) -> None:
+            QTimer.singleShot(max(50, int(delay_ms)), self._do_fallback_relaunch)
+
+        @Slot()
+        def restartShell(self) -> None:
+            """Cleanly restart BuildSlateOS (re-execs launcher.py + updated native shell)."""
+            self._apply_update_state(True, False, True, self._latest_version, "Restarting…")
+            self._set_status("Restarting BuildSlateOS into the updated version…", 0)
+
+            if client.configured:
+                def _worker() -> None:
+                    res = client.power_action("restart")
+                    if not res.get("ok"):
+                        self._statusFromThread.emit("Backend restart unavailable — relaunching updated shell directly…")
+                        self._restartFallbackFromThread.emit(250)
+                        return
+                    # Safety fallback if launcher.py didn't terminate us within 3.5s
+                    self._restartFallbackFromThread.emit(3500)
+
+                threading.Thread(target=_worker, daemon=True, name="native-restart-shell").start()
+                return
+
+            self._schedule_restart_fallback(150)
+
         @Slot()
         def checkOrInstallUpdate(self) -> None:
-            if self._update_busy:
+            action = plan_update_button_action(
+                self._update_busy,
+                self._update_restart_pending,
+                self._update_available,
+            )
+            if action == "noop":
                 return
-            if self._update_available:
+            if action == "restart":
+                self.restartShell()
+                return
+            if action == "install":
                 self._start_install_update()
-            else:
-                self._start_check_update()
+                return
+            self._start_check_update()
 
         def _start_check_update(self) -> None:
-            self._apply_update_state(True, False, self._latest_version, "Checking…")
+            self._apply_update_state(True, False, False, self._latest_version, "Checking…")
             self._set_status("Checking GitHub for updates…", 0)
 
             def _worker() -> None:
+                # If files on disk were ALREADY updated past our running VERSION, offer immediate Restart
+                disk_ver = read_disk_launcher_version(APP_ROOT)
+                if disk_ver and parse_semver(disk_ver) > parse_semver(VERSION):
+                    self._updateStateFromThread.emit(
+                        False,
+                        False,
+                        True,
+                        disk_ver,
+                        f"Restart Now (v{disk_ver})",
+                    )
+                    self._statusFromThread.emit(
+                        f"v{disk_ver} is already installed on disk (currently running v{VERSION}). Press Restart Now to launch v{disk_ver}."
+                    )
+                    return
+
+                # Prefer backend /api/desktop/update/check so repo, release asset, and .sha256 match Web Shell 1:1
+                if client.configured:
+                    info = client.check_desktop_update()
+                    if isinstance(info, dict) and info.get("ok"):
+                        latest = str(info.get("latestVersion") or "").strip().lstrip("vV")
+                        avail = bool(info.get("updateAvailable"))
+                        self._pending_update_meta = {
+                            "latestVersion": str(info.get("latestVersion") or (f"v{latest}" if latest else "")),
+                            "assetUrl": str(info.get("assetUrl") or ""),
+                            "checksumUrl": str(info.get("checksumUrl") or ""),
+                            "allowUnverified": False,
+                            "confirmedSha256": "",
+                        }
+                        if avail and latest:
+                            self._updateStateFromThread.emit(
+                                False,
+                                True,
+                                False,
+                                latest,
+                                f"Install Update (v{latest})",
+                            )
+                            self._statusFromThread.emit(
+                                f"Update available: v{latest} (installed: v{VERSION}). Press Confirm to install."
+                            )
+                        else:
+                            self._updateStateFromThread.emit(False, False, False, latest or VERSION, "Check for Updates")
+                            self._statusFromThread.emit(
+                                str(info.get("message") or f"You are up to date (v{VERSION}).")
+                            )
+                        return
+
                 res = check_for_updates(VERSION)
+                self._pending_update_meta = {}
                 label = f"Install Update (v{res.latest_version})" if res.update_available else "Check for Updates"
-                self._updateStateFromThread.emit(False, res.update_available, res.latest_version, label)
+                self._updateStateFromThread.emit(False, res.update_available, False, res.latest_version, label)
                 self._statusFromThread.emit(res.message)
 
             threading.Thread(target=_worker, daemon=True, name="native-update-check").start()
 
         def _start_install_update(self) -> None:
-            updater = find_updater_script(APP_ROOT)
-            if updater is None:
-                self._set_status("Could not find update-de.sh to install the update.")
-                return
             target_label = f"v{self._latest_version}" if self._latest_version else "latest"
-            self._apply_update_state(True, True, self._latest_version, f"Updating to {target_label}…")
+            self._apply_update_state(True, True, False, self._latest_version, f"Updating to {target_label}…")
             self._set_status(f"Downloading & installing {target_label} (enter your password if prompted)…", 0)
 
-            def _worker() -> None:
+            # Primary path: use launcher.py's battle-tested /api/desktop/update/apply + live status polling
+            if client.configured:
+                payload = dict(self._pending_update_meta or {})
+                if self._latest_version and not payload.get("latestVersion"):
+                    payload["latestVersion"] = f"v{self._latest_version}"
+
+                def _backend_worker() -> None:
+                    start_res = client.apply_desktop_update(payload)
+                    if not isinstance(start_res, dict) or (start_res.get("ok") is False and not start_res.get("stage")):
+                        err = str((start_res or {}).get("error") or "Backend update endpoint failed.")
+                        self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})")
+                        self._statusFromThread.emit(f"Update failed: {err}")
+                        return
+
+                    last_msg = ""
+                    deadline = time.monotonic() + 360.0
+                    while time.monotonic() < deadline and not self._stop_event.is_set():
+                        st = client.get_desktop_update_status()
+                        if not isinstance(st, dict) or (st.get("ok") is False and not st.get("stage")):
+                            # Backend closed connection -> restart is already in progress!
+                            disk_ver = read_disk_launcher_version(APP_ROOT)
+                            if disk_ver and parse_semver(disk_ver) > parse_semver(VERSION):
+                                self._updateStateFromThread.emit(False, False, True, disk_ver, f"Restart Now (v{disk_ver})")
+                                self._statusFromThread.emit(f"Updated to v{disk_ver}! Restarting BuildSlateOS…")
+                                return
+                            time.sleep(0.8)
+                            continue
+
+                        parsed = interpret_update_status_payload(st, VERSION)
+                        if parsed.get("needsChecksumConfirm"):
+                            self._pending_update_meta["allowUnverified"] = True
+                            self._pending_update_meta["confirmedSha256"] = str(parsed.get("computedSha256") or "")
+                        self._updateStateFromThread.emit(
+                            bool(parsed["busy"]),
+                            bool(parsed["available"]),
+                            bool(parsed["restartPending"]),
+                            str(parsed["latestVersion"] or self._latest_version),
+                            str(parsed["buttonLabel"]),
+                        )
+                        msg = str(parsed["statusMessage"] or "")
+                        if msg and msg != last_msg:
+                            last_msg = msg
+                            self._statusFromThread.emit(msg)
+                        if parsed["terminal"]:
+                            return
+                        time.sleep(0.6)
+
+                    self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})")
+                    self._statusFromThread.emit("Update timed out while waiting for installer.")
+
+                threading.Thread(target=_backend_worker, daemon=True, name="native-update-backend").start()
+                return
+
+            # Fallback standalone path when launcher.py HTTP backend isn't running
+            updater = find_updater_script(APP_ROOT)
+            if updater is None:
+                self._apply_update_state(False, True, False, self._latest_version, f"Retry Update ({target_label})")
+                self._set_status("Could not find update-de.sh to install the update.")
+                return
+
+            def _standalone_worker() -> None:
+                before_ver = read_disk_launcher_version(APP_ROOT) or VERSION
                 cmd = ["pkexec", "bash", str(updater), "--online"]
                 if not shutil.which("pkexec"):
                     cmd = ["bash", str(updater), "--online"]
                 try:
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-                    if proc.returncode == 0:
-                        self._updateStateFromThread.emit(False, False, self._latest_version, "Updated — Restart App")
+                    after_ver = read_disk_launcher_version(APP_ROOT)
+                    if proc.returncode == 0 and after_ver and parse_semver(after_ver) > parse_semver(before_ver):
+                        self._updateStateFromThread.emit(
+                            False,
+                            False,
+                            True,
+                            after_ver,
+                            f"Restart Now (v{after_ver})",
+                        )
                         self._statusFromThread.emit(
-                            f"Updated cleanly to {target_label}! Close and reopen (or log out/in) to launch {target_label}."
+                            f"Updated cleanly to v{after_ver}! Press Restart Now to launch v{after_ver}."
+                        )
+                    elif proc.returncode == 0:
+                        self._updateStateFromThread.emit(
+                            False,
+                            True,
+                            False,
+                            self._latest_version,
+                            f"Retry Update ({target_label})",
+                        )
+                        self._statusFromThread.emit(
+                            f"Updater finished, but installed version on disk is still v{after_ver or before_ver}. Check network or admin permission."
                         )
                     else:
                         err = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
                         tail = err.splitlines()[-1] if err else f"exit code {proc.returncode}"
-                        self._updateStateFromThread.emit(False, True, self._latest_version, f"Retry Update ({target_label})")
+                        self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})")
                         self._statusFromThread.emit(f"Update failed: {tail}")
                 except Exception as exc:
-                    self._updateStateFromThread.emit(False, True, self._latest_version, f"Retry Update ({target_label})")
+                    self._updateStateFromThread.emit(False, True, False, self._latest_version, f"Retry Update ({target_label})")
                     self._statusFromThread.emit(f"Update failed: {exc}")
 
-            threading.Thread(target=_worker, daemon=True, name="native-update-install").start()
+            threading.Thread(target=_standalone_worker, daemon=True, name="native-update-install").start()
 
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(NATIVE_ROOT / "ui"))
@@ -1447,6 +1695,58 @@ def main() -> int:
     bridge = ShellBridge()
     app.aboutToQuit.connect(bridge.shutdown)
     engine.rootContext().setContextProperty("bridge", bridge)
+
+    # Async-signal-safe POSIX SIGUSR1 (raise/fullscreen) & SIGUSR2 (minimize) bridge from launcher.py
+    sig_sock_r = None
+    sig_sock_w = None
+    sig_notifier = None
+    if hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2"):
+        try:
+            sig_sock_r, sig_sock_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+            sig_sock_r.setblocking(False)
+            sig_sock_w.setblocking(False)
+
+            def _on_posix_layer_sig(signum: int, _frame: Any) -> None:
+                try:
+                    if sig_sock_w is not None:
+                        sig_sock_w.send(b"R" if signum == signal.SIGUSR1 else b"M")
+                except OSError:
+                    pass
+
+            def _drain_layer_signals() -> None:
+                if sig_sock_r is None:
+                    return
+                while True:
+                    try:
+                        chunk = sig_sock_r.recv(16)
+                    except BlockingIOError:
+                        break
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    for b in chunk:
+                        if b == ord("R"):
+                            bridge.windowRaiseRequested.emit()
+                        elif b == ord("M"):
+                            bridge.windowMinimizeRequested.emit()
+
+            sig_notifier = QSocketNotifier(sig_sock_r.fileno(), QSocketNotifier.Type.Read, bridge)
+            sig_notifier.activated.connect(_drain_layer_signals)
+            signal.signal(signal.SIGUSR1, _on_posix_layer_sig)
+            signal.signal(signal.SIGUSR2, _on_posix_layer_sig)
+
+            def _cleanup_sig_socks() -> None:
+                for sk in (sig_sock_r, sig_sock_w):
+                    if sk is not None:
+                        try:
+                            sk.close()
+                        except OSError:
+                            pass
+
+            app.aboutToQuit.connect(_cleanup_sig_socks)
+        except Exception:
+            pass
 
     qml_errors: List[str] = []
     try:

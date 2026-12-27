@@ -100,6 +100,14 @@ fi
 if [[ -n "$TARGET_USER" && -e /dev/uinput ]] && command -v setfacl >/dev/null 2>&1; then
   setfacl -m "u:${TARGET_USER}:rw" /dev/uinput 2>/dev/null || true
 fi
+if [[ -n "$TARGET_USER" ]] && command -v setfacl >/dev/null 2>&1 && command -v udevadm >/dev/null 2>&1; then
+  for evn in /dev/input/event*; do
+    [[ -e "$evn" ]] || continue
+    if udevadm info --query=property --name="$evn" 2>/dev/null | grep -q '^ID_INPUT_KEYBOARD=1$'; then
+      setfacl -m "u:${TARGET_USER}:r" "$evn" 2>/dev/null || true
+    fi
+  done
+fi
 
 # Apply Fedora SELinux file contexts if available
 if command -v restorecon >/dev/null 2>&1; then

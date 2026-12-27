@@ -25,6 +25,17 @@ Item {
     readonly property int storeCount: dockStorefronts ? dockStorefronts.length : 0
     readonly property int totalCount: pinnedCount + storeCount + 2
 
+    function _hexNoHash(col, fallbackHex) {
+        var s = String(col || fallbackHex || "6ee7ff").replace("#", "").trim()
+        if (s.length === 8) s = s.slice(2) // strip Qt #AARRGGBB alpha prefix
+        return (s.length === 6) ? s.toLowerCase() : fallbackHex
+    }
+    function dockSvgUrl(iconName) {
+        return "image://art/dock/" + String(iconName || "steam") + "/"
+            + _hexNoHash(Theme.accent, "6ee7ff") + "/"
+            + _hexNoHash(Theme.accent2, "a855f7")
+    }
+
     implicitWidth: dockContainer.width
     implicitHeight: dockContainer.height
 
@@ -243,12 +254,26 @@ Item {
                                 GradientStop { position: 1.0; color: Theme.dockToolBottom }
                             }
 
+                            Image {
+                                id: stSvgImg
+                                anchors.centerIn: parent
+                                width: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
+                                height: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
+                                sourceSize.width: Math.max(68, width * 2)
+                                sourceSize.height: Math.max(68, height * 2)
+                                source: dockRoot.dockSvgUrl(String(stWrap.modelData.icon || "steam"))
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                mipmap: true
+                                cache: true
+                            }
                             VectorIcon {
+                                visible: stSvgImg.status !== Image.Ready
                                 anchors.centerIn: parent
                                 width: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
                                 height: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
                                 iconName: String(stWrap.modelData.icon || "steam")
-                                color: Theme.fg
+                                color: Theme.accent
                             }
 
                             MouseArea {
@@ -338,12 +363,26 @@ Item {
                             GradientStop { position: 1.0; color: Theme.dockToolBottom }
                         }
 
+                        Image {
+                            id: addSvgImg
+                            anchors.centerIn: parent
+                            width: Math.round(34 * dockRoot.uiScale)
+                            height: Math.round(34 * dockRoot.uiScale)
+                            sourceSize.width: Math.max(68, width * 2)
+                            sourceSize.height: Math.max(68, height * 2)
+                            source: dockRoot.dockSvgUrl("add_app")
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                            cache: true
+                        }
                         VectorIcon {
+                            visible: addSvgImg.status !== Image.Ready
                             anchors.centerIn: parent
                             width: Math.round(34 * dockRoot.uiScale)
                             height: Math.round(34 * dockRoot.uiScale)
                             iconName: "add_app"
-                            color: Theme.fg
+                            color: Theme.accent
                         }
 
                         MouseArea {
@@ -432,12 +471,26 @@ Item {
                             GradientStop { position: 1.0; color: Theme.dockToolBottom }
                         }
 
+                        Image {
+                            id: gearSvgImg
+                            anchors.centerIn: parent
+                            width: Math.round(34 * dockRoot.uiScale)
+                            height: Math.round(34 * dockRoot.uiScale)
+                            sourceSize.width: Math.max(68, width * 2)
+                            sourceSize.height: Math.max(68, height * 2)
+                            source: dockRoot.dockSvgUrl("settings")
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                            cache: true
+                        }
                         VectorIcon {
+                            visible: gearSvgImg.status !== Image.Ready
                             anchors.centerIn: parent
                             width: Math.round(34 * dockRoot.uiScale)
                             height: Math.round(34 * dockRoot.uiScale)
                             iconName: "settings"
-                            color: Theme.fg
+                            color: Theme.accent
                         }
 
                         MouseArea {

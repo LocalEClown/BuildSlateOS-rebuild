@@ -1,13 +1,17 @@
-# BuildSlateOS Controller Input Service udev rules
+# BuildSlateOS Controller & Global Shortcut Input Service udev rules
 # Grants the active logged-in desktop user (uaccess ACL) and the 'input' group
-# access to /dev/uinput (virtual mouse/scroll) and game controller event devices.
-# Never modifies normal typing keyboards or system power buttons.
+# access to /dev/uinput (virtual mouse/scroll), game controllers, and read-only
+# physical keyboard events (for global Windows/Super Quick Guide shortcuts inside
+# fullscreen apps/games; typing keyboards are NEVER grabbed via EVIOCGRAB).
 
 # Virtual input device (/dev/uinput) for back-paddle mouse mode
 KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess", OPTIONS+="static_node=uinput"
 
 # Game controllers and joysticks exposed through Linux evdev
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_JOYSTICK}=="1", MODE="0660", GROUP="input", TAG+="uaccess"
+
+# Physical typing keyboards (read-only Super/Windows & Super+G Quick Guide shortcut watcher; never EVIOCGRABbed)
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", MODE="0660", GROUP="input", TAG+="uaccess"
 
 # HID Consumer Control sibling nodes on common wireless controllers (Guide/Home button path)
 # Microsoft (045e), Sony (054c), Nintendo (057e), 8BitDo (2dc8), Valve (28de), Logitech (046d), GameSir (3537)

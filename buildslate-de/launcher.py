@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.10"
+VERSION = "0.9.12"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -87,6 +87,7 @@ _RUNTIME_TOKEN_PATH = ""
 _PERMISSION_HARDENING_REPORT = {"checkedAt": 0, "files": [], "changedFiles": []}
 
 _LAUNCHER_BROWSER_PROC = None
+_NATIVE_SHELL_PROC = None
 _OVERLAY_HOST_PROC = None
 _OVERLAY_HOST_BACKEND = "none"
 _OVERLAY_GUIDE_LAYER = False
@@ -10248,12 +10249,21 @@ def _desktop_apply_update(req_body=None):
             if not installed_ok:
                 raise PermissionError("BuildSlateDE directory is not writable and system installer could not run.")
 
-            # Verify updated launcher.py version on disk before celebrating
+            # Verify updated launcher.py (and native/version.py) on disk before celebrating
             updated_root = "/opt/buildslate-de" if not app_writable else norm_app_dir
             verify_target = os.path.join(updated_root, "launcher.py")
             disk_ver = _read_launcher_version(verify_target)
             if new_ver and disk_ver and disk_ver != new_ver:
                 raise RuntimeError("Install finished but %s still reports v%s instead of v%s" % (verify_target, disk_ver, new_ver))
+            src_native_ver_path = os.path.join(src_de, "native", "version.py")
+            dst_native_ver_path = os.path.join(updated_root, "native", "version.py")
+            if os.path.isfile(src_native_ver_path) and os.path.isfile(dst_native_ver_path):
+                native_disk_ver = _read_launcher_version(dst_native_ver_path)
+                if new_ver and native_disk_ver and native_disk_ver != new_ver:
+                    raise RuntimeError(
+                        "Install finished but %s still reports v%s instead of v%s"
+                        % (dst_native_ver_path, native_disk_ver, new_ver)
+                    )
 
             # Switch default UI mode to native so the updated native shell opens next
             _set_ui_mode("native")
@@ -10268,15 +10278,14 @@ def _desktop_apply_update(req_body=None):
                 message="Finalizing BuildSlateDE %s installation…" % target_version,
             )
 
-            in_de_session = (
-                os.environ.get("BUILDSLATE_DE_SESSION") == "1"
-                or os.environ.get("COUCH_DE_SESSION") == "1"
-            )
-            action_mode = "logout" if in_de_session else "restart"
+            # Always use in-place restart (os.execv) so both App Mode and DE Session Mode
+            # cleanly reload launcher.py + the updated native Qt6/QML shell immediately without
+            # leaving the user stuck on a dead Restart button or kicking them back to SDDM.
+            action_mode = "restart"
             _de_push_notification(
                 "System Update",
                 "BuildSlateDE %s Installed" % target_version,
-                "Logging out to launch updated session…" if in_de_session else "Restarting BuildSlateDE shell…",
+                "Restarting BuildSlateDE shell to launch %s…" % target_version,
             )
             _set_de_update_state(
                 ok=True,
@@ -10284,12 +10293,8 @@ def _desktop_apply_update(req_body=None):
                 stage="restarting",
                 stageLabel="Complete",
                 progressPct=100,
-                message=(
-                    "Updated to %s! Logging out to launch the updated session…" % target_version
-                    if in_de_session
-                    else "Updated to %s! Restarting BuildSlateDE shell…" % target_version
-                ),
-                shouldReloadShell=not in_de_session,
+                message="Updated to %s! Restarting BuildSlateDE shell…" % target_version,
+                shouldReloadShell=True,
             )
             if not DRY_LAUNCH:
                 def _delayed_relogin():
@@ -11394,10 +11399,16 @@ def _is_evdev_keyboard_device(fd, ev_path, excluded_devnodes=None):
     if _has_bit(0x130) or _has_bit(0x13C):
         return False
 
-    # Require genuine typing keyboard keys (KEY_A=30, KEY_ENTER=28, KEY_G=34) plus Super or Alt
+    # Require genuine typing keyboard keys (KEY_A=30, KEY_ENTER=28, KEY_G=34) plus Super or Alt,
+    # OR a split-HID keyboard interface that explicitly names itself "keyboard" and exposes Meta/Super.
     has_typing_keys = _has_bit(30) and _has_bit(28) and _has_bit(34)
-    has_mod = _has_bit(125) or _has_bit(126) or _has_bit(56) or _has_bit(100)
-    return bool(has_typing_keys and has_mod)
+    has_super = _has_bit(125) or _has_bit(126)
+    has_mod = has_super or _has_bit(56) or _has_bit(100)
+    if has_typing_keys and has_mod:
+        return True
+    if has_super and ("keyboard" in low or "kbd" in low):
+        return True
+    return False
 
 
 def _collect_gamepad_diagnostics():
@@ -12252,6 +12263,10 @@ def _launcher_browser_pids():
     browser_dir = os.path.join(CONFIG_DIR, "browser-profile")
     port_tokens = ("127.0.0.1:%d" % int(_SERVER_PORT or 8777), "localhost:%d" % int(_SERVER_PORT or 8777))
     pids = set()
+    if _NATIVE_SHELL_PROC is not None and _NATIVE_SHELL_PROC.poll() is None:
+        pids.add(_NATIVE_SHELL_PROC.pid)
+        for dp in _collect_descendant_pids([_NATIVE_SHELL_PROC.pid]):
+            pids.add(dp)
     if _LAUNCHER_BROWSER_PROC is not None and _LAUNCHER_BROWSER_PROC.poll() is None:
         pids.add(_LAUNCHER_BROWSER_PROC.pid)
         for dp in _collect_descendant_pids([_LAUNCHER_BROWSER_PROC.pid]):
@@ -12269,7 +12284,13 @@ def _launcher_browser_pids():
                     cmd = f.read(16384).replace(b"\x00", b" ").decode("utf-8", "replace")
                 if "webapp-profile" in cmd or "cloud-profile" in cmd or "buildslate-de-overlay.py" in cmd:
                     continue
-                if (browser_dir in cmd) or ("--class=buildslate-de-shell" in cmd) or any(pt in cmd for pt in port_tokens):
+                if (
+                    (browser_dir in cmd)
+                    or ("--class=buildslate-de-shell" in cmd)
+                    or ("native/ui/shell/main.py" in cmd)
+                    or ("buildslate-native-shell" in cmd)
+                    or any(pt in cmd for pt in port_tokens)
+                ):
                     pids.add(pid_i)
             except OSError:
                 continue
@@ -12299,6 +12320,9 @@ def _is_launcher_window_meta(pid=0, title="", res_class="", res_name="", launche
     return (
         "buildslatede" in blob
         or "buildslate de" in blob
+        or "buildslateos" in blob
+        or "buildslate os" in blob
+        or "buildslate-native" in blob
         or "buildslate-de-shell" in blob
         or "org.buildslatede" in blob
         or "couch launcher" in blob
@@ -12308,11 +12332,17 @@ def _is_launcher_window_meta(pid=0, title="", res_class="", res_name="", launche
 
 
 def _signal_launcher_shell_layer(raise_window=True):
-    """Signal buildslate-de-shell.py host directly (SIGUSR1 raise/fullscreen, SIGUSR2 minimize/hide)."""
+    """Signal native Qt6 shell (main.py) or GTK shell host (buildslate-de-shell.py) directly (SIGUSR1 raise, SIGUSR2 minimize)."""
     sig = getattr(signal, "SIGUSR1" if raise_window else "SIGUSR2", None)
     if sig is None:
         return False
     sent = False
+    if _NATIVE_SHELL_PROC is not None and _NATIVE_SHELL_PROC.poll() is None:
+        try:
+            os.kill(_NATIVE_SHELL_PROC.pid, sig)
+            sent = True
+        except OSError:
+            pass
     if _LAUNCHER_BROWSER_PROC is not None and _LAUNCHER_BROWSER_PROC.poll() is None:
         try:
             cmd_line = " ".join(str(x) for x in (_LAUNCHER_BROWSER_PROC.args or [])).lower()
@@ -12329,7 +12359,7 @@ def _signal_launcher_shell_layer(raise_window=True):
             try:
                 with open("/proc/%d/cmdline" % bpid, "rb") as f:
                     cmd = f.read(4096).replace(b"\x00", b" ").decode("utf-8", "replace").lower()
-                if "buildslate-de-shell.py" in cmd:
+                if "buildslate-de-shell.py" in cmd or "native/ui/shell/main.py" in cmd:
                     os.kill(bpid, sig)
                     sent = True
             except OSError:
@@ -12552,8 +12582,16 @@ def _stop_native_overlay_host():
 
 
 def _terminate_launcher_browsers():
-    """Reliably close BuildSlateDE's kiosk/browser window across Chromium, Firefox, and Flatpak."""
+    """Reliably close BuildSlateDE's native shell or kiosk/browser window across Qt6, Chromium, Firefox, and Flatpak."""
     pids = _launcher_browser_pids()
+    if _NATIVE_SHELL_PROC is not None and _NATIVE_SHELL_PROC.poll() is None:
+        try:
+            os.killpg(os.getpgid(_NATIVE_SHELL_PROC.pid), signal.SIGTERM)
+        except Exception:
+            try:
+                _NATIVE_SHELL_PROC.terminate()
+            except Exception:
+                pass
     if _LAUNCHER_BROWSER_PROC is not None and _LAUNCHER_BROWSER_PROC.poll() is None:
         try:
             os.killpg(os.getpgid(_LAUNCHER_BROWSER_PROC.pid), signal.SIGTERM)
@@ -12578,7 +12616,7 @@ def _terminate_launcher_browsers():
             "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
             "  var rnam = String(w.resourceName || '').toLowerCase();\n"
             "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
-            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) {\n"
+            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslateos') !== -1 || blob.indexOf('buildslate-native') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) {\n"
             "    try { w.closeWindow(); } catch (e) {}\n"
             "  }\n"
             "}\n"
@@ -12886,7 +12924,7 @@ def _focus_window_by_query(title="", pid=None, tokens=None):
                 "  var rnam = String(w.resourceName || '').toLowerCase();\n"
                 "  var comp = (cap + rcls + rnam).replace(/[^a-z0-9]+/g, '');\n"
                 "  var wpid = Number(w.pid || 0);\n"
-                "  var isL = excl.indexOf(wpid) !== -1 || comp.indexOf('buildslatede') !== -1 || rcls.indexOf('buildslate-de-shell') !== -1 || cap.indexOf('couch launcher') !== -1;\n"
+                "  var isL = excl.indexOf(wpid) !== -1 || comp.indexOf('buildslatede') !== -1 || comp.indexOf('buildslateos') !== -1 || rcls.indexOf('buildslate-de-shell') !== -1 || rcls.indexOf('buildslate-native') !== -1 || cap.indexOf('couch launcher') !== -1;\n"
                 "  if (!allowLauncher && isL) continue;\n"
                 "  var hit = pids.indexOf(wpid) !== -1;\n"
                 "  if (!hit) { for (var j = 0; j < toks.length; j++) { var tk = toks[j]; if (cap.indexOf(tk) !== -1 || rcls.indexOf(tk) !== -1 || rnam.indexOf(tk) !== -1 || comp.indexOf(tk) !== -1) { hit = true; break; } } }\n"
@@ -12909,7 +12947,7 @@ def _minimize_launcher_window():
     is_wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
     try:
         if shutil.which("wlrctl"):
-            for pred in ("app_id:org.buildslatede.shell", "app_id:buildslate-de-shell", "title:BuildSlateDE"):
+            for pred in ("app_id:org.buildslatede.shell", "app_id:buildslate-de-shell", "title:BuildSlateOS", "title:BuildSlateDE"):
                 r = subprocess.run(["wlrctl", "toplevel", "minimize", pred], capture_output=True, timeout=1.2)
                 if r.returncode == 0:
                     did = True
@@ -12923,7 +12961,7 @@ def _minimize_launcher_window():
                             subprocess.run(["hyprctl", "dispatch", "movetoworkspacesilent", "special:minimized,address:" + str(addr)], capture_output=True, timeout=1.2)
                             did = True
         if shutil.which("swaymsg"):
-            for crit in ('[app_id="org.buildslatede.shell"]', '[app_id="buildslate-de-shell"]', '[title="BuildSlateDE"]'):
+            for crit in ('[app_id="org.buildslatede.shell"]', '[app_id="buildslate-de-shell"]', '[title="BuildSlateOS"]', '[title="BuildSlateDE"]'):
                 r = subprocess.run(["swaymsg", crit, "fullscreen disable, sticky disable, move scratchpad"], capture_output=True, timeout=1.2)
                 if r.returncode == 0:
                     did = True
@@ -12935,7 +12973,7 @@ def _minimize_launcher_window():
                     if w:
                         subprocess.run(["kdotool", "windowminimize", w], capture_output=True, timeout=1.5)
                         did = True
-            for kflag, kval in (("--class", "buildslate-de-shell"), ("--name", "BuildSlateDE")):
+            for kflag, kval in (("--class", "org.buildslatede.shell"), ("--class", "buildslate-de-shell"), ("--name", "BuildSlateOS"), ("--name", "BuildSlateDE")):
                 r = subprocess.run(["kdotool", "search", kflag, kval], capture_output=True, text=True, timeout=1.5)
                 for wid in (r.stdout or "").splitlines():
                     w = wid.strip()
@@ -12962,7 +13000,7 @@ def _minimize_launcher_window():
                     if w:
                         subprocess.run(["xdotool", "windowminimize", w], capture_output=True, timeout=1.5)
                         did = True
-            for xflag, xval in (("--class", "buildslate-de-shell"), ("--name", "BuildSlateDE")):
+            for xflag, xval in (("--class", "org.buildslatede.shell"), ("--class", "buildslate-de-shell"), ("--name", "BuildSlateOS"), ("--name", "BuildSlateDE")):
                 r = subprocess.run(["xdotool", "search", xflag, xval], capture_output=True, text=True, timeout=1.5)
                 for wid in (r.stdout or "").splitlines():
                     w = wid.strip()
@@ -12981,7 +13019,7 @@ def _minimize_launcher_window():
             "  var rnam = String(w.resourceName || '').toLowerCase();\n"
             "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
             "  if (blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1 || blob.indexOf('quick guide overlay') !== -1) continue;\n"
-            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1) {\n"
+            "  if (lpids.indexOf(Number(w.pid || 0)) !== -1 || blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslateos') !== -1 || blob.indexOf('buildslate-native') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1) {\n"
             "    try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
             "    try { if (w.fullScreen) w.fullScreen = false; } catch (e) {}\n"
             "    try { if (!w.minimized) w.minimized = true; } catch (e) {}\n"
@@ -13006,7 +13044,10 @@ def _minimize_launcher_window():
 
 def _focus_launcher_window():
     _set_launcher_layer(keep_above=False, focus=True, minimize=False)
-    _focus_window_by_query(title="BuildSlateDE")
+    if _NATIVE_SHELL_ACTIVE:
+        _focus_window_by_query(title="BuildSlateOS", tokens=["BuildSlateOS", "org.buildslatede.shell"])
+    else:
+        _focus_window_by_query(title="BuildSlateDE")
 
 
 def _is_steam_auxiliary_window(caption="", res_class="", res_name=""):
@@ -13071,7 +13112,7 @@ def _minimize_steam_windows():
             "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
             "  var rnam = String(w.resourceName || '').toLowerCase();\n"
             "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
-            "  if (blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) continue;\n"
+            "  if (blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslateos') !== -1 || blob.indexOf('buildslate-native') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) continue;\n"
             "  if (/steam_app_\\d+/.test(rcls + ' ' + rnam)) continue;\n"
             "  var isBp = (cap.indexOf('big picture') !== -1 || ((rcls === 'steamwebhelper' || rnam === 'steamwebhelper') && w.fullScreen));\n"
             "  var isAux = (rcls === 'steam' || rcls === 'steamwebhelper' || rnam === 'steam' || rnam === 'steamwebhelper' || cap === 'steam' || cap.indexOf('launching ') === 0 || cap.indexOf('opening ') === 0 || cap.indexOf('preparing to launch') === 0 || cap === 'friends list' || cap === 'special offers');\n"
@@ -13124,7 +13165,7 @@ def _close_steam_bigpicture_only():
             "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
             "  var rnam = String(w.resourceName || '').toLowerCase();\n"
             "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
-            "  if (blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) continue;\n"
+            "  if (blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslateos') !== -1 || blob.indexOf('buildslate-native') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('couch launcher') !== -1) continue;\n"
             "  if (/steam_app_\\d+/.test(rcls + ' ' + rnam)) continue;\n"
             "  var isBp = (cap.indexOf('big picture') !== -1 || ((rcls === 'steamwebhelper' || rnam === 'steamwebhelper') && w.fullScreen));\n"
             "  if (isBp) { try { w.closeWindow(); } catch (e) { w.minimized = true; } }\n"
@@ -13197,7 +13238,7 @@ def _build_kwin_launcher_layer_script(launcher_pids, keep_above=False, focus=Fal
         "  var rnam = String(w.resourceName || '').toLowerCase();\n"
         "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
         "  if (lpids.indexOf(Number(w.pid || 0)) !== -1) return true;\n"
-        "  return blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1;\n"
+        "  return blob.indexOf('buildslatede') !== -1 || blob.indexOf('buildslateos') !== -1 || blob.indexOf('buildslate-native') !== -1 || blob.indexOf('buildslate-de-shell') !== -1 || blob.indexOf('org.buildslatede') !== -1 || blob.indexOf('couch launcher') !== -1;\n"
         "};\n"
         "for (var i = 0; i < wins.length; i++) {\n"
         "  var w = wins[i];\n"
@@ -13275,7 +13316,7 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
 
         if shutil.which("swaymsg"):
             try:
-                for crit in ('[app_id="org.buildslatede.shell"]', '[app_id="buildslate-de-shell"]', '[title="BuildSlateDE"]'):
+                for crit in ('[app_id="org.buildslatede.shell"]', '[app_id="buildslate-de-shell"]', '[title="BuildSlateOS"]', '[title="BuildSlateDE"]'):
                     if minimize:
                         r = subprocess.run(["swaymsg", crit, "fullscreen disable, sticky disable, move scratchpad"], capture_output=True, timeout=1.2)
                     elif focus:
@@ -13290,7 +13331,7 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
 
         if shutil.which("wlrctl"):
             try:
-                for pred in ("app_id:org.buildslatede.shell", "app_id:buildslate-de-shell", "title:BuildSlateDE"):
+                for pred in ("app_id:org.buildslatede.shell", "app_id:buildslate-de-shell", "title:BuildSlateOS", "title:BuildSlateDE"):
                     if minimize:
                         r = subprocess.run(["wlrctl", "toplevel", "minimize", pred], capture_output=True, timeout=1.2)
                     elif focus:
@@ -13309,7 +13350,7 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
                 for w in (r.stdout or "").splitlines():
                     if w.strip() and w.strip() not in wids:
                         wids.append(w.strip())
-            for kflag, kval in (("--class", "buildslate-de-shell"), ("--class", "org.buildslatede.shell"), ("--name", "BuildSlateDE")):
+            for kflag, kval in (("--class", "org.buildslatede.shell"), ("--class", "buildslate-de-shell"), ("--name", "BuildSlateOS"), ("--name", "BuildSlateDE")):
                 r = subprocess.run(["kdotool", "search", kflag, kval], capture_output=True, text=True, timeout=1.5)
                 for w in (r.stdout or "").splitlines():
                     if w.strip() and w.strip() not in wids:
@@ -13359,7 +13400,7 @@ def _set_launcher_layer(keep_above=False, focus=False, minimize=False):
                 for w in (r.stdout or "").splitlines():
                     if w.strip() and w.strip() not in xwids:
                         xwids.append(w.strip())
-            for xflag, xval in (("--class", "buildslate-de-shell"), ("--name", "BuildSlateDE")):
+            for xflag, xval in (("--class", "org.buildslatede.shell"), ("--class", "buildslate-de-shell"), ("--name", "BuildSlateOS"), ("--name", "BuildSlateDE")):
                 r = subprocess.run(["xdotool", "search", xflag, xval], capture_output=True, text=True, timeout=1.2)
                 for w in (r.stdout or "").splitlines():
                     if w.strip() and w.strip() not in xwids:
@@ -15849,23 +15890,42 @@ class _KeyboardShortcutTracker:
 
     Bare Windows/Super triggers ONLY on key release when no other key was pressed while
     Super was held (so Super+G, Super+Tab, Super+Left/Right/Up, etc. never misfire).
+    Stale keys (e.g. after a missed key-up or SYN_DROPPED) auto-expire so bare Super
+    can never get permanently wedged.
     """
 
-    def __init__(self, super_max_tap_s: float = 1.25):
+    def __init__(self, super_max_tap_s: float = 1.25, stale_key_s: float = 4.0):
         self.held = set()
+        self._held_ts = {}
         self.super_solo_pending = False
         self.super_pressed_at = 0.0
         self.super_max_tap_s = float(super_max_tap_s)
+        self.stale_key_s = float(stale_key_s)
 
     def reset(self):
         self.held.clear()
+        self._held_ts.clear()
         self.super_solo_pending = False
         self.super_pressed_at = 0.0
 
+    def _prune_stale(self, now: float):
+        if not self._held_ts:
+            return
+        t_now = float(now)
+        stale = [c for c, ts in self._held_ts.items() if (t_now - ts) > self.stale_key_s]
+        for c in stale:
+            self._held_ts.pop(c, None)
+            self.held.discard(c)
+        if not (self.held & _SUPER_KEY_CODES):
+            self.super_solo_pending = False
+
     def process_key(self, code: int, value: int, now: float):
+        t_now = float(now)
+        self._prune_stale(t_now)
         if value == 2:
-            # Kernel key auto-repeat: keep held state updated without re-firing shortcuts
+            # Kernel key auto-repeat: refresh timestamp without re-firing shortcuts
             self.held.add(code)
+            self._held_ts[code] = t_now
             return None
 
         if value == 1:
@@ -15876,13 +15936,15 @@ class _KeyboardShortcutTracker:
                     self.super_solo_pending = False
                 elif not already_super:
                     self.super_solo_pending = True
-                    self.super_pressed_at = float(now)
+                    self.super_pressed_at = t_now
                 self.held.add(code)
+                self._held_ts[code] = t_now
                 return None
 
             # Any other key pressed while Super is held cancels bare-Super tap
             self.super_solo_pending = False
             self.held.add(code)
+            self._held_ts[code] = t_now
             has_super = bool(self.held & _SUPER_KEY_CODES)
             has_alt = bool(self.held & _ALT_KEY_CODES)
             if (code == _KEY_G and has_super) or (code == _KEY_HOME and has_alt):
@@ -15892,9 +15954,10 @@ class _KeyboardShortcutTracker:
         if value == 0:
             was_super = code in _SUPER_KEY_CODES
             self.held.discard(code)
+            self._held_ts.pop(code, None)
             if was_super and self.super_solo_pending and not (self.held & _SUPER_KEY_CODES):
                 self.super_solo_pending = False
-                elapsed = float(now) - self.super_pressed_at
+                elapsed = t_now - self.super_pressed_at
                 if 0.0 <= elapsed <= self.super_max_tap_s:
                     return "guide_toggle"
             return None
@@ -16212,11 +16275,15 @@ def _js_select_exit_watcher():
                             except OSError:
                                 pass
                             kbd_fds.pop(fd, None)
+                            kbd_shortcuts.reset()
                             break
                         if not chunk or len(chunk) < _INPUT_EVENT.size:
                             break
                         _, _, ev_t, ev_c, ev_v = _INPUT_EVENT.unpack(chunk)
-                        if ev_t == _EV_KEY:
+                        if ev_t == 0 and ev_c == 3:
+                            # EV_SYN / SYN_DROPPED: kernel dropped events, clear held key state
+                            kbd_shortcuts.reset()
+                        elif ev_t == _EV_KEY:
                             # Real keyboard shortcuts ONLY (bare Windows/Super tap, Super+G, Alt+Home); never consumer-control Guide
                             act_kbd = kbd_shortcuts.process_key(ev_c, ev_v, now)
                             if act_kbd == "guide_toggle":
@@ -20194,7 +20261,7 @@ def _desktop_set_ui_mode(req_body=None):
 
 
 def _try_launch_native_shell(session_mode=False, backend_url="", session_token=""):
-    global _LAST_NATIVE_FALLBACK_REASON, _NATIVE_SHELL_ACTIVE
+    global _LAST_NATIVE_FALLBACK_REASON, _NATIVE_SHELL_ACTIVE, _NATIVE_SHELL_PROC
     native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
     if not os.path.isfile(native_entry):
         _LAST_NATIVE_FALLBACK_REASON = "Native shell files are missing from this install."
@@ -20240,12 +20307,21 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
     log_fh = None
     try:
         log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
-        rc = subprocess.call([sys.executable, native_entry], env=env, stdout=log_fh, stderr=log_fh)
+        proc = subprocess.Popen(
+            [sys.executable, native_entry],
+            env=env,
+            stdout=log_fh,
+            stderr=log_fh,
+            start_new_session=True,
+        )
+        _NATIVE_SHELL_PROC = proc
+        rc = proc.wait()
     except Exception as e:
         _LAST_NATIVE_FALLBACK_REASON = "Native shell failed to start: %s" % e
         log("Native shell failed to start (%s) — falling back to legacy web shell." % e)
         return None
     finally:
+        _NATIVE_SHELL_PROC = None
         _NATIVE_SHELL_ACTIVE = False
         if log_fh is not None:
             try:

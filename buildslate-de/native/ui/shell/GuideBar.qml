@@ -34,7 +34,7 @@ Item {
     property string themeName: "dark"
     property string updateButtonLabel: "Check for Updates"
     property bool updateAvailable: false
-    property string versionText: "0.9.10"
+    property string versionText: "0.9.12"
 
     signal closeRequested()
     signal openPowerRequested()
