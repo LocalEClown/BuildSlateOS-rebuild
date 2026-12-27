@@ -1,722 +1,833 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window
-import "../tokens"
+import tokens 1.0
 
-// BuildSlateOS Native v0.9.6 Home Shell + Quick Guide Bar.
-// Visually matched 1:1 to the reference screenshots (v0.5.8__1__ / v0.5.8__2__):
-// - Auto-revealing clean pill TopBar with clock, date, gamepad, audio, gear & power
-// - Optional top-center live telemetry pill (only when enabled in user config)
-// - Clean pure game logo at top-left (no clutter underneath)
-// - Vertically & horizontally centered 2:3 poster carousel with cyan glow on focused card
-// - Centered floating circular glass DockBar with cyan-purple utility circles
-// - Soft dim veil when TopBar is focused
-// - Slide-in Native Quick Guide Bar with Switch Back to Old Version (v0.7.41)
 Window {
     id: win
     visible: true
-    width: 1280
-    height: 720
     visibility: Window.FullScreen
-    title: "BuildSlateOS — v" + bridge.version
+    width: Screen.width > 0 ? Screen.width : 1920
+    height: Screen.height > 0 ? Screen.height : 1080
+    minimumWidth: 960
+    minimumHeight: 540
+    title: "BuildSlateOS"
     color: Theme.base
 
-    // Explicit deterministic focus zones: "topbar" | "grid" | "dock" | "guide" | "selfcheck"
-    property string focusZone: "grid"
-    property int topbarFocusIndex: 0
-    property int gridIndex: 0
-    property int dockIndex: 0
+    // Responsive scale relative to 1080p baseline (1920x1080 -> 1.0)
+    readonly property real uiScale: Math.max(0.72, Math.min(1.85, Math.min(width / 1920.0, height / 1080.0)))
+
+    // Focus zones: "topbar" | "carousel" | "dock"
+    property string focusZone: "carousel"
+    property int focusedCardIndex: 0
+    property int topBarFocusIndex: 0
+    property int dockFocusIndex: 0
+
+    // Overlays / Modals
     property bool guideOpen: false
+    property bool powerModalOpen: false
+    property bool detailsModalOpen: false
+    property var detailsItem: ({})
+    property bool settingsModalOpen: false
     property bool diagnosticsOpen: false
 
-    // Responsive 2:3 poster sizing so 5-6 cards fit cleanly across 720p/1080p/projector
-    readonly property int cardH: Math.round(Math.max(226, Math.min(340, win.height * 0.365)))
-    readonly property int cardW: Math.round(cardH * 0.667)
+    readonly property var items: bridge ? bridge.visibleItems : []
+    readonly property var currentItem: (items && items.length > 0 && focusedCardIndex >= 0 && focusedCardIndex < items.length)
+                                       ? items[focusedCardIndex]
+                                       : ({})
+    readonly property color currentAccentBg: currentItem.color ? currentItem.color : "#334155"
 
-    // Focused game/app drives ambient backdrop & pure hero logo
-    readonly property var focusedItem: {
-        var list = bridge.visibleItems
-        if (!list || list.length === 0) return null
-        var idx = Math.max(0, Math.min(gridIndex, list.length - 1))
-        return list[idx]
+    // Sync live UI tokens from backend config
+    function syncTokens() {
+        if (bridge && bridge.uiTokens) {
+            Theme.applyUiTokens(bridge.uiTokens)
+        } else if (bridge) {
+            Theme.themeName = bridge.themeName
+        }
+    }
+
+    Component.onCompleted: syncTokens()
+
+    function openGuideLocal(openFlag) {
+        var next = Boolean(openFlag)
+        if (next) {
+            powerModalOpen = false
+            detailsModalOpen = false
+            settingsModalOpen = false
+            diagnosticsOpen = false
+            guideBar.focusedIndex = 0
+        }
+        guideOpen = next
+        if (bridge) bridge.notifyGuideOpen(next)
+    }
+
+    function openDetailsForCurrent() {
+        if (!currentItem || !currentItem.id) return
+        if (String(currentItem.type || "") === "app") {
+            bridge.launchItem(String(currentItem.id))
+            return
+        }
+        detailsItem = currentItem
+        detailsModal.focusedBtn = 0
+        detailsModalOpen = true
+    }
+
+    function openSettingsModal() {
+        guideOpen = false
+        if (bridge) bridge.notifyGuideOpen(false)
+        powerModalOpen = false
+        detailsModalOpen = false
+        diagnosticsOpen = false
+        settingsModal.sidebarFocused = true
+        settingsModal.cardIndex = 0
+        settingsModalOpen = true
+    }
+
+    function openPowerModal() {
+        guideOpen = false
+        if (bridge) bridge.notifyGuideOpen(false)
+        detailsModalOpen = false
+        settingsModalOpen = false
+        diagnosticsOpen = false
+        powerModal.resetState()
+        powerModalOpen = true
     }
 
     Connections {
         target: bridge
+
         function onThemeChanged() {
-            Theme.themeName = bridge.themeName
+            win.syncTokens()
+            scrimCanvas.requestPaint()
         }
+
         function onVisibleItemsChanged() {
-            if (bridge.visibleItems.length === 0) {
-                win.gridIndex = 0
-            } else if (win.gridIndex >= bridge.visibleItems.length) {
-                win.gridIndex = bridge.visibleItems.length - 1
+            if (win.items.length === 0) {
+                win.focusedCardIndex = 0
+            } else if (win.focusedCardIndex >= win.items.length) {
+                win.focusedCardIndex = win.items.length - 1
             }
-            if (shelfList.count > 0 && win.gridIndex < shelfList.count) {
-                shelfList.currentIndex = win.gridIndex
+            if (win.detailsModalOpen && win.detailsItem && win.detailsItem.id) {
+                for (var i = 0; i < win.items.length; i++) {
+                    if (win.items[i].id === win.detailsItem.id) {
+                        win.detailsItem = win.items[i]
+                        break
+                    }
+                }
+            }
+            scrimCanvas.requestPaint()
+        }
+
+        function onGuideStateSyncRequested(isOpen, openSettingsFlag) {
+            win.guideOpen = Boolean(isOpen)
+            if (win.guideOpen) {
+                win.powerModalOpen = false
+                win.detailsModalOpen = false
+                win.settingsModalOpen = false
+                win.diagnosticsOpen = false
+                guideBar.focusedIndex = 0
+            } else if (openSettingsFlag) {
+                win.openSettingsModal()
             }
         }
+
         function onGuideToggleRequested() {
-            win.toggleGuide()
+            win.openGuideLocal(!win.guideOpen)
         }
-        function onInputAction(actionName) {
-            focusRoot.handlePadAction(actionName)
-        }
-    }
 
-    Component.onCompleted: {
-        Theme.themeName = bridge.themeName
-        win.topbarFocusIndex = bridge.activeTabIndex
-    }
-
-    onGridIndexChanged: {
-        if (shelfList.count > 0 && gridIndex >= 0 && gridIndex < shelfList.count) {
-            shelfList.currentIndex = gridIndex
+        function onInputAction(act) {
+            win.handleAction(act)
         }
     }
 
-    function openGuide() {
-        win.diagnosticsOpen = false
-        win.guideOpen = true
-        win.focusZone = "guide"
-    }
-    function closeGuide() {
-        win.guideOpen = false
-        win.focusZone = (bridge.visibleItems.length > 0) ? "grid" : "dock"
-    }
-    function toggleGuide() {
-        if (win.guideOpen) closeGuide()
-        else openGuide()
-    }
-    function openDiagnostics() {
-        win.guideOpen = false
-        win.diagnosticsOpen = true
-        win.focusZone = "selfcheck"
-        bridge.refreshChecks()
-    }
-    function closeDiagnostics() {
-        win.diagnosticsOpen = false
-        win.focusZone = (bridge.visibleItems.length > 0) ? "grid" : "dock"
-    }
-    function stepTab(delta) {
-        var n = bridge.tabs.length
-        if (n <= 1) return
-        var next = (bridge.activeTabIndex + delta + n) % n
-        bridge.selectTab(next)
-        win.topbarFocusIndex = next
-        win.gridIndex = 0
+    onCurrentAccentBgChanged: scrimCanvas.requestPaint()
+    onWidthChanged: scrimCanvas.requestPaint()
+    onHeightChanged: scrimCanvas.requestPaint()
+
+    function clampCarouselIndex(idx) {
+        if (!items || items.length === 0) return 0
+        return Math.max(0, Math.min(items.length - 1, idx))
     }
 
-    // Dynamic ambient full-bleed backdrop matching screenshot #bg + #scrim
+    function activateTopBarFocused() {
+        var tabCount = bridge ? bridge.tabs.length : 0
+        if (topBarFocusIndex >= 0 && topBarFocusIndex < tabCount) {
+            bridge.selectTab(topBarFocusIndex)
+            focusedCardIndex = 0
+            focusZone = "carousel"
+        } else if (topBarFocusIndex === tabCount) {
+            openSettingsModal()
+        } else if (topBarFocusIndex === tabCount + 1) {
+            openPowerModal()
+        }
+    }
+
+    function activateDockFocused() {
+        var pinned = bridge ? bridge.dockItems : []
+        var stores = bridge ? bridge.dockStorefronts : []
+        if (dockFocusIndex < pinned.length) {
+            bridge.launchItem(String(pinned[dockFocusIndex].id || ""))
+            focusZone = "carousel"
+        } else if (dockFocusIndex < pinned.length + stores.length) {
+            var st = stores[dockFocusIndex - pinned.length]
+            bridge.activateStorefront(String(st.id || ""))
+            focusedCardIndex = 0
+            focusZone = "carousel"
+        } else if (dockFocusIndex === pinned.length + stores.length) {
+            bridge.rescanLibrary()
+            focusZone = "carousel"
+        } else {
+            openSettingsModal()
+        }
+    }
+
+    function handleAction(act) {
+        if (!act) return
+        if (act === "guide" || act === "menu") {
+            openGuideLocal(!guideOpen)
+            return
+        }
+
+        // Priority modal routing
+        if (diagnosticsOpen) {
+            if (act === "back" || act === "cancel") diagnosticsOpen = false
+            return
+        }
+        if (powerModalOpen) {
+            if (act === "back" || act === "cancel") powerModal.handleBack()
+            else if (act === "left" || act === "up") powerModal.moveFocus(-1)
+            else if (act === "right" || act === "down") powerModal.moveFocus(1)
+            else if (act === "confirm" || act === "accept") powerModal.triggerFocused()
+            return
+        }
+        if (settingsModalOpen) {
+            if (act === "back" || act === "cancel") settingsModal.handleBack()
+            else if (act === "up") settingsModal.moveVertical(-1)
+            else if (act === "down") settingsModal.moveVertical(1)
+            else if (act === "left") settingsModal.moveHorizontal(-1)
+            else if (act === "right") settingsModal.moveHorizontal(1)
+            else if (act === "confirm" || act === "accept") settingsModal.triggerFocused()
+            return
+        }
+        if (detailsModalOpen) {
+            if (act === "back" || act === "cancel") detailsModalOpen = false
+            else if (act === "left") detailsModal.moveFocus(-1)
+            else if (act === "right") detailsModal.moveFocus(1)
+            else if (act === "confirm" || act === "accept") detailsModal.triggerFocused()
+            return
+        }
+        if (guideOpen) {
+            if (act === "back" || act === "cancel") { openGuideLocal(false); return }
+            if (act === "lb") { guideBar.moveTab(-1); return }
+            if (act === "rb") { guideBar.moveTab(1); return }
+            if (act === "up") { guideBar.moveFocus(-1); return }
+            if (act === "down") { guideBar.moveFocus(1); return }
+            if (act === "left") { guideBar.adjustHorizontal(-1); return }
+            if (act === "right") { guideBar.adjustHorizontal(1); return }
+            if (act === "confirm" || act === "accept") { guideBar.triggerFocused(); return }
+            return
+        }
+
+        // Bumper tab switching anywhere on home
+        if (act === "lb" || act === "rb") {
+            var count = bridge ? bridge.tabs.length : 0
+            if (count > 0) {
+                var nextIdx = (bridge.activeTabIndex + (act === "rb" ? 1 : -1) + count) % count
+                bridge.selectTab(nextIdx)
+                focusedCardIndex = 0
+                topBarFocusIndex = nextIdx
+            }
+            return
+        }
+
+        if (focusZone === "carousel") {
+            if (act === "left") focusedCardIndex = clampCarouselIndex(focusedCardIndex - 1)
+            else if (act === "right") focusedCardIndex = clampCarouselIndex(focusedCardIndex + 1)
+            else if (act === "up") {
+                topBarFocusIndex = bridge ? bridge.activeTabIndex : 0
+                focusZone = "topbar"
+            } else if (act === "down") {
+                dockFocusIndex = Math.min(dockFocusIndex, Math.max(0, dockBar.totalCount - 1))
+                focusZone = "dock"
+            } else if (act === "confirm" || act === "accept") {
+                openDetailsForCurrent()
+            } else if (act === "details" || act === "y") {
+                openDetailsForCurrent()
+            } else if (act === "back" || act === "cancel") {
+                openGuideLocal(true)
+            }
+        } else if (focusZone === "topbar") {
+            var topMax = (bridge ? bridge.tabs.length : 0) + 1 // + Settings + Power
+            if (act === "left") topBarFocusIndex = Math.max(0, topBarFocusIndex - 1)
+            else if (act === "right") topBarFocusIndex = Math.min(topMax, topBarFocusIndex + 1)
+            else if (act === "down" || act === "back" || act === "cancel") focusZone = "carousel"
+            else if (act === "confirm" || act === "accept") activateTopBarFocused()
+        } else if (focusZone === "dock") {
+            if (act === "left") dockFocusIndex = Math.max(0, dockFocusIndex - 1)
+            else if (act === "right") dockFocusIndex = Math.min(Math.max(0, dockBar.totalCount - 1), dockFocusIndex + 1)
+            else if (act === "up" || act === "back" || act === "cancel") focusZone = "carousel"
+            else if (act === "confirm" || act === "accept") activateDockFocused()
+        }
+    }
+
+    // Root keyboard focus handler (gamepad + keyboard parity)
     Item {
-        anchors.fill: parent
-
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Theme.base }
-                GradientStop { position: 1.0; color: Theme.panelSolid }
-            }
-        }
-
-        Image {
-            id: heroBg
-            anchors.fill: parent
-            anchors.margins: -18
-            source: (win.focusedItem && win.focusedItem.heroUrl) ? win.focusedItem.heroUrl : ""
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-            cache: true
-            opacity: status === Image.Ready ? 0.58 : 0.0
-            Behavior on opacity { NumberAnimation { duration: 480; easing.type: Easing.OutCubic } }
-        }
-
-        // Rich atmospheric vignette scrim so artwork colors glow behind the cards
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.78) }
-                GradientStop { position: 0.45; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.34) }
-                GradientStop { position: 1.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.46) }
-            }
-        }
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.50) }
-                GradientStop { position: 0.35; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.14) }
-                GradientStop { position: 0.74; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.48) }
-                GradientStop { position: 1.0; color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.88) }
-            }
-        }
-    }
-
-    // Root keyboard & controller focus handler
-    Item {
-        id: focusRoot
+        id: keyRoot
         anchors.fill: parent
         focus: true
 
-        function handlePadAction(act) {
-            var a = String(act || "").toLowerCase()
-            if (a === "guide" || a === "home") { win.toggleGuide(); return }
-            if (a === "left" || a === "dpad_left") { moveLeft(); return }
-            if (a === "right" || a === "dpad_right") { moveRight(); return }
-            if (a === "up" || a === "dpad_up") { moveUp(); return }
-            if (a === "down" || a === "dpad_down") { moveDown(); return }
-            if (a === "confirm" || a === "a") { confirmAction(); return }
-            if (a === "back" || a === "b") { backAction(); return }
-            if (a === "prev_tab" || a === "lb") {
-                if (!win.guideOpen && !win.diagnosticsOpen) win.stepTab(-1)
-                return
-            }
-            if (a === "next_tab" || a === "rb") {
-                if (!win.guideOpen && !win.diagnosticsOpen) win.stepTab(1)
-                return
-            }
-            if (a === "settings" || a === "start") { win.toggleGuide(); return }
-        }
-
-        function moveLeft() {
-            if (win.focusZone === "guide") { guideBar.handleLeft(); return }
-            if (win.focusZone === "selfcheck") { selfCheckModal.handleLeft(); return }
-            if (win.focusZone === "topbar") {
-                if (win.topbarFocusIndex > 0) win.topbarFocusIndex -= 1
-                return
-            }
-            if (win.focusZone === "grid") {
-                if (win.gridIndex > 0) win.gridIndex -= 1
-                return
-            }
-            if (win.focusZone === "dock") {
-                if (win.dockIndex > 0) win.dockIndex -= 1
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Left) { win.handleAction("left"); event.accepted = true }
+            else if (event.key === Qt.Key_Right) { win.handleAction("right"); event.accepted = true }
+            else if (event.key === Qt.Key_Up) { win.handleAction("up"); event.accepted = true }
+            else if (event.key === Qt.Key_Down) { win.handleAction("down"); event.accepted = true }
+            else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                win.handleAction("confirm"); event.accepted = true
+            } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                win.handleAction("back"); event.accepted = true
+            } else if (event.key === Qt.Key_Q || event.key === Qt.Key_PageUp) {
+                win.handleAction("lb"); event.accepted = true
+            } else if (event.key === Qt.Key_E || event.key === Qt.Key_PageDown) {
+                win.handleAction("rb"); event.accepted = true
+            } else if (event.key === Qt.Key_G || event.key === Qt.Key_Tab || event.key === Qt.Key_F1) {
+                win.openGuideLocal(!win.guideOpen); event.accepted = true
             }
         }
 
-        function moveRight() {
-            if (win.focusZone === "guide") { guideBar.handleRight(); return }
-            if (win.focusZone === "selfcheck") { selfCheckModal.handleRight(); return }
-            if (win.focusZone === "topbar") {
-                if (win.topbarFocusIndex < topBar.maxFocusIndex) win.topbarFocusIndex += 1
-                return
-            }
-            if (win.focusZone === "grid") {
-                if (win.gridIndex < bridge.visibleItems.length - 1) win.gridIndex += 1
-                return
-            }
-            if (win.focusZone === "dock") {
-                if (win.dockIndex < dockBar.totalCount - 1) win.dockIndex += 1
-            }
-        }
-
-        function moveUp() {
-            if (win.focusZone === "guide") { guideBar.handleUp(); return }
-            if (win.focusZone === "selfcheck") { selfCheckModal.handleUp(); return }
-            if (win.focusZone === "dock") {
-                win.focusZone = (bridge.visibleItems.length > 0) ? "grid" : "topbar"
-                return
-            }
-            if (win.focusZone === "grid") {
-                win.topbarFocusIndex = bridge.activeTabIndex
-                win.focusZone = "topbar"
-            }
-        }
-
-        function moveDown() {
-            if (win.focusZone === "guide") { guideBar.handleDown(); return }
-            if (win.focusZone === "selfcheck") { selfCheckModal.handleDown(); return }
-            if (win.focusZone === "topbar") {
-                win.focusZone = (bridge.visibleItems.length > 0) ? "grid" : "dock"
-                return
-            }
-            if (win.focusZone === "grid") {
-                win.focusZone = "dock"
-            }
-        }
-
-        function confirmAction() {
-            if (win.focusZone === "guide") { guideBar.handleConfirm(); return }
-            if (win.focusZone === "selfcheck") { selfCheckModal.handleConfirm(); return }
-            if (win.focusZone === "topbar") {
-                if (win.topbarFocusIndex >= bridge.tabs.length) {
-                    win.openGuide()
-                } else {
-                    bridge.selectTab(win.topbarFocusIndex)
-                    win.gridIndex = 0
-                    if (bridge.visibleItems.length > 0) win.focusZone = "grid"
-                }
-                return
-            }
-            if (win.focusZone === "grid") {
-                if (win.focusedItem && win.focusedItem.id) {
-                    bridge.launchItem(win.focusedItem.id)
-                } else {
-                    bridge.rescanLibrary()
-                }
-                return
-            }
-            if (win.focusZone === "dock") {
-                var n = bridge.dockItems.length
-                if (win.dockIndex < n) {
-                    var target = bridge.dockItems[win.dockIndex]
-                    if (target && target.id) bridge.launchItem(target.id)
-                } else if (win.dockIndex === n) {
-                    win.openGuide()
-                } else if (win.dockIndex === n + 1) {
-                    win.openGuide()
-                    bridge.checkOrInstallUpdate()
-                } else if (win.dockIndex === n + 2) {
-                    bridge.switchToLegacy()
-                } else {
-                    win.openGuide()
-                }
-            }
-        }
-
-        function backAction() {
-            if (win.guideOpen) { win.closeGuide(); return }
-            if (win.diagnosticsOpen) { win.closeDiagnostics(); return }
-            if (win.focusZone === "dock" && bridge.visibleItems.length > 0) {
-                win.focusZone = "grid"
-            } else if (win.focusZone === "topbar" && bridge.visibleItems.length > 0) {
-                win.focusZone = "grid"
-            }
-        }
-
-        Keys.onLeftPressed: moveLeft()
-        Keys.onRightPressed: moveRight()
-        Keys.onUpPressed: moveUp()
-        Keys.onDownPressed: moveDown()
-        Keys.onReturnPressed: confirmAction()
-        Keys.onEnterPressed: confirmAction()
-        Keys.onSpacePressed: confirmAction()
-        Keys.onEscapePressed: backAction()
-        Keys.onBackPressed: backAction()
-        Keys.onTabPressed: win.toggleGuide()
-        Keys.onPressed: (event) => {
-            if (event.key === Qt.Key_Q || event.key === Qt.Key_BracketLeft || event.key === Qt.Key_PageUp) {
-                if (!win.guideOpen && !win.diagnosticsOpen) win.stepTab(-1)
-                event.accepted = true
-            } else if (event.key === Qt.Key_E || event.key === Qt.Key_BracketRight || event.key === Qt.Key_PageDown) {
-                if (!win.guideOpen && !win.diagnosticsOpen) win.stepTab(1)
-                event.accepted = true
-            } else if (event.key === Qt.Key_G || event.key === Qt.Key_F1 || event.key === Qt.Key_Menu) {
-                win.toggleGuide()
-                event.accepted = true
-            } else if (event.key === Qt.Key_R && !win.guideOpen && !win.diagnosticsOpen) {
-                bridge.rescanLibrary()
-                event.accepted = true
-            }
-        }
-
-        // Pure Hero Logo (top-left, matching Balatro logo placement in screenshot — zero clutter below!)
+        // ==================== LAYER 1: #bg (Hero Artwork + Ambient Tint) ====================
         Item {
-            id: heroLogoZone
-            anchors.left: parent.left
-            anchors.leftMargin: Math.round(win.width * 0.095)
-            anchors.top: parent.top
-            anchors.topMargin: Math.round(win.height * 0.13)
-            width: Math.min(440, win.width * 0.36)
-            height: 110
-            opacity: win.focusZone === "topbar" ? 0.36 : 1.0
-            Behavior on opacity { NumberAnimation { duration: 220 } }
-
-            Image {
-                id: heroLogoImg
-                visible: Boolean(win.focusedItem && win.focusedItem.logoUrl)
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                source: (win.focusedItem && win.focusedItem.logoUrl) ? win.focusedItem.logoUrl : ""
-                width: parent.width
-                height: 92
-                fillMode: Image.PreserveAspectFit
-                horizontalAlignment: Image.AlignLeft
-                asynchronous: true
-                cache: true
-            }
-
-            // Clean fallback title only when logo image is absent or still loading
-            Text {
-                visible: !(win.focusedItem && win.focusedItem.logoUrl && heroLogoImg.status === Image.Ready)
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                text: win.focusedItem
-                      ? win.focusedItem.title
-                      : (bridge.libraryLoading ? "Loading…" : "No items in this tab")
-                color: Theme.fg
-                font.family: Theme.fontMain
-                font.pixelSize: Math.round(Math.max(34, Math.min(54, win.height * 0.056)))
-                font.weight: Font.Bold
-                elide: Text.ElideRight
-                width: Math.min(720, win.width * 0.6)
-            }
-        }
-
-        // Vertically & horizontally centered 2:3 Game Poster Carousel (Balatro centered in spotlight!)
-        ListView {
-            id: shelfList
-            visible: bridge.visibleItems.length > 0
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: Math.round(win.height * 0.02)
-            height: win.cardH + 74
-            orientation: ListView.Horizontal
-            spacing: Math.round(Theme.cardGap * 1.15)
-            clip: false
-            boundsBehavior: Flickable.StopAtBounds
-            model: bridge.visibleItems
-            opacity: win.focusZone === "topbar" ? 0.34 : 1.0
-            Behavior on opacity { NumberAnimation { duration: 220 } }
-
-            // Center the active/focused card smoothly in the screen just like screenshot v0.5.8__1__
-            preferredHighlightBegin: Math.round((width - win.cardW) / 2)
-            preferredHighlightEnd: Math.round((width + win.cardW) / 2)
-            highlightRangeMode: ListView.ApplyRange
-            highlightMoveDuration: 240
-
-            delegate: GameCard {
-                required property var modelData
-                required property int index
-                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                cardWidth: win.cardW
-                cardHeight: win.cardH
-                itemData: modelData
-                focused: win.focusZone === "grid" && win.gridIndex === index
-
-                onHovered: {
-                    if (!win.guideOpen && !win.diagnosticsOpen) {
-                        win.focusZone = "grid"
-                        win.gridIndex = index
-                    }
-                }
-                onActivated: {
-                    win.focusZone = "grid"
-                    win.gridIndex = index
-                    bridge.launchItem(modelData.id)
-                }
-            }
-        }
-
-        // Honest empty state (zero fake/dummy games)
-        Rectangle {
-            visible: !bridge.libraryLoading && bridge.visibleItems.length === 0
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(580, parent.width - Theme.marginLeft * 2)
-            height: 156
-            radius: Theme.cardRadius
-            color: Theme.panel
-            border.width: 1
-            border.color: Theme.glassBorder
-            opacity: win.focusZone === "topbar" ? 0.34 : 1.0
-
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 24
-                spacing: 12
-
-                Text {
-                    text: bridge.backendConnected
-                          ? "Nothing in this tab yet."
-                          : "Reading your local library config…"
-                    color: Theme.fg
-                    font.family: Theme.fontMain
-                    font.pixelSize: 20
-                    font.weight: Font.Bold
-                }
-                Text {
-                    text: "Press Up to switch tabs, use Rescan Library in the menu, or switch back to v" + bridge.legacyVersion + " anytime."
-                    color: Theme.fg2
-                    font.family: Theme.fontMain
-                    font.pixelSize: 14
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                }
-                Row {
-                    spacing: 12
-                    Rectangle {
-                        implicitWidth: 164
-                        implicitHeight: 38
-                        radius: 10
-                        color: Theme.glass
-                        border.width: 1
-                        border.color: Theme.accent
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Rescan Library"
-                            color: Theme.accent
-                            font.family: Theme.fontMain
-                            font.pixelSize: 13
-                            font.weight: Font.Bold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: bridge.rescanLibrary()
-                        }
-                    }
-                    Rectangle {
-                        implicitWidth: 224
-                        implicitHeight: 38
-                        radius: 10
-                        color: Theme.glass
-                        border.width: 1
-                        border.color: Theme.glassBorder
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Switch Back to Old Version"
-                            color: Theme.fg
-                            font.family: Theme.fontMain
-                            font.pixelSize: 13
-                            font.weight: Font.Bold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: bridge.switchToLegacy()
-                        }
-                    }
-                }
-            }
-        }
-
-        // Soft dimming veil across hero & shelf when TopBar is focused (matches screenshot v0.5.8__2__)
-        Rectangle {
+            id: bgLayer
             anchors.fill: parent
-            z: 14
-            color: Qt.rgba(5 / 255, 8 / 255, 16 / 255, win.focusZone === "topbar" ? 0.56 : 0.0)
-            Behavior on color { ColorAnimation { duration: 210 } }
+            z: 0
+
+            // Base vertical gradient: linear-gradient(180deg, --base, color-mix(--c 14%, --base))
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Theme.base }
+                    GradientStop { position: 1.0; color: Theme.mixColor(win.currentAccentBg, Theme.base, 0.14, 1.0) }
+                }
+            }
+
+            // Full-bleed hero artwork (#bg .hero: inset: -24px; opacity: 1)
+            Image {
+                id: heroImg
+                anchors.fill: parent
+                anchors.margins: -Math.round(24 * win.uiScale)
+                source: String(win.currentItem.heroUrl || win.currentItem.gridUrl || "")
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                smooth: true
+                opacity: status === Image.Ready ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+            }
+
+            // Exact 3-layer #scrim + radial ambient tint (matches styles.css lines 178-199 1:1)
+            Canvas {
+                id: scrimCanvas
+                anchors.fill: parent
+                renderStrategy: Canvas.Cooperative
+
+                onPaint: {
+                    var ctx = getContext("2d")
+                    var w = width
+                    var h = height
+                    if (w <= 0 || h <= 0) return
+                    ctx.clearRect(0, 0, w, h)
+
+                    // 0) Radial ambient glow at 72% 22% (when no hero art, or subtly over hero)
+                    var cAcc = Qt.color(win.currentAccentBg)
+                    var cBase = Qt.color(Theme.base)
+                    var radAmbient = ctx.createRadialGradient(w * 0.72, h * 0.22, 0, w * 0.72, h * 0.22, Math.max(w * 0.58, h * 0.70))
+                    var ambAlpha = heroImg.status === Image.Ready ? 0.14 : 0.34
+                    radAmbient.addColorStop(0.0, Qt.rgba(cAcc.r, cAcc.g, cAcc.b, ambAlpha))
+                    radAmbient.addColorStop(0.7, Qt.rgba(cAcc.r, cAcc.g, cAcc.b, 0.0))
+                    ctx.fillStyle = radAmbient
+                    ctx.fillRect(0, 0, w, h)
+
+                    // 1) Radial vignette at 70% 25% (bgDim * 0.45 -> bgDim at 85%)
+                    var dim = Theme.bgDim
+                    var vigCol = Theme.isLight ? Qt.rgba(0.95, 0.96, 0.98, 1.0) : Qt.rgba(0, 0, 0, 1.0)
+                    var radVig = ctx.createRadialGradient(w * 0.70, h * 0.25, 0, w * 0.70, h * 0.25, Math.max(w, h) * 0.85)
+                    radVig.addColorStop(0.0, Qt.rgba(vigCol.r, vigCol.g, vigCol.b, dim * 0.45))
+                    radVig.addColorStop(0.85, Qt.rgba(vigCol.r, vigCol.g, vigCol.b, dim))
+                    radVig.addColorStop(1.0, Qt.rgba(vigCol.r, vigCol.g, vigCol.b, dim))
+                    ctx.fillStyle = radVig
+                    ctx.fillRect(0, 0, w, h)
+
+                    // 2) Horizontal left -> right gradient: base 0.88 (0%) -> base 0.42 (55%) -> transparent (100%)
+                    var hGrad = ctx.createLinearGradient(0, 0, w, 0)
+                    hGrad.addColorStop(0.0, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.88))
+                    hGrad.addColorStop(0.55, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.42))
+                    hGrad.addColorStop(1.0, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.0))
+                    ctx.fillStyle = hGrad
+                    ctx.fillRect(0, 0, w, h)
+
+                    // 3) Bottom -> top gradient: base 0.92 (bottom) -> transparent (50%)
+                    var vGrad = ctx.createLinearGradient(0, h, 0, h * 0.50)
+                    vGrad.addColorStop(0.0, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.92))
+                    vGrad.addColorStop(1.0, Qt.rgba(cBase.r, cBase.g, cBase.b, 0.0))
+                    ctx.fillStyle = vGrad
+                    ctx.fillRect(0, h * 0.45, w, h * 0.55)
+                }
+            }
         }
 
-        // Auto-revealing Top Bar matching screenshot v0.5.8__2__
+        // ==================== LAYER 2: #ui (Unified Scaling Container for #info + Carousel) ====================
+        Item {
+            id: uiCanvas
+            anchors.fill: parent
+            z: 3
+            scale: (win.focusZone === "topbar" || win.focusZone === "dock") ? 0.92 : 1.0
+            Behavior on scale { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+
+            // #info (top: clamp(104, 13.4vh, 160), left: clamp(64, 9.5vw, 196))
+            Item {
+                id: heroInfo
+                x: Math.max(64, Math.min(196, Math.round(win.width * 0.095)))
+                y: Math.max(104, Math.min(160, Math.round(win.height * 0.134)))
+                width: Math.min(Math.round(560 * win.uiScale), win.width - x - Math.round(64 * win.uiScale))
+                height: Math.round(118 * win.uiScale)
+                opacity: win.focusZone === "dock" ? 0.0 : 1.0
+                Behavior on opacity { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+
+                Image {
+                    id: heroLogoImg
+                    anchors.left: parent.left
+                    anchors.bottom: heroMetaRow.top
+                    anchors.bottomMargin: Math.round(8 * win.uiScale)
+                    width: Math.min(parent.width, Math.round(440 * win.uiScale))
+                    height: Math.round(92 * win.uiScale)
+                    source: String(win.currentItem.logoUrl || "")
+                    fillMode: Image.PreserveAspectFit
+                    horizontalAlignment: Image.AlignLeft
+                    verticalAlignment: Image.AlignBottom
+                    asynchronous: true
+                    smooth: true
+                }
+
+                Text {
+                    visible: heroLogoImg.status !== Image.Ready
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: heroMetaRow.top
+                    anchors.bottomMargin: Math.round(6 * win.uiScale)
+                    text: String(win.currentItem.title || (bridge && bridge.libraryLoading ? "Loading library…" : "BuildSlateOS"))
+                    color: Theme.fg
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(56 * win.uiScale)
+                    font.weight: Font.Bold
+                    font.letterSpacing: -1.4
+                    elide: Text.ElideRight
+                }
+
+                // Subtle hero meta line (source + playtime) matching Web UI
+                Text {
+                    id: heroMetaRow
+                    visible: Theme.showHeroMeta && Boolean(win.currentItem.id)
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    text: {
+                        var p = []
+                        if (win.currentItem.source) p.push(String(win.currentItem.source))
+                        if (win.currentItem.playtime) p.push(String(win.currentItem.playtime) + " played")
+                        if (win.currentItem.running) p.push("● Running")
+                        return p.join("   •   ")
+                    }
+                    color: Theme.fg2
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(14 * win.uiScale)
+                    font.weight: Font.DemiBold
+                }
+            }
+
+            // Center Carousel Row (vertically centered in #ui with padding-top 20, padding-bottom 90)
+            Item {
+                id: carouselStage
+                anchors.left: parent.left
+                anchors.right: parent.right
+                y: Math.round((parent.height - Math.round(70 * win.uiScale) - height) / 2)
+                height: Math.round((Theme.cardHeight * Theme.focusScale + 92) * win.uiScale)
+                clip: false
+
+                // Empty state when tab has 0 items
+                Column {
+                    visible: win.items.length === 0
+                    anchors.centerIn: parent
+                    spacing: Math.round(10 * win.uiScale)
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: bridge && bridge.libraryLoading ? "Scanning your game library…" : "No items in this tab yet"
+                        color: Theme.fg
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(22 * win.uiScale)
+                        font.weight: Font.Bold
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "Use LB / RB to switch tabs, or press G / Guide to rescan."
+                        color: Theme.fg2
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(14 * win.uiScale)
+                    }
+                }
+
+                ListView {
+                    id: carouselList
+                    visible: win.items.length > 0
+                    anchors.fill: parent
+                    orientation: ListView.Horizontal
+                    spacing: Math.round(Theme.cardGap * win.uiScale)
+                    model: win.items
+                    currentIndex: win.focusedCardIndex
+                    highlightRangeMode: ListView.ApplyRange
+                    preferredHighlightBegin: Math.max(64, Math.min(196, Math.round(win.width * 0.095)))
+                    preferredHighlightEnd: preferredHighlightBegin + Math.round(Theme.cardHeight * (2 / 3) * win.uiScale)
+                    highlightMoveDuration: 260
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: false
+
+                    header: Item {
+                        width: Math.max(64, Math.min(196, Math.round(win.width * 0.095)))
+                        height: 1
+                    }
+                    footer: Item {
+                        width: Math.round(win.width * 0.55)
+                        height: 1
+                    }
+
+                    delegate: Item {
+                        id: cardSlot
+                        required property var modelData
+                        required property int index
+
+                        readonly property bool isCardFocused: win.focusZone === "carousel" && index === win.focusedCardIndex
+                        readonly property real extraHalf: (Theme.cardHeight * (2 / 3) * (Theme.focusScale - 1.0) * 0.5 + 14) * win.uiScale
+
+                        width: cardDelegate.width
+                        height: carouselList.height
+                        z: isCardFocused ? 20 : 1
+
+                        GameCard {
+                            id: cardDelegate
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            itemData: cardSlot.modelData
+                            focused: cardSlot.isCardFocused
+                            uiScale: win.uiScale
+                            // Push adjacent cards smoothly apart so 1.15x focused card + glow never collides
+                            xShift: {
+                                if (win.focusZone !== "carousel") return 0
+                                if (cardSlot.index < win.focusedCardIndex) return -cardSlot.extraHalf
+                                if (cardSlot.index > win.focusedCardIndex) return cardSlot.extraHalf
+                                return 0
+                            }
+                            onClicked: {
+                                if (win.focusZone === "carousel" && win.focusedCardIndex === cardSlot.index) {
+                                    win.openDetailsForCurrent()
+                                } else {
+                                    win.focusZone = "carousel"
+                                    win.focusedCardIndex = cardSlot.index
+                                }
+                            }
+                            onDoubleClicked: {
+                                win.focusZone = "carousel"
+                                win.focusedCardIndex = cardSlot.index
+                                bridge.launchItem(String(cardSlot.modelData.id || ""))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== LAYER 3: #dim (Focus Dim Overlay on TopBar OR Dock) ====================
+        Rectangle {
+            id: dimOverlay
+            anchors.fill: parent
+            z: 10
+            color: Theme.dimOverlay
+            opacity: (win.focusZone === "topbar" || win.focusZone === "dock") ? 1.0 : 0.0
+            Behavior on opacity { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+
+            MouseArea {
+                anchors.fill: parent
+                enabled: win.focusZone === "topbar" || win.focusZone === "dock"
+                onClicked: win.focusZone = "carousel"
+            }
+        }
+
+        // ==================== LAYER 4: #top (TopBar) ====================
         TopBar {
             id: topBar
-            z: 18
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            tabs: bridge.tabs
-            activeTabIndex: bridge.activeTabIndex
-            focusTabIndex: win.topbarFocusIndex
+            z: 20
+            tabs: bridge ? bridge.tabs : []
+            activeTabIndex: bridge ? bridge.activeTabIndex : 0
             focusActive: win.focusZone === "topbar"
-            revealed: win.focusZone === "topbar" || win.guideOpen
-            clockText: bridge.clockText
-            dateText: bridge.dateText
-            gamepadConnected: bridge.gamepadConnected
-            muted: bridge.muted
-            guideOpen: win.guideOpen
+            focusedIndex: win.topBarFocusIndex
+            clockText: bridge ? bridge.clockText : ""
+            dateText: bridge ? bridge.dateText : ""
+            gamepadConnected: bridge ? bridge.gamepadConnected : false
+            wifiEnabled: bridge ? bridge.wifiEnabled : false
+            bluetoothEnabled: bridge ? bridge.bluetoothEnabled : false
+            uiScale: win.uiScale
 
-            onTabSelected: (idx) => {
-                win.topbarFocusIndex = idx
+            onTabActivated: function(idx) {
                 bridge.selectTab(idx)
-                win.gridIndex = 0
-                if (bridge.visibleItems.length > 0) win.focusZone = "grid"
+                win.focusedCardIndex = 0
+                win.topBarFocusIndex = idx
+                win.focusZone = "carousel"
             }
-            onAudioClicked: bridge.toggleMute()
-            onSettingsRequested: win.toggleGuide()
-            onPowerRequested: win.openGuide()
+            onSettingsClicked: win.openSettingsModal()
+            onPowerClicked: win.openPowerModal()
         }
 
-        // Optional top-center Performance HUD pill matching screenshot (only shown when enabled in config & real telemetry available)
-        Rectangle {
-            visible: bridge.fpsHudEnabled && bridge.performancePillText.length > 0
-            z: 22
+        // ==================== LAYER 5: #dock (Bottom Floating Pill Dock) ====================
+        DockBar {
+            id: dockBar
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Math.round(40 * win.uiScale)
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: 16
-            implicitWidth: perfLbl.implicitWidth + 28
-            implicitHeight: 30
-            radius: 11
-            color: Qt.rgba(10 / 255, 14 / 255, 24 / 255, 0.84)
+            z: 22
+            dockItems: bridge ? bridge.dockItems : []
+            dockStorefronts: bridge ? bridge.dockStorefronts : []
+            focusActive: win.focusZone === "dock"
+            focusedIndex: win.dockFocusIndex
+            uiScale: win.uiScale
+
+            onLaunchItem: function(itemId) {
+                bridge.launchItem(itemId)
+                win.focusZone = "carousel"
+            }
+            onActivateStorefront: function(storeId) {
+                bridge.activateStorefront(storeId)
+                win.focusedCardIndex = 0
+                win.focusZone = "carousel"
+            }
+            onRefreshLibraryClicked: {
+                bridge.rescanLibrary()
+                win.focusZone = "carousel"
+            }
+            onOpenSettingsClicked: win.openSettingsModal()
+        }
+
+        // ==================== LAYER 6: Performance HUD (All 6 Placements) ====================
+        Rectangle {
+            id: perfHudPill
+            visible: Boolean(bridge && bridge.fpsHudEnabled && bridge.performancePillText)
+            z: 35
+            width: Math.round(perfLbl.implicitWidth + 24 * win.uiScale)
+            height: Math.round(32 * win.uiScale)
+            radius: Math.round(10 * win.uiScale)
+            color: Qt.rgba(9/255, 12/255, 18/255, 0.84)
             border.width: 1
-            border.color: Qt.rgba(140 / 255, 175 / 255, 255 / 255, 0.28)
+            border.color: Theme.withAlpha(Theme.accent, 0.42)
+
+            x: {
+                var pos = Theme.perfHudPosition
+                var m = Math.round(24 * win.uiScale)
+                if (pos.indexOf("left") >= 0) return m
+                if (pos.indexOf("center") >= 0) return Math.round((parent.width - width) / 2)
+                return parent.width - width - m
+            }
+            y: {
+                var pos = Theme.perfHudPosition
+                if (pos.indexOf("bottom") >= 0) return parent.height - height - Math.round(22 * win.uiScale)
+                return Math.round(100 * win.uiScale)
+            }
 
             Text {
                 id: perfLbl
                 anchors.centerIn: parent
-                text: bridge.performancePillText
-                color: Theme.fg
-                font.family: Theme.fontMain
-                font.pixelSize: 12
+                text: bridge ? bridge.performancePillText : ""
+                color: Theme.accent
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(12 * win.uiScale)
                 font.weight: Font.Bold
             }
         }
 
-        // Subtle floating status toast banner
+        // ==================== LAYER 7: Status Toast ====================
         Rectangle {
-            visible: bridge.statusMessage.length > 0 && !win.guideOpen && !win.diagnosticsOpen
-            z: 28
-            anchors.horizontalCenter: parent.horizontalCenter
+            visible: Boolean(bridge && bridge.statusMessage)
             anchors.bottom: dockBar.top
-            anchors.bottomMargin: 18
-            implicitWidth: Math.min(720, toastLbl.implicitWidth + 36)
-            implicitHeight: 38
-            radius: 19
+            anchors.bottomMargin: Math.round(16 * win.uiScale)
+            anchors.horizontalCenter: parent.horizontalCenter
+            z: 45
+            width: Math.min(Math.round(parent.width * 0.72), Math.round(toastText.implicitWidth + 32 * win.uiScale))
+            height: Math.round(38 * win.uiScale)
+            radius: height / 2
             color: Theme.panelSolid
             border.width: 1
             border.color: Theme.accent
 
             Text {
-                id: toastLbl
+                id: toastText
                 anchors.centerIn: parent
-                text: bridge.statusMessage
+                width: parent.width - Math.round(24 * win.uiScale)
+                horizontalAlignment: Text.AlignHCenter
+                text: bridge ? bridge.statusMessage : ""
                 color: Theme.fg
-                font.family: Theme.fontMain
-                font.pixelSize: 13
-                font.weight: Theme.fontWeight
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(13 * win.uiScale)
+                font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
         }
 
-        // Centered floating bottom circular glass DockBar
-        DockBar {
-            id: dockBar
-            z: 20
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: Math.round(Math.max(22, win.height * 0.036))
-            dockItems: bridge.dockItems
-            focusActive: win.focusZone === "dock"
-            focusIndex: win.dockIndex
-            updateAvailable: bridge.updateAvailable
-            legacyVersion: bridge.legacyVersion
-
-            onItemActivated: (idx) => {
-                win.focusZone = "dock"
-                win.dockIndex = idx
-                var target = bridge.dockItems[idx]
-                if (target && target.id) bridge.launchItem(target.id)
-            }
-            onGuideRequested: win.toggleGuide()
-            onUpdateRequested: {
-                win.openGuide()
-                bridge.checkOrInstallUpdate()
-            }
-            onSwitchLegacyRequested: bridge.switchToLegacy()
-        }
-
-        // Slide-in Native Quick Guide Bar
-        GuideBar {
-            id: guideBar
-            z: 40
-            open: win.guideOpen
-            side: bridge.guideSide
-            drawerWidth: bridge.guideWidth
-            versionText: bridge.version
-            legacyVersion: bridge.legacyVersion
-            statusMessage: bridge.statusMessage
-            volume: bridge.volume
-            muted: bridge.muted
-            wifiAvailable: bridge.wifiAvailable
-            wifiEnabled: bridge.wifiEnabled
-            bluetoothAvailable: bridge.bluetoothAvailable
-            bluetoothEnabled: bridge.bluetoothEnabled
-            gameModeEnabled: bridge.gameModeEnabled
-            appRunning: bridge.appRunning
-            runningTitle: bridge.runningTitle
-            updateBusy: bridge.updateBusy
-            updateAvailable: bridge.updateAvailable
-            updateButtonLabel: bridge.updateButtonLabel
-
-            onCloseRequested: win.closeGuide()
-            onResumeAppRequested: bridge.resumeRunningApp()
-            onStopAppRequested: bridge.stopRunningApp()
-            onToggleMuteRequested: bridge.toggleMute()
-            onVolumeStepRequested: (delta) => bridge.stepVolume(delta)
-            onToggleWifiRequested: bridge.toggleWifi()
-            onToggleBluetoothRequested: bridge.toggleBluetooth()
-            onToggleGameModeRequested: bridge.toggleGameMode()
-            onCycleThemeRequested: bridge.cycleTheme()
-            onRescanRequested: bridge.rescanLibrary()
-            onUpdateRequested: bridge.checkOrInstallUpdate()
-            onSwitchLegacyRequested: bridge.switchToLegacy()
-            onDiagnosticsRequested: win.openDiagnostics()
-            onPowerRequested: (act) => bridge.powerAction(act)
-        }
-
-        // Optional secondary System Diagnostics overlay (opened ONLY from Guide Bar menu)
-        Rectangle {
-            visible: win.diagnosticsOpen
-            anchors.fill: parent
-            z: 50
-            color: Qt.rgba(Theme.base.r, Theme.base.g, Theme.base.b, 0.96)
-
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 48
-                spacing: 16
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "System Diagnostics"
-                        color: Theme.fg
-                        font.family: Theme.fontMain
-                        font.pixelSize: 28
-                        font.weight: Font.Bold
-                    }
-                    Item { Layout.fillWidth: true }
-                    Rectangle {
-                        implicitWidth: 110
-                        implicitHeight: 40
-                        radius: 10
-                        color: Theme.glass
-                        border.width: 1
-                        border.color: Theme.accent
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Back (B)"
-                            color: Theme.fg
-                            font.family: Theme.fontMain
-                            font.pixelSize: 14
-                            font.weight: Font.Bold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: win.closeDiagnostics()
-                        }
-                    }
-                }
-
-                SelfCheckView {
-                    id: selfCheckModal
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    active: win.focusZone === "selfcheck"
-                    checks: bridge.checks
-                    summary: bridge.summary
-                    statusMessage: bridge.statusMessage
-                    onRefreshRequested: bridge.refreshChecks()
-                    onTestOverlayRequested: bridge.launchTestOverlay()
-                    onFocusTopBarRequested: win.closeDiagnostics()
-                }
-            }
-        }
-
-        // Subtle bottom-right shell indicator so it's always obvious you're on the Native Shell
+        // ==================== LAYER 8: Subtle Bottom-Right Shell Indicator ====================
         Rectangle {
             id: shellModeBadge
-            visible: !win.diagnosticsOpen
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            anchors.rightMargin: 22
-            anchors.bottomMargin: 18
-            z: 18
-            implicitWidth: shellModeText.implicitWidth + 18
-            implicitHeight: shellModeText.implicitHeight + 8
-            radius: 8
-            color: Qt.rgba(0.03, 0.05, 0.09, 0.48)
+            anchors.rightMargin: Math.round(18 * win.uiScale)
+            anchors.bottomMargin: Math.round(14 * win.uiScale)
+            z: 30
+            width: Math.round(shellModeText.implicitWidth + 20 * win.uiScale)
+            height: Math.round(26 * win.uiScale)
+            radius: height / 2
+            color: Theme.isLight ? Qt.rgba(1, 1, 1, 0.72) : Qt.rgba(14/255, 21/255, 40/255, 0.72)
             border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.14)
+            border.color: Theme.withAlpha(Theme.accent, 0.34)
 
             Text {
                 id: shellModeText
                 anchors.centerIn: parent
                 text: "Native Shell"
-                color: Qt.rgba(0.88, 0.94, 1.0, 0.72)
-                font.family: Theme.fontMain
-                font.pixelSize: 12
-                font.weight: Font.Medium
+                color: Theme.accent
+                font.family: Theme.fontFamily
+                font.pixelSize: Math.round(11 * win.uiScale)
+                font.weight: Font.DemiBold
+            }
+        }
+
+        // ==================== LAYER 9: Quick Guide Drawer ====================
+        GuideBar {
+            id: guideBar
+            open: win.guideOpen
+            side: bridge ? bridge.guideSide : "right"
+            drawerWidth: bridge ? bridge.guideWidth : 420
+            uiScale: win.uiScale
+            appRunning: bridge ? bridge.appRunning : false
+            runningTitle: bridge ? bridge.runningTitle : ""
+            runningTasks: bridge ? bridge.runningTasks : []
+            alertsList: bridge ? bridge.alerts : []
+            perfMetrics: bridge ? bridge.perfMetrics : ({})
+            volume: bridge ? bridge.volume : 100
+            muted: bridge ? bridge.muted : false
+            wifiEnabled: bridge ? bridge.wifiEnabled : false
+            bluetoothEnabled: bridge ? bridge.bluetoothEnabled : false
+            gameModeEnabled: bridge ? bridge.gameModeEnabled : false
+            fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
+            themeName: Theme.themeName
+            updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
+            updateAvailable: bridge ? bridge.updateAvailable : false
+            versionText: bridge ? bridge.version : "0.9.8"
+
+            onCloseRequested: win.openGuideLocal(false)
+            onOpenPowerRequested: win.openPowerModal()
+            onOpenSettingsRequested: win.openSettingsModal()
+            onOpenDiagnosticsRequested: {
+                win.openGuideLocal(false)
+                bridge.refreshChecks()
+                win.diagnosticsOpen = true
+            }
+            onReturnHomeRequested: {
+                win.openGuideLocal(false)
+                win.focusZone = "carousel"
+            }
+            onToggleMuteRequested: bridge.toggleMute()
+            onSetVolumeRequested: function(v) { bridge.setVolume(v) }
+            onStepVolumeRequested: function(d) { bridge.stepVolume(d) }
+            onToggleWifiRequested: bridge.toggleWifi()
+            onToggleBluetoothRequested: bridge.toggleBluetooth()
+            onToggleGameModeRequested: bridge.toggleGameMode()
+            onToggleFpsHudRequested: bridge.toggleFpsHud()
+            onCycleHudPosRequested: bridge.cyclePerfHudPosition()
+            onCycleThemeRequested: bridge.cycleTheme()
+            onRescanLibraryRequested: bridge.rescanLibrary()
+            onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
+            // Switch Back to Old Version (Web Based UI)
+            onSwitchLegacyRequested: bridge.switchToLegacy()
+            onFocusTaskRequested: function(iid, title, pid) {
+                bridge.focusTask(iid, title, pid)
+                win.openGuideLocal(false)
+            }
+            onTerminateTaskRequested: function(iid, title, pid) {
+                bridge.terminateTask(iid, title, pid)
+            }
+            onClearAlertsRequested: bridge.clearAlerts()
+        }
+
+        // ==================== LAYER 10: Native Modals (Game Details, Settings, Power, Diagnostics) ====================
+        GameDetailsModal {
+            id: detailsModal
+            open: win.detailsModalOpen
+            itemData: win.detailsItem
+            uiScale: win.uiScale
+            onCloseRequested: win.detailsModalOpen = false
+            onPlayRequested: function(iid) {
+                win.detailsModalOpen = false
+                bridge.launchItem(iid)
+            }
+            onToggleFavoriteRequested: function(iid) {
+                bridge.toggleFavorite(iid)
+            }
+        }
+
+        SettingsModal {
+            id: settingsModal
+            open: win.settingsModalOpen
+            versionText: bridge ? bridge.version : "0.9.8"
+            updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
+            fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
+            uiScale: win.uiScale
+            onCloseRequested: win.settingsModalOpen = false
+            onOpenDiagnosticsRequested: {
+                win.settingsModalOpen = false
+                bridge.refreshChecks()
+                win.diagnosticsOpen = true
+            }
+            onSwitchToLegacyRequested: bridge.switchToLegacy()
+            onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
+            onRescanLibraryRequested: bridge.rescanLibrary()
+            onToggleFpsHudRequested: bridge.toggleFpsHud()
+            onCycleHudPosRequested: bridge.cyclePerfHudPosition()
+            onUpdateSettingRequested: function(k, v) { bridge.updateUiSetting(k, v) }
+        }
+
+        PowerModal {
+            id: powerModal
+            open: win.powerModalOpen
+            uiScale: win.uiScale
+            onCloseRequested: win.powerModalOpen = false
+            onActionConfirmed: function(act) {
+                win.powerModalOpen = false
+                bridge.powerAction(act)
+            }
+        }
+
+        // Optional System Diagnostics Sheet
+        Rectangle {
+            visible: win.diagnosticsOpen
+            anchors.fill: parent
+            z: 98
+            color: Qt.rgba(0, 0, 0, 0.72)
+
+            MouseArea { anchors.fill: parent }
+
+            SelfCheckView {
+                anchors.fill: parent
+                anchors.margins: Math.round(36 * win.uiScale)
+                checks: bridge ? bridge.checks : []
+                summary: bridge ? bridge.summary : ({})
+                onCloseRequested: win.diagnosticsOpen = false
+                onRefreshRequested: bridge.refreshChecks()
+                onTestOverlayRequested: bridge.launchTestOverlay()
             }
         }
     }

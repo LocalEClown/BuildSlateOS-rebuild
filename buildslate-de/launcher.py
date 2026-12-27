@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.6"
+VERSION = "0.9.8"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -97,6 +97,7 @@ _SERVER_PORT = 8777
 _SERVER_REF = None
 _SHELL_SWITCH_TARGET = None  # "native" | "legacy" | None
 _SHELL_RESTART_REQUESTED = False
+_NATIVE_SHELL_ACTIVE = False
 _LAST_NATIVE_FALLBACK_REASON = ""
 _MOUSE_MODE_ACTIVE = False
 _MOUSE_MODE_SEQ = 0
@@ -12431,6 +12432,10 @@ def _sync_native_overlay_host(force_wake=False):
     global _OVERLAY_HOST_PROC, _OVERLAY_HOST_BACKEND, _OVERLAY_GUIDE_LAYER, _OVERLAY_PROBE_DONE
     if DRY_LAUNCH:
         return False
+    if _NATIVE_SHELL_ACTIVE:
+        if _OVERLAY_HOST_PROC is not None and _OVERLAY_HOST_PROC.poll() is None:
+            _stop_native_overlay_host()
+        return False
     overlay_script = os.path.join(APP_DIR, "session", "buildslate-de-overlay.py")
     if not os.path.isfile(overlay_script):
         return False
@@ -15630,7 +15635,9 @@ def _use_native_guide_layer():
 
 
 def _effective_native_guide_layer():
-    """Only route Quick Guide to the native layer-shell WebView when its SSE stream is actually connected."""
+    """Only route Quick Guide to the GTK/WebKit layer-shell WebView when legacy web mode is active and its SSE stream is connected."""
+    if _NATIVE_SHELL_ACTIVE:
+        return False
     return bool(_use_native_guide_layer() and _INPUT_SERVICE_BRIDGE.has_guide_sse_client())
 
 
@@ -19844,7 +19851,7 @@ def shell_candidates(url, session_mode=False):
             return "%s://%s/auth/launch?nonce=%s" % (p.scheme, p.netloc, _mint_launch_nonce(30.0))
         return url
 
-    if (session_mode or preferred_shell in ("webkitgtk", "qtwebengine")) and preferred_shell not in ("chromium", "firefox"):
+    if preferred_shell not in ("chromium", "firefox"):
         if preferred_shell in ("auto", "webkitgtk") and _probe_host("webkitgtk"):
             candidates.append(("webkitgtk", [sys.executable, shell_host, _launch_url_for_candidate(), "--reload-url", url, "--backend", "webkitgtk"]))
         if preferred_shell in ("auto", "qtwebengine") and _probe_host("qtwebengine"):
@@ -19933,6 +19940,16 @@ def install():
                 sp = os.path.join(s_src, fn)
                 if os.path.isfile(sp):
                     shutil.copy2(sp, os.path.join(s_dst, fn))
+
+    native_src = os.path.join(APP_DIR, "native")
+    native_dst = os.path.join(dest, "native")
+    if os.path.isdir(native_src) and os.path.realpath(native_src) != os.path.realpath(native_dst):
+        shutil.copytree(
+            native_src,
+            native_dst,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "build", "tests"),
+        )
 
     _chmod_de_tree_exec(dest)
     if backed_up_prev:
@@ -20058,7 +20075,7 @@ def _desktop_ui_mode_info():
         fallback_msg = "Missing Python Qt6 module: %s (run System Update to install python3-pyside6)." % (missing_mod or "PySide6")
     return {
         "ok": True,
-        "activeShell": "web",
+        "activeShell": "native" if _NATIVE_SHELL_ACTIVE else "web",
         "mode": _get_ui_mode(),
         "nativeEntryExists": native_exists,
         "pysideAvailable": pyside_ok,
@@ -20117,7 +20134,7 @@ def _desktop_set_ui_mode(req_body=None):
 
 
 def _try_launch_native_shell(session_mode=False, backend_url="", session_token=""):
-    global _LAST_NATIVE_FALLBACK_REASON
+    global _LAST_NATIVE_FALLBACK_REASON, _NATIVE_SHELL_ACTIVE
     native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
     if not os.path.isfile(native_entry):
         _LAST_NATIVE_FALLBACK_REASON = "Native shell files are missing from this install."
@@ -20144,8 +20161,15 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         env["BUILDSLATE_SESSION_TOKEN"] = str(session_token)
     if session_mode:
         env["BUILDSLATE_DE_SESSION"] = "1"
+    if not env.get("QT_QPA_PLATFORM"):
+        if env.get("WAYLAND_DISPLAY"):
+            env["QT_QPA_PLATFORM"] = "wayland;xcb"
+        elif env.get("DISPLAY"):
+            env["QT_QPA_PLATFORM"] = "xcb"
 
     _LAST_NATIVE_FALLBACK_REASON = ""
+    _NATIVE_SHELL_ACTIVE = True
+    _stop_native_overlay_host()
     log_path = os.path.join(_state_dir(), "native-shell.log")
     try:
         os.makedirs(_state_dir(), exist_ok=True)
@@ -20162,6 +20186,7 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         log("Native shell failed to start (%s) — falling back to legacy web shell." % e)
         return None
     finally:
+        _NATIVE_SHELL_ACTIVE = False
         if log_fh is not None:
             try:
                 log_fh.close()
@@ -20284,7 +20309,8 @@ def main():
     if not DRY_LAUNCH:
         _sync_mangohud_config_files(cfg.get("ui") if isinstance(cfg.get("ui"), dict) else None)
         _start_select_exit_watcher()
-        threading.Thread(target=_sync_native_overlay_host, daemon=True, name="overlay-host-boot").start()
+        if args.legacy or _get_ui_mode() == "legacy" or os.environ.get("BUILDSLATE_FORCE_LEGACY") == "1":
+            threading.Thread(target=_sync_native_overlay_host, daemon=True, name="overlay-host-boot").start()
     _start_flathub_warmup_async()
     _start_storefront_warmup_async(library)
     _start_input_service_repair_async()
@@ -20324,6 +20350,8 @@ def main():
                         continue
                     return native_rc
             force_legacy_once = False
+            if not DRY_LAUNCH:
+                threading.Thread(target=_sync_native_overlay_host, daemon=True, name="overlay-host-legacy").start()
 
             candidates = shell_candidates(url, session_mode=bool(args.session))
             if not candidates:

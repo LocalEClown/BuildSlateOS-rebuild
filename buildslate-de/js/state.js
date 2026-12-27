@@ -74,7 +74,7 @@
       performanceHud: {
         enabled: false,
         mangohud: true,
-        position: "top-right",
+        position: "top-center",
         level: "compact",
       },
       autoHideEmptyRows: true,
@@ -103,9 +103,9 @@
         marginTop: 72,
         marginLeft: 64,
         rowSpacing: 34,
-        cardGap: 22,
-        cardRadius: 14,
-        cardBaseHeight: 262,
+        cardGap: 28,
+        cardRadius: 16,
+        cardBaseHeight: 344,
         scrollAlign: "center",
         maxVisibleCards: 0,
       },
@@ -161,11 +161,11 @@
       cards: {
         aspectRatio: "2:3",
         titlePlacement: "auto",
-        focusScale: 1.1,
+        focusScale: 1.15,
         focusBorderThickness: 3,
         focusBorderColor: "",
-        focusGlow: 26,
-        unfocusedDim: 0.52,
+        focusGlow: 36,
+        unfocusedDim: 0.62,
       },
       background: {
         mode: "dynamic",
@@ -329,7 +329,7 @@
     merged.performanceHud = {
       enabled: Boolean(rawPerf.enabled),
       mangohud: rawPerf.mangohud !== false,
-      position: ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"].includes(rawPerf.position) ? rawPerf.position : "top-right",
+      position: ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"].includes(rawPerf.position) ? rawPerf.position : "top-center",
       level: ["fps", "compact", "detailed"].includes(rawPerfLvl) ? rawPerfLvl : "compact",
     };
     merged.recentLaunchedIds = Array.isArray(merged.recentLaunchedIds) ? merged.recentLaunchedIds.map(String) : [];

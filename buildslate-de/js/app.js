@@ -609,7 +609,7 @@
     const w = Math.max(320, Number(wRaw) || 1920);
     const h = Math.max(240, Number(hRaw) || 1080);
     const ratio = Math.min(w / 1920, h / 1080);
-    const clamped = Math.max(0.55, Math.min(0.95, 0.45 + 0.4 * ratio));
+    const clamped = Math.max(0.65, Math.min(1.15, 0.25 + 0.75 * ratio));
     return Math.round(clamped * 100) / 100;
   }
 
@@ -10673,11 +10673,11 @@
 
   function ensurePerformanceHudConfig() {
     if (!ui.performanceHud || typeof ui.performanceHud !== "object") {
-      ui.performanceHud = { enabled: false, mangohud: true, position: "top-right", level: "compact" };
+      ui.performanceHud = { enabled: false, mangohud: true, position: "top-center", level: "compact" };
     }
     const validPositions = ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
     if (!validPositions.includes(ui.performanceHud.position)) {
-      ui.performanceHud.position = "top-right";
+      ui.performanceHud.position = "top-center";
     }
     if (ui.performanceHud.level === "minimal") {
       ui.performanceHud.level = "fps";

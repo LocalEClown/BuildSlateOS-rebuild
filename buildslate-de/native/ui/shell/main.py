@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.6).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.8).
 
-Connects directly to the existing v0.7.41 launcher.py loopback HTTP backend
-(via BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real
-games, apps, artwork, dock pins, bumper tabs, theme, audio, Wi-Fi, Bluetooth,
-running tasks, updates, and Switch Back to v0.7.41 menu all work immediately.
+Connects directly to the launcher.py loopback HTTP backend (via
+BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
+apps, artwork, dock pins, bumper tabs, visual/layout config, audio, Wi-Fi,
+Bluetooth, live telemetry, running tasks, updates, and Switch Back to Web Shell
+all work immediately with 1:1 visual parity to the Web UI.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
@@ -26,13 +28,18 @@ if str(NATIVE_ROOT) not in sys.path:
     sys.path.insert(0, str(NATIVE_ROOT))
 
 from services.library_client import (
+    VALID_HUD_POSITIONS,
     VALID_THEMES,
     BackendClient,
     build_dock_items,
+    build_dock_storefronts,
     build_tabs,
+    deep_merge_dict,
     enrich_item_for_qml,
+    extract_ui_tokens,
     filter_items_for_tab,
     normalize_theme,
+    parse_art_provider_request,
 )
 from services.self_check import run_self_check, summarize_results, to_dict_list
 from services.ui_mode import EXIT_SWITCH_TO_LEGACY, MODE_LEGACY, write_ui_mode
@@ -74,8 +81,8 @@ def _find_legacy_launcher() -> Path | None:
 
 def main() -> int:
     try:
-        from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
-        from PySide6.QtGui import QGuiApplication, QImage
+        from PySide6.QtCore import Property, QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
+        from PySide6.QtGui import QGuiApplication, QImage, QPainter, QPainterPath
         from PySide6.QtQml import QQmlApplicationEngine
         from PySide6.QtQuick import QQuickImageProvider
     except ImportError as exc:
@@ -93,23 +100,101 @@ def main() -> int:
     client = BackendClient()
 
     class ArtImageProvider(QQuickImageProvider):
-        """Fetches real /art/* and /api/local-file images via X-BuildSlate-Token."""
+        """Fetches & antialiased-masks artwork (circle dock icons, rounded 2:3 cards, raw heroes/logos)."""
 
         def __init__(self) -> None:
             super().__init__(QQuickImageProvider.ImageType.Image)
+            self._cache: "OrderedDict[str, QImage]" = OrderedDict()
+            self._cache_lock = threading.Lock()
+            self._max_cache = 256
+
+        def _mask_circle(self, src: QImage, dim: int = 136) -> QImage:
+            scaled = src.scaled(
+                dim,
+                dim,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            x0 = max(0, (scaled.width() - dim) // 2)
+            y0 = max(0, (scaled.height() - dim) // 2)
+            cropped = scaled.copy(x0, y0, dim, dim)
+
+            out = QImage(dim, dim, QImage.Format.Format_ARGB32_Premultiplied)
+            out.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(out)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            path = QPainterPath()
+            path.addEllipse(QRectF(0.0, 0.0, float(dim), float(dim)))
+            painter.setClipPath(path)
+            painter.drawImage(0, 0, cropped)
+            painter.end()
+            return out
+
+        def _mask_rounded(self, src: QImage, radius_px: int = 16, tw: int = 460, th: int = 688) -> QImage:
+            scaled = src.scaled(
+                tw,
+                th,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            x0 = max(0, (scaled.width() - tw) // 2)
+            y0 = max(0, (scaled.height() - th) // 2)
+            cropped = scaled.copy(x0, y0, tw, th)
+
+            out = QImage(tw, th, QImage.Format.Format_ARGB32_Premultiplied)
+            out.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(out)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            r2 = float(max(0, min(64, radius_px)) * 2)
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(0.0, 0.0, float(tw), float(th)), r2, r2)
+            painter.setClipPath(path)
+            painter.drawImage(0, 0, cropped)
+            painter.end()
+            return out
 
         def requestImage(self, img_id: str, size, requestedSize):  # noqa: N802
+            mode, radius_px, _ = parse_art_provider_request(img_id)
+            req_w = requestedSize.width() if (requestedSize and requestedSize.isValid()) else 0
+            req_h = requestedSize.height() if (requestedSize and requestedSize.isValid()) else 0
+            cache_key = f"{img_id}|{req_w}x{req_h}"
+
+            with self._cache_lock:
+                cached = self._cache.get(cache_key)
+                if cached is not None:
+                    self._cache.move_to_end(cache_key)
+                    return cached
+
             raw = client.fetch_art_bytes(img_id)
             if not raw:
                 return QImage()
             img = QImage.fromData(raw)
             if img.isNull():
                 return QImage()
-            if requestedSize.isValid() and (requestedSize.width() > 0 or requestedSize.height() > 0):
-                from PySide6.QtCore import Qt
 
-                img = img.scaled(requestedSize, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            return img
+            if mode == "circle":
+                dim = max(136, req_w, req_h) if (req_w > 0 or req_h > 0) else 136
+                dim = min(256, dim)
+                out_img = self._mask_circle(img, dim=dim)
+            elif mode == "round":
+                out_img = self._mask_rounded(img, radius_px=radius_px, tw=460, th=688)
+            else:
+                out_img = img
+                if requestedSize and requestedSize.isValid() and (req_w > 0 or req_h > 0):
+                    out_img = img.scaled(
+                        QSize(max(1, req_w), max(1, req_h)),
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+
+            with self._cache_lock:
+                self._cache[cache_key] = out_img
+                self._cache.move_to_end(cache_key)
+                while len(self._cache) > self._max_cache:
+                    self._cache.popitem(last=False)
+            return out_img
 
     class ShellBridge(QObject):
         libraryChanged = Signal()
@@ -123,18 +208,20 @@ def main() -> int:
         telemetryChanged = Signal()
         checksChanged = Signal()
         statusChanged = Signal()
+        alertsChanged = Signal()
         updateStateChanged = Signal()
         guideToggleRequested = Signal()
+        guideStateSyncRequested = Signal(bool, bool)
         inputAction = Signal(str)
 
         _statusFromThread = Signal(str)
         _libraryFromThread = Signal(dict)
         _quickStatusFromThread = Signal(dict)
         _launchStatusFromThread = Signal(dict, list)
-        _telemetryFromThread = Signal(bool, str, bool)
+        _telemetryFromThread = Signal(bool, str, bool, dict)
         _updateStateFromThread = Signal(bool, bool, str, str)
         _padActionFromThread = Signal(str)
-        _guideToggleFromThread = Signal()
+        _guideSyncFromThread = Signal(bool, bool)
 
         def __init__(self) -> None:
             super().__init__()
@@ -145,19 +232,27 @@ def main() -> int:
             self._telemetryFromThread.connect(self._apply_telemetry)
             self._updateStateFromThread.connect(self._apply_update_state)
             self._padActionFromThread.connect(self.inputAction.emit)
-            self._guideToggleFromThread.connect(self.guideToggleRequested.emit)
+            self._guideSyncFromThread.connect(self._emit_guide_sync)
 
             self._raw_items: List[Dict[str, Any]] = []
             self._ui_cfg: Dict[str, Any] = {}
+            self._ui_tokens: Dict[str, Any] = extract_ui_tokens({})
             self._tabs: List[Dict[str, Any]] = [{"id": "recent", "label": "Recent", "count": 0}]
             self._active_tab_index = 0
             self._visible_items: List[Dict[str, Any]] = []
             self._dock_items: List[Dict[str, Any]] = []
+            self._dock_storefronts: List[Dict[str, str]] = []
             self._running_ids: set = set()
+            self._running_tasks: List[Dict[str, Any]] = []
             self._library_loading = True
             self._theme_name = "dark"
             self._guide_side = "right"
             self._guide_width = 380
+
+            # Guide sync tracking (prevents double-toggle / state drift with backend)
+            self._last_guide_seq = -1
+            self._last_guide_sync_ts = 0.0
+            self._guide_open_known = False
 
             # Live quick status & real telemetry
             self._volume = 100
@@ -169,6 +264,17 @@ def main() -> int:
             self._game_mode_enabled = False
             self._fps_hud_enabled = False
             self._performance_pill_text = ""
+            self._perf_metrics: Dict[str, Any] = {
+                "fps": "--",
+                "frameTimeMs": "--",
+                "cpuPct": "--",
+                "cpuTempC": "",
+                "gpuPct": "--",
+                "gpuTempC": "",
+                "ramUsedGb": "--",
+                "ramTotalGb": "",
+                "ramPct": 0,
+            }
             self._gamepad_connected = False
             self._app_running = False
             self._running_title = ""
@@ -182,8 +288,9 @@ def main() -> int:
             self._checks: List[Dict[str, str]] = []
             self._summary: Dict[str, int] = {"PASS": 0, "WARN": 0, "FAIL": 0, "UNSURE": 0}
 
-            # Status / toast
+            # Status / toast + Alerts history
             self._status_message = ""
+            self._alerts: List[Dict[str, str]] = []
             self._toast_timer = QTimer(self)
             self._toast_timer.setSingleShot(True)
             self._toast_timer.timeout.connect(self._clear_toast)
@@ -197,14 +304,14 @@ def main() -> int:
             # SSE stop handle
             self._stop_event = threading.Event()
 
-            # Timers: clock (10s) and quick status/running poll (3.5s)
+            # Timers: clock (10s) and quick status/running/telemetry poll (3.0s)
             self._clock_timer = QTimer(self)
             self._clock_timer.timeout.connect(self._update_clock)
             self._clock_timer.start(10000)
 
             self._poll_timer = QTimer(self)
             self._poll_timer.timeout.connect(self._poll_system_async)
-            self._poll_timer.start(3500)
+            self._poll_timer.start(3000)
 
             self.refreshLibrary()
             if client.configured:
@@ -247,6 +354,10 @@ def main() -> int:
         def dockItems(self) -> List[Dict[str, Any]]:
             return self._dock_items
 
+        @Property("QVariantList", notify=dockChanged)
+        def dockStorefronts(self) -> List[Dict[str, str]]:
+            return self._dock_storefronts
+
         @Property(str, notify=themeChanged)
         def themeName(self) -> str:
             return self._theme_name
@@ -258,6 +369,10 @@ def main() -> int:
         @Property(int, notify=themeChanged)
         def guideWidth(self) -> int:
             return self._guide_width
+
+        @Property("QVariantMap", notify=themeChanged)
+        def uiTokens(self) -> Dict[str, Any]:
+            return self._ui_tokens
 
         @Property(str, notify=clockChanged)
         def clockText(self) -> str:
@@ -303,6 +418,10 @@ def main() -> int:
         def performancePillText(self) -> str:
             return self._performance_pill_text
 
+        @Property("QVariantMap", notify=telemetryChanged)
+        def perfMetrics(self) -> Dict[str, Any]:
+            return self._perf_metrics
+
         @Property(bool, notify=telemetryChanged)
         def gamepadConnected(self) -> bool:
             return self._gamepad_connected
@@ -315,6 +434,10 @@ def main() -> int:
         def runningTitle(self) -> str:
             return self._running_title
 
+        @Property("QVariantList", notify=launchStatusChanged)
+        def runningTasks(self) -> List[Dict[str, Any]]:
+            return self._running_tasks
+
         @Property("QVariantList", notify=checksChanged)
         def checks(self) -> List[Dict[str, str]]:
             return self._checks
@@ -326,6 +449,10 @@ def main() -> int:
         @Property(str, notify=statusChanged)
         def statusMessage(self) -> str:
             return self._status_message
+
+        @Property("QVariantList", notify=alertsChanged)
+        def alerts(self) -> List[Dict[str, str]]:
+            return self._alerts
 
         @Property(bool, notify=updateStateChanged)
         def updateBusy(self) -> bool:
@@ -340,23 +467,49 @@ def main() -> int:
             return self._update_button_label
 
         # ---------------- Internal Helpers ----------------
+        def _record_alert(self, msg: str) -> None:
+            clean = str(msg or "").strip()
+            if not clean:
+                return
+            stamp = datetime.now().strftime("%I:%M %p").lstrip("0")
+            self._alerts.insert(0, {"title": clean, "time": stamp})
+            if len(self._alerts) > 25:
+                self._alerts = self._alerts[:25]
+            self.alertsChanged.emit()
+
         def _set_status(self, msg: str, auto_clear_ms: int = 4500) -> None:
             self._status_message = msg
             self.statusChanged.emit()
-            if msg and auto_clear_ms > 0:
-                self._toast_timer.start(auto_clear_ms)
+            if msg:
+                self._record_alert(msg)
+                if auto_clear_ms > 0:
+                    self._toast_timer.start(auto_clear_ms)
 
         def _clear_toast(self) -> None:
             if not self._update_busy and self._status_message:
                 self._status_message = ""
                 self.statusChanged.emit()
 
+        def _emit_guide_sync(self, is_open: bool, open_settings: bool) -> None:
+            self._guide_open_known = bool(is_open)
+            self.guideStateSyncRequested.emit(bool(is_open), bool(open_settings))
+
         def _update_clock(self) -> None:
             now = datetime.now()
-            use_24h = bool((self._ui_cfg.get("widgets") or {}).get("clock24h", False)) if isinstance(self._ui_cfg.get("widgets"), dict) else False
-            self._clock_text = now.strftime("%H:%M") if use_24h else now.strftime("%-I:%M %p") if sys.platform != "win32" else now.strftime("%I:%M %p")
-            self._date_text = now.strftime("%a %b %-d") if sys.platform != "win32" else now.strftime("%a %b %d")
+            use_24h = bool(self._ui_tokens.get("clock24h", False))
+            self._clock_text = now.strftime("%H:%M") if use_24h else now.strftime("%I:%M %p").lstrip("0")
+            self._date_text = now.strftime("%a, %b %-d") if sys.platform != "win32" else now.strftime("%a, %b %d")
             self.clockChanged.emit()
+
+        def _sync_ui_tokens(self) -> None:
+            self._ui_tokens = extract_ui_tokens(self._ui_cfg)
+            self._theme_name = str(self._ui_tokens["theme"])
+            self._guide_side = str(self._ui_tokens["guideSide"])
+            self._guide_width = int(self._ui_tokens["guideWidth"])
+            self._fps_hud_enabled = bool(self._ui_tokens["perfHudEnabled"])
+            self.themeChanged.emit()
+            self.telemetryChanged.emit()
+            self._update_clock()
 
         def _rebuild_views(self) -> None:
             prev_tab_id = ""
@@ -385,6 +538,7 @@ def main() -> int:
                 enrich_item_for_qml(it, self._ui_cfg, self._running_ids, use_art_provider=client.configured)
                 for it in dock_raw
             ]
+            self._dock_storefronts = build_dock_storefronts(self._ui_cfg)
             self.dockChanged.emit()
 
         def _apply_library_payload(self, data: Dict[str, Any]) -> None:
@@ -394,15 +548,7 @@ def main() -> int:
             ui = data.get("ui")
             if isinstance(ui, dict):
                 self._ui_cfg = ui
-                self._theme_name = normalize_theme(ui.get("theme"))
-                gside = str(ui.get("guideSide") or "right").strip().lower()
-                self._guide_side = "left" if gside == "left" else "right"
-                try:
-                    gw = int(ui.get("guideWidth") or 380)
-                except (TypeError, ValueError):
-                    gw = 380
-                self._guide_width = max(240, min(760, gw))
-                self.themeChanged.emit()
+                self._sync_ui_tokens()
             self._rebuild_views()
             self.libraryChanged.emit()
 
@@ -431,10 +577,12 @@ def main() -> int:
                 self.telemetryChanged.emit()
             self.quickStatusChanged.emit()
 
-        def _apply_telemetry(self, enabled: bool, pill_text: str, pad_connected: bool) -> None:
+        def _apply_telemetry(self, enabled: bool, pill_text: str, pad_connected: bool, metrics: Dict[str, Any]) -> None:
             self._fps_hud_enabled = enabled
             self._performance_pill_text = pill_text
             self._gamepad_connected = pad_connected
+            if metrics:
+                self._perf_metrics = metrics
             self.telemetryChanged.emit()
 
         def _apply_launch_status(self, ls: Dict[str, Any], tasks: List[Dict[str, Any]]) -> None:
@@ -442,9 +590,20 @@ def main() -> int:
             title = str(ls.get("title") or ls.get("focusedTitle") or "")
             if not title and tasks:
                 title = str(tasks[0].get("title") or tasks[0].get("name") or "")
-            new_ids = {str(t.get("id")) for t in tasks if isinstance(t, dict) and t.get("id")}
+            norm_tasks: List[Dict[str, Any]] = []
+            for t in tasks:
+                if not isinstance(t, dict):
+                    continue
+                norm_tasks.append({
+                    "id": str(t.get("id") or ""),
+                    "title": str(t.get("title") or t.get("name") or "Running App"),
+                    "pid": int(t.get("pid") or 0),
+                    "source": str(t.get("source") or "Active"),
+                })
+            new_ids = {t["id"] for t in norm_tasks if t["id"]}
             changed_ids = new_ids != self._running_ids
             self._running_ids = new_ids
+            self._running_tasks = norm_tasks
             self._app_running = running
             self._running_title = title
             self.launchStatusChanged.emit()
@@ -475,26 +634,60 @@ def main() -> int:
                 ist = client.fetch_input_state()
                 pad_ok = int(ist.get("gamepadCount") or 0) > 0 if ist.get("ok") else False
                 pill = ""
-                if hud_on:
-                    perf = client.fetch_performance()
-                    if perf.get("ok"):
-                        fps_v = perf.get("fps")
-                        fps_s = f"{int(round(float(fps_v)))}" if isinstance(fps_v, (int, float)) and fps_v > 0 else "--"
-                        cpu_s = f"{int(round(float(perf.get('cpuPct') or 0)))}%"
-                        gpu_s = f"{int(round(float(perf.get('gpuPct') or 0)))}%"
-                        temp_raw = float(perf.get("gpuTempC") or perf.get("cpuTempC") or 0)
+                metrics: Dict[str, Any] = {}
+                perf = client.fetch_performance()
+                if perf.get("ok"):
+                    fps_v = perf.get("fps")
+                    fps_s = f"{int(round(float(fps_v)))}" if isinstance(fps_v, (int, float)) and fps_v > 0 else "--"
+                    ft_v = perf.get("frameTimeMs")
+                    ft_s = f"{float(ft_v):.1f} ms" if isinstance(ft_v, (int, float)) and ft_v > 0 else "--"
+                    cpu_v = int(round(float(perf.get("cpuPct") or 0)))
+                    gpu_v = int(round(float(perf.get("gpuPct") or 0)))
+                    cpu_t = float(perf.get("cpuTempC") or 0)
+                    gpu_t = float(perf.get("gpuTempC") or 0)
+                    ram_used = float(perf.get("ramUsedGb") or 0)
+                    ram_tot = float(perf.get("ramTotalGb") or 0)
+                    ram_pct = int(round(float(perf.get("ramPct") or (ram_used / ram_tot * 100.0 if ram_tot > 0 else 0))))
+                    metrics = {
+                        "fps": fps_s,
+                        "frameTimeMs": ft_s,
+                        "cpuPct": f"{cpu_v}%",
+                        "cpuTempC": f"{int(round(cpu_t))}°C" if cpu_t > 5 else "",
+                        "gpuPct": f"{gpu_v}%",
+                        "gpuTempC": f"{int(round(gpu_t))}°C" if gpu_t > 5 else "",
+                        "ramUsedGb": f"{ram_used:.1f} GB" if ram_used > 0 else "--",
+                        "ramTotalGb": f"/ {ram_tot:.0f} GB" if ram_tot > 0 else "",
+                        "ramPct": ram_pct,
+                    }
+                    if hud_on:
+                        temp_raw = gpu_t if gpu_t > 5 else cpu_t
                         temp_s = f"   {int(round(temp_raw))}°C" if temp_raw > 5 else ""
-                        pill = f"FPS {fps_s}   CPU {cpu_s}   GPU {gpu_s}{temp_s}"
-                self._telemetryFromThread.emit(hud_on, pill, pad_ok)
+                        pill = f"FPS {fps_s}   CPU {cpu_v}%   GPU {gpu_v}%{temp_s}"
+                self._telemetryFromThread.emit(hud_on, pill, pad_ok, metrics)
 
             threading.Thread(target=_worker, daemon=True, name="native-status-poll").start()
 
         def _start_input_sse(self) -> None:
             def _on_sse(ev_name: str, payload: Dict[str, Any]) -> None:
                 if ev_name == "guide_sync":
-                    self._guideToggleFromThread.emit()
+                    seq = int(payload.get("seq") or payload.get("guideToggleSeq") or -1)
+                    if seq >= 0 and seq == self._last_guide_seq:
+                        return
+                    if seq >= 0:
+                        self._last_guide_seq = seq
+                    self._last_guide_sync_ts = time.monotonic()
+                    is_open = bool(payload.get("open", payload.get("guideOpen", False)))
+                    open_settings = bool(payload.get("openSettings", False))
+                    self._guideSyncFromThread.emit(is_open, open_settings)
                 elif ev_name == "action" and payload.get("pressed", True):
                     act = str(payload.get("action") or "").strip().lower()
+                    if act == "guide":
+                        # Avoid double-toggle when backend already emitted guide_sync for the same Guide press
+                        if (time.monotonic() - self._last_guide_sync_ts) < 0.45:
+                            return
+                        self._last_guide_sync_ts = time.monotonic()
+                        self._guideSyncFromThread.emit(not self._guide_open_known, False)
+                        return
                     if act:
                         self._padActionFromThread.emit(act)
 
@@ -506,6 +699,20 @@ def main() -> int:
             ).start()
 
         # ---------------- Slots ----------------
+        @Slot(bool)
+        def notifyGuideOpen(self, is_open: bool) -> None:
+            """Sync local Quick Guide open/close transitions back to launcher.py so backend state never drifts."""
+            target = bool(is_open)
+            if target == self._guide_open_known:
+                return
+            self._guide_open_known = target
+            if client.configured:
+                threading.Thread(
+                    target=lambda: client.set_guide_layer(target, resume_game=not target),
+                    daemon=True,
+                    name="native-guide-sync",
+                ).start()
+
         @Slot()
         def refreshLibrary(self) -> None:
             def _worker() -> None:
@@ -547,7 +754,7 @@ def main() -> int:
             if not iid:
                 return
             if not client.configured:
-                self._set_status("Backend is not connected yet. Switch back to v0.7.41 or restart BuildSlateOS.")
+                self._set_status("Backend is not connected yet. Switch back to Web Shell or restart BuildSlateOS.")
                 return
             self._set_status("Launching…", 2500)
 
@@ -561,6 +768,66 @@ def main() -> int:
                     self._launchStatusFromThread.emit(ls, tasks)
 
             threading.Thread(target=_worker, daemon=True, name="native-launch-item").start()
+
+        @Slot(str)
+        def toggleFavorite(self, item_id: str) -> None:
+            iid = str(item_id or "").strip()
+            if not iid:
+                return
+            favs = [str(x) for x in (self._ui_cfg.get("favs") or []) if x]
+            if iid in favs:
+                favs = [x for x in favs if x != iid]
+                msg = "Removed from Favorites."
+            else:
+                favs.append(iid)
+                msg = "Added to Favorites."
+            self._ui_cfg["favs"] = favs
+            self._rebuild_views()
+            self._set_status(msg, 2200)
+            if client.configured:
+                threading.Thread(
+                    target=lambda: client.save_ui_patch({"favs": favs}),
+                    daemon=True,
+                    name="native-save-favs",
+                ).start()
+
+        @Slot(str)
+        def activateStorefront(self, store_id: str) -> None:
+            sid = str(store_id or "").strip().lower()
+            if not sid:
+                return
+            tab_map = {
+                "steam": "steam",
+                "gog": "gog",
+                "epic": "epic",
+                "amazon": "non_steam",
+                "luna": "streaming",
+                "psremote": "streaming",
+                "steamlink": "streaming",
+                "xboxgp": "streaming",
+            }
+            target_tab = tab_map.get(sid, sid)
+            for idx, tab in enumerate(self._tabs):
+                if str(tab.get("id") or "").lower() == target_tab:
+                    self.selectTab(idx)
+                    self._set_status(f"Switched to {tab.get('label', target_tab)}", 2200)
+                    return
+            match_terms = {
+                "luna": ("luna",),
+                "psremote": ("chiaki", "ps remote", "playstation"),
+                "steamlink": ("steam link", "steamlink"),
+                "xboxgp": ("xbox", "cloud gaming"),
+                "steam": ("steam",),
+                "gog": ("gog", "heroic"),
+                "epic": ("epic", "heroic"),
+                "amazon": ("amazon",),
+            }.get(sid, (sid,))
+            for it in self._raw_items:
+                t_low = str(it.get("title") or "").lower()
+                if any(term in t_low for term in match_terms) and it.get("id"):
+                    self.launchItem(str(it["id"]))
+                    return
+            self._set_status(f"No {sid.upper()} tab or app configured yet.", 2600)
 
         @Slot()
         def resumeRunningApp(self) -> None:
@@ -581,6 +848,25 @@ def main() -> int:
 
             threading.Thread(target=_worker, daemon=True, name="native-stop-app").start()
 
+        @Slot(str, str, int)
+        def focusTask(self, item_id: str, title: str, pid: int) -> None:
+            threading.Thread(
+                target=lambda: client.focus_running(item_id=item_id, title=title, pid=pid if pid > 0 else None),
+                daemon=True,
+                name="native-focus-task",
+            ).start()
+
+        @Slot(str, str, int)
+        def terminateTask(self, item_id: str, title: str, pid: int) -> None:
+            def _worker() -> None:
+                ok, msg = client.terminate_running(item_id=item_id, title=title, pid=pid if pid > 0 else None)
+                self._statusFromThread.emit(msg or (f"Stopped {title}." if ok else f"Could not stop {title}."))
+                ls = client.fetch_launch_status()
+                tasks = client.fetch_tasks()
+                self._launchStatusFromThread.emit(ls, tasks)
+
+            threading.Thread(target=_worker, daemon=True, name="native-stop-task").start()
+
         @Slot()
         def toggleMute(self) -> None:
             def _worker() -> None:
@@ -590,8 +876,8 @@ def main() -> int:
             threading.Thread(target=_worker, daemon=True, name="native-mute").start()
 
         @Slot(int)
-        def stepVolume(self, delta: int) -> None:
-            target = max(0, min(100, self._volume + int(delta)))
+        def setVolume(self, volume: int) -> None:
+            target = max(0, min(100, int(volume)))
             self._volume = target
             self.quickStatusChanged.emit()
 
@@ -600,7 +886,11 @@ def main() -> int:
                 if ok:
                     self._quickStatusFromThread.emit(st)
 
-            threading.Thread(target=_worker, daemon=True, name="native-volume").start()
+            threading.Thread(target=_worker, daemon=True, name="native-volume-set").start()
+
+        @Slot(int)
+        def stepVolume(self, delta: int) -> None:
+            self.setVolume(self._volume + int(delta))
 
         @Slot()
         def toggleWifi(self) -> None:
@@ -633,23 +923,74 @@ def main() -> int:
             threading.Thread(target=_worker, daemon=True, name="native-gamemode").start()
 
         @Slot()
+        def toggleFpsHud(self) -> None:
+            next_val = not bool(self._fps_hud_enabled)
+            self._fps_hud_enabled = next_val
+            patch = {"performanceHud": {"enabled": next_val}}
+            self._ui_cfg = deep_merge_dict(self._ui_cfg, patch)
+            self._sync_ui_tokens()
+            self._set_status("Performance HUD enabled." if next_val else "Performance HUD hidden.", 2200)
+            if client.configured:
+                threading.Thread(
+                    target=lambda: client.save_ui_patch(patch),
+                    daemon=True,
+                    name="native-toggle-hud",
+                ).start()
+
+        @Slot()
+        def cyclePerfHudPosition(self) -> None:
+            cur = str(self._ui_tokens.get("perfHudPosition") or "top-right")
+            idx = VALID_HUD_POSITIONS.index(cur) if cur in VALID_HUD_POSITIONS else 0
+            nxt = VALID_HUD_POSITIONS[(idx + 1) % len(VALID_HUD_POSITIONS)]
+            patch = {"performanceHud": {"position": nxt}}
+            self._ui_cfg = deep_merge_dict(self._ui_cfg, patch)
+            self._sync_ui_tokens()
+            if client.configured:
+                threading.Thread(
+                    target=lambda: client.save_ui_patch(patch),
+                    daemon=True,
+                    name="native-hud-pos",
+                ).start()
+
+        @Slot()
         def cycleTheme(self) -> None:
             idx = VALID_THEMES.index(self._theme_name) if self._theme_name in VALID_THEMES else 0
             next_theme = VALID_THEMES[(idx + 1) % len(VALID_THEMES)]
-            self._theme_name = next_theme
-            self._ui_cfg["theme"] = next_theme
-            self.themeChanged.emit()
+            self.updateUiSetting("theme", next_theme)
+
+        @Slot(str, "QVariant")
+        def updateUiSetting(self, key: str, value: Any) -> None:
+            """Live-update a single UI setting (supports dotted keys like 'layout.cardGap') and persist to /api/config."""
+            k = str(key or "").strip()
+            if not k:
+                return
+            parts = k.split(".")
+            patch: Dict[str, Any] = {}
+            cur = patch
+            for p in parts[:-1]:
+                cur[p] = {}
+                cur = cur[p]
+            cur[parts[-1]] = value
+            self._ui_cfg = deep_merge_dict(self._ui_cfg, patch)
+            self._sync_ui_tokens()
+            if k in ("layout.cardRadius", "playtimeOnCards", "showHeroMeta"):
+                self._rebuild_views()
             if client.configured:
                 threading.Thread(
-                    target=lambda: client.save_ui_patch({"theme": next_theme}),
+                    target=lambda: client.save_ui_patch(patch),
                     daemon=True,
-                    name="native-save-theme",
+                    name="native-save-setting",
                 ).start()
+
+        @Slot()
+        def clearAlerts(self) -> None:
+            self._alerts = []
+            self.alertsChanged.emit()
 
         @Slot(str)
         def powerAction(self, action: str) -> None:
             act = str(action or "").strip().lower()
-            if act not in ("logout", "reboot", "shutdown", "sleep", "suspend"):
+            if act not in ("logout", "reboot", "shutdown", "sleep", "suspend", "restart"):
                 return
 
             def _worker() -> None:
@@ -716,13 +1057,9 @@ def main() -> int:
                             pass
                     tail = detail.splitlines()[-1] if detail else f"exit code {rc}"
                     if rc == 0:
-                        self._statusFromThread.emit(
-                            f"Test overlay closed immediately ({tail})."
-                        )
+                        self._statusFromThread.emit(f"Test overlay closed immediately ({tail}).")
                     else:
-                        self._statusFromThread.emit(
-                            f"Overlay failed (code {rc}): {tail}"
-                        )
+                        self._statusFromThread.emit(f"Overlay failed (code {rc}): {tail}")
 
                 threading.Thread(target=_watch, daemon=True, name="overlay-watch").start()
             except OSError as exc:
@@ -749,7 +1086,7 @@ def main() -> int:
                     app.exit(0)
                     return
                 except OSError as exc:
-                    self._set_status(f"Could not launch old version (v{LEGACY_BASELINE_VERSION}): {exc}")
+                    self._set_status(f"Could not launch Web Shell (v{LEGACY_BASELINE_VERSION}): {exc}")
                     return
             self._set_status(f"Could not find legacy launcher.py (v{LEGACY_BASELINE_VERSION}).")
 

@@ -1,10 +1,11 @@
 """Pure-Python backend & library client for BuildSlateOS Native Shell.
 
-Connects to the existing v0.7.41 launcher.py HTTP API on loopback (using
+Connects to the existing launcher.py HTTP API on loopback (using
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN / X-BuildSlate-Token) so
 the user's real Steam, GOG, Epic, emulator, streaming, and custom games/apps,
-artwork, dock pins, theme, quick toggles, running tasks, and input stream all
-work right away with zero duplication and zero fake/dummy entries.
+artwork, dock pins, theme, visual/layout settings, quick toggles, running tasks,
+live telemetry, and input stream all work right away with zero duplication and
+zero fake/dummy entries.
 
 Falls back cleanly to reading ~/.config/buildslate-de/config.json if the HTTP
 backend is not running yet.
@@ -15,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -24,6 +26,16 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 VALID_THEMES = ("dark", "midnight", "black", "light")
+VALID_HUD_POSITIONS = (
+    "top-right",
+    "top-left",
+    "top-center",
+    "bottom-right",
+    "bottom-left",
+    "bottom-center",
+)
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 BUILTIN_TOP_TABS: List[Dict[str, str]] = [
     {"id": "recent", "label": "Recent"},
@@ -59,6 +71,92 @@ def normalize_theme(raw: Any) -> str:
     return "dark"
 
 
+def _valid_hex(raw: Any, fallback: str) -> str:
+    s = str(raw or "").strip()
+    if _HEX_COLOR_RE.match(s):
+        return s.lower()
+    return fallback
+
+
+def _clamp_int(raw: Any, lo: int, hi: int, fallback: int) -> int:
+    try:
+        return max(lo, min(hi, int(round(float(raw)))))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _clamp_float(raw: Any, lo: float, hi: float, fallback: float) -> float:
+    try:
+        return max(lo, min(hi, float(raw)))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def extract_ui_tokens(ui_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Extract live visual/layout tokens matching styles.css + js/state.js defaults 1:1."""
+    cfg = ui_cfg if isinstance(ui_cfg, dict) else {}
+    layout = cfg.get("layout") if isinstance(cfg.get("layout"), dict) else {}
+    cards = cfg.get("cards") if isinstance(cfg.get("cards"), dict) else {}
+    bg = cfg.get("background") if isinstance(cfg.get("background"), dict) else {}
+    widgets = cfg.get("widgets") if isinstance(cfg.get("widgets"), dict) else {}
+    phud = cfg.get("performanceHud") if isinstance(cfg.get("performanceHud"), dict) else {}
+
+    theme = normalize_theme(cfg.get("theme"))
+    accent = _valid_hex(cfg.get("accentColor"), "#6ee7ff")
+    accent2 = _valid_hex(cfg.get("highlightColor"), "#a855f7")
+    focus_border_color = _valid_hex(cards.get("focusBorderColor"), accent)
+
+    raw_dim = bg.get("dimmer", 48)
+    try:
+        dim_num = float(raw_dim)
+        bg_dim = dim_num / 100.0 if dim_num > 1.0 else dim_num
+    except (TypeError, ValueError):
+        bg_dim = 0.48
+    bg_dim = max(0.0, min(0.90, bg_dim))
+
+    raw_pos = str(phud.get("position") or "top-right").strip().lower()
+    hud_pos = raw_pos if raw_pos in VALID_HUD_POSITIONS else "top-right"
+
+    gside = str(cfg.get("guideSide") or "right").strip().lower()
+    guide_side = "left" if gside == "left" else "right"
+
+    return {
+        "theme": theme,
+        "accentColor": accent,
+        "highlightColor": accent2,
+        "cardBaseHeight": _clamp_int(layout.get("cardBaseHeight"), 240, 460, 344),
+        "cardGap": _clamp_int(layout.get("cardGap"), 12, 56, 28),
+        "cardRadius": _clamp_int(layout.get("cardRadius"), 0, 32, 16),
+        "focusScale": _clamp_float(cards.get("focusScale"), 1.04, 1.28, 1.15),
+        "focusBorderThickness": _clamp_int(cards.get("focusBorderThickness"), 1, 6, 3),
+        "focusBorderColor": focus_border_color,
+        "focusGlow": _clamp_int(cards.get("focusGlow"), 0, 64, 36),
+        "unfocusedDim": _clamp_float(cards.get("unfocusedDim"), 0.25, 1.0, 0.62),
+        "bgDim": round(bg_dim, 3),
+        "showClock": bool(widgets.get("showClock", True)),
+        "showDate": bool(widgets.get("showDate", True)),
+        "showStatusIcons": bool(widgets.get("showStatusIcons", True)),
+        "clock24h": bool(widgets.get("clock24h", False)),
+        "playtimeOnCards": bool(cfg.get("playtimeOnCards", True)),
+        "showHeroMeta": bool(cfg.get("showHeroMeta", True)),
+        "guideSide": guide_side,
+        "guideWidth": _clamp_int(cfg.get("guideWidth"), 280, 680, 380),
+        "perfHudEnabled": bool(phud.get("enabled", False)),
+        "perfHudPosition": hud_pos,
+        "perfHudLevel": _clamp_int(phud.get("level"), 1, 3, 2),
+    }
+
+
+def deep_merge_dict(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(base)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge_dict(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
 def compute_accent_color(item: Dict[str, Any]) -> str:
     raw = str(item.get("color") or "").strip()
     if raw.startswith("#") and len(raw) in (4, 7):
@@ -91,7 +189,7 @@ def format_playtime(minutes: Any) -> str:
 
 
 def format_card_playtime(minutes: Any) -> str:
-    """Compact playtime label matching screenshot ('11h played', '45m played')."""
+    """Compact playtime label matching Web UI ('11h played', '45m played')."""
     try:
         mins = int(minutes or 0)
     except (TypeError, ValueError):
@@ -277,6 +375,87 @@ def build_dock_items(
     return chosen
 
 
+STOREFRONT_DOCK_ORDER: Tuple[str, ...] = (
+    "steam",
+    "gog",
+    "epic",
+    "amazon",
+    "luna",
+    "psremote",
+    "steamlink",
+    "xboxgp",
+)
+
+STOREFRONT_DOCK_META: Dict[str, Dict[str, str]] = {
+    "steam": {"id": "steam", "icon": "steam", "label": "Steam", "tab": "steam"},
+    "gog": {"id": "gog", "icon": "gog", "label": "GOG", "tab": "gog"},
+    "epic": {"id": "epic", "icon": "epic", "label": "Epic Games", "tab": "epic"},
+    "amazon": {"id": "amazon", "icon": "amazon", "label": "Amazon Games", "tab": "non_steam"},
+    "luna": {"id": "luna", "icon": "luna", "label": "Amazon Luna", "tab": "streaming"},
+    "psremote": {"id": "psremote", "icon": "psremote", "label": "PS Remote Play", "tab": "streaming"},
+    "steamlink": {"id": "steamlink", "icon": "steamlink", "label": "Steam Link", "tab": "streaming"},
+    "xboxgp": {"id": "xboxgp", "icon": "xboxgp", "label": "Xbox Cloud", "tab": "streaming"},
+}
+
+
+def build_dock_storefronts(ui_cfg: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
+    """Return user-enabled dock storefront circles in canonical order."""
+    cfg = ui_cfg if isinstance(ui_cfg, dict) else {}
+    raw = cfg.get("dockStorefronts")
+    if not isinstance(raw, list):
+        return []
+    enabled = {str(x or "").strip().lower() for x in raw if x}
+    out: List[Dict[str, str]] = []
+    for sid in STOREFRONT_DOCK_ORDER:
+        if sid in enabled and sid in STOREFRONT_DOCK_META:
+            out.append(dict(STOREFRONT_DOCK_META[sid]))
+    return out
+
+
+def parse_art_provider_request(provider_id: str) -> Tuple[str, int, str]:
+    """Parse ArtImageProvider IDs into (mode, radius_px, inner_id).
+
+    Supported forms:
+      - 'circle/<inner>' -> ('circle', 0, '<inner>')
+      - 'round/<radius>/<inner>' -> ('round', radius, '<inner>')
+      - '<inner>' -> ('raw', 0, '<inner>')
+    """
+    raw = str(provider_id or "").lstrip("/")
+    if raw.startswith("circle/"):
+        return "circle", 0, raw[7:]
+    if raw.startswith("round/"):
+        parts = raw.split("/", 2)
+        if len(parts) == 3:
+            r = _clamp_int(parts[1], 0, 64, 16)
+            return "round", r, parts[2]
+    return "raw", 0, raw
+
+
+def _provider_inner_for_raw(raw_art: Any, use_provider: bool = True) -> str:
+    s = str(raw_art or "").strip()
+    if not s:
+        return ""
+    if s.startswith("image://art/"):
+        _, _, inner = parse_art_provider_request(s[len("image://art/"):])
+        return inner
+    if s.startswith(("https://", "http://")):
+        return ""
+    if s.startswith("file://"):
+        local_path = urllib.parse.unquote(s[7:])
+        if local_path and Path(local_path).is_file():
+            return "local/" + urllib.parse.quote(local_path.lstrip("/"), safe="/:-_.")
+        return ""
+    if s.startswith("/"):
+        if use_provider and s.startswith(("/art/", "/api/local-file")):
+            return urllib.parse.quote(s.lstrip("/"), safe="/?=&%:-_.")
+        if Path(s).is_file():
+            return "local/" + urllib.parse.quote(s.lstrip("/"), safe="/:-_.")
+        return ""
+    if use_provider:
+        return urllib.parse.quote(s.lstrip("/"), safe="/?=&%:-_.")
+    return ""
+
+
 def resolve_art_url(raw_art: Any, use_provider: bool = True) -> str:
     s = str(raw_art or "").strip()
     if not s:
@@ -293,10 +472,27 @@ def resolve_art_url(raw_art: Any, use_provider: bool = True) -> str:
         if Path(s).is_file():
             return "file://" + s
         return ""
-    # Relative path from lib.public(), e.g. "art/<id>/grid?v=123"
     if use_provider:
         return "image://art/" + urllib.parse.quote(s.lstrip("/"), safe="/?=&%:-_.")
     return ""
+
+
+def resolve_masked_art_url(
+    raw_art: Any,
+    mode: str = "raw",
+    radius: int = 16,
+    use_provider: bool = True,
+) -> str:
+    """Return an image://art/<mask>/... URL so QtQuick renders exact rounded/circular art."""
+    inner = _provider_inner_for_raw(raw_art, use_provider=use_provider)
+    if inner:
+        if mode == "circle":
+            return f"image://art/circle/{inner}"
+        if mode == "round":
+            r = _clamp_int(radius, 0, 64, 16)
+            return f"image://art/round/{r}/{inner}"
+        return f"image://art/{inner}"
+    return resolve_art_url(raw_art, use_provider=use_provider)
 
 
 def enrich_item_for_qml(
@@ -306,13 +502,18 @@ def enrich_item_for_qml(
     use_art_provider: bool = True,
 ) -> Dict[str, Any]:
     cfg = ui_cfg if isinstance(ui_cfg, dict) else {}
+    tokens = extract_ui_tokens(cfg)
+    card_radius = int(tokens["cardRadius"])
     favs = {str(x) for x in (cfg.get("favs") or []) if x}
     iid = str(item.get("id") or "")
     title = str(item.get("title") or iid or "Untitled")
     itype = _type_lower(item)
     src = str(item.get("source") or ("App" if itype == "app" else "Game"))
     playtime_str = format_playtime(item.get("playtimeMinutes"))
-    grid_url = resolve_art_url(item.get("grid") or item.get("gridFallback"), use_art_provider)
+    raw_grid = item.get("grid") or item.get("gridFallback")
+    grid_url = resolve_art_url(raw_grid, use_art_provider)
+    grid_rounded_url = resolve_masked_art_url(raw_grid, mode="round", radius=card_radius, use_provider=use_art_provider)
+    dock_circle_url = resolve_masked_art_url(raw_grid, mode="circle", use_provider=use_art_provider)
     hero_url = resolve_art_url(item.get("hero"), use_art_provider) or grid_url
     logo_url = resolve_art_url(item.get("logo"), use_art_provider)
     desc = str(item.get("description") or "").strip()
@@ -331,6 +532,8 @@ def enrich_item_for_qml(
         "playtimeMinutes": int(item.get("playtimeMinutes") or 0),
         "description": desc,
         "gridUrl": grid_url,
+        "gridRoundedUrl": grid_rounded_url,
+        "dockCircleUrl": dock_circle_url,
         "heroUrl": hero_url,
         "logoUrl": logo_url,
         "hasArt": bool(grid_url),
@@ -426,7 +629,7 @@ def _discover_runtime_backend() -> Tuple[str, str]:
 
 
 class BackendClient:
-    """Thin loopback HTTP client for launcher.py's existing v0.7.41 API."""
+    """Thin loopback HTTP client for launcher.py's API."""
 
     def __init__(
         self,
@@ -513,6 +716,17 @@ class BackendClient:
         ok, _, data = self._request_json("GET", "/api/input/state", timeout=2.5)
         return data if ok else {"ok": False, "gamepadCount": 0}
 
+    def set_guide_layer(self, open_flag: bool, resume_game: bool = True) -> bool:
+        if not self.configured:
+            return False
+        ok, _, _ = self._request_json(
+            "POST",
+            "/api/system/guide-layer",
+            {"open": bool(open_flag), "resumeGame": bool(resume_game)},
+            timeout=3.0,
+        )
+        return ok
+
     def launch_item(self, item_id: str) -> Tuple[bool, str]:
         iid = str(item_id or "").strip()
         if not iid:
@@ -546,8 +760,8 @@ class BackendClient:
             body["id"] = item_id
         if title:
             body["title"] = title
-        if pid is not None:
-            body["pid"] = pid
+        if pid is not None and int(pid or 0) > 0:
+            body["pid"] = int(pid)
         ok, _, data = self._request_json("POST", "/api/system/focus", body, timeout=5.0)
         return bool(ok and data.get("ok", False))
 
@@ -557,8 +771,8 @@ class BackendClient:
             body["id"] = item_id
         if title:
             body["title"] = title
-        if pid is not None:
-            body["pid"] = pid
+        if pid is not None and int(pid or 0) > 0:
+            body["pid"] = int(pid)
         ok, _, data = self._request_json("POST", "/api/system/terminate", body, timeout=6.0)
         return bool(ok and data.get("ok", ok)), str(data.get("message") or data.get("error") or "")
 
@@ -577,16 +791,35 @@ class BackendClient:
         ok, _, cfg_resp = self._request_json("GET", "/api/config", timeout=4.0)
         if not ok:
             return False
-        ui = dict(cfg_resp.get("ui") or {}) if isinstance(cfg_resp.get("ui"), dict) else {}
-        ui.update(patch)
-        ok_post, _, _ = self._request_json("POST", "/api/config", {"ui": ui}, timeout=5.0)
+        existing_ui = dict(cfg_resp.get("ui") or {}) if isinstance(cfg_resp.get("ui"), dict) else {}
+        merged_ui = deep_merge_dict(existing_ui, patch)
+        ok_post, _, _ = self._request_json("POST", "/api/config", {"ui": merged_ui}, timeout=5.0)
         return ok_post
 
     def fetch_art_bytes(self, provider_id: str) -> bytes:
-        """Fetch /art/* or /api/local-file bytes strictly from our loopback backend."""
+        """Fetch /art/*, /api/local-file, or approved local image file bytes."""
+        _, _, inner = parse_art_provider_request(provider_id)
+        clean = urllib.parse.unquote(str(inner or "")).lstrip("/")
+        if clean.startswith("local/"):
+            rel = clean[6:]
+            target = Path("/" + rel).resolve()
+            allowed_roots = (
+                Path.home().resolve(),
+                Path("/opt/buildslate-de").resolve(),
+                Path("/usr/share/icons").resolve(),
+                Path("/usr/share/pixmaps").resolve(),
+                Path("/var/lib/flatpak").resolve(),
+            )
+            if target.is_file() and any(
+                target == root or root in target.parents for root in allowed_roots
+            ):
+                try:
+                    return target.read_bytes()[: 12 * 1024 * 1024]
+                except OSError:
+                    return b""
+            return b""
         if not self.configured:
             return b""
-        clean = urllib.parse.unquote(str(provider_id or "")).lstrip("/")
         if not clean.startswith(("art/", "api/local-file")):
             return b""
         url = f"{self.backend_url}/{clean}"
@@ -612,15 +845,15 @@ class BackendClient:
         if not self.configured:
             return
         url = f"{self.backend_url}/api/input/stream?role=launcher"
-        backoff = 1.0
+        backoff = 0.25
         while not stop_event.is_set():
             try:
                 req = urllib.request.Request(
                     url,
                     headers=self._headers({"Accept": "text/event-stream"}),
                 )
-                with urllib.request.urlopen(req, timeout=30.0) as resp:
-                    backoff = 1.0
+                with urllib.request.urlopen(req, timeout=90.0) as resp:
+                    backoff = 0.25
                     cur_event = "message"
                     data_lines: List[str] = []
                     for raw_line in resp:
@@ -649,4 +882,4 @@ class BackendClient:
                 if stop_event.is_set():
                     return
                 stop_event.wait(backoff)
-                backoff = min(backoff * 2.0, 8.0)
+                backoff = min(backoff * 2.0, 2.0)

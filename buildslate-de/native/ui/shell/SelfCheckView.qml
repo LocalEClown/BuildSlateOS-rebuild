@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import "../tokens"
+import tokens 1.0
 
 // Read-only ProDesk environment self-check view (Phase N0-B).
 // Displays real PASS / WARN / FAIL / UNSURE probe results without faking any status.
@@ -15,6 +15,7 @@ Item {
     signal refreshRequested()
     signal testOverlayRequested()
     signal focusTopBarRequested()
+    signal closeRequested()
 
     // Explicit controller focus handlers
     function handleLeft() {
@@ -139,6 +140,29 @@ Item {
                         root.focusedIndex = 1
                         root.testOverlayRequested()
                     }
+                }
+            }
+
+            Rectangle {
+                implicitWidth: 112
+                implicitHeight: 46
+                radius: Theme.cardRadius
+                color: Theme.glass
+                border.width: 1
+                border.color: Theme.glassBorder
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "Close (B)"
+                    color: Theme.fg
+                    font.family: Theme.fontMain
+                    font.pixelSize: Theme.hudTopbarFontSize
+                    font.weight: Theme.fontWeight
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.closeRequested()
                 }
             }
         }

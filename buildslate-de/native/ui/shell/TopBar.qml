@@ -1,256 +1,338 @@
 import QtQuick
 import QtQuick.Layouts
-import "../tokens"
+import tokens 1.0
 
-// Top Bar matching screenshot v0.5.8__2__: auto-reveals when focused/hovered,
-// clean rounded tab pills (no LB/RB boxes), crisp clock + date, controller & audio icons,
-// Settings gear button, and Power button.
+// Exact 1:1 port of #top, #filters, .chip, #top-right, #clock-widget, #status-icons, #settings-btn, #power-btn
 Item {
     id: root
-    implicitHeight: 74
-
     property var tabs: []
     property int activeTabIndex: 0
-    property int focusTabIndex: 0
     property bool focusActive: false
-    property bool revealed: false
+    property int focusedIndex: 0 // 0..tabs.length-1 = tabs, tabs.length = Settings, tabs.length+1 = Power
     property string clockText: ""
     property string dateText: ""
     property bool gamepadConnected: false
-    property bool muted: false
-    property bool guideOpen: false
+    property bool wifiEnabled: false
+    property bool bluetoothEnabled: false
+    property real uiScale: 1.0
 
-    // Focus slots: 0..tabs.length-1 = tab chips, tabs.length = Settings gear, tabs.length+1 = Power
-    readonly property int maxFocusIndex: tabs.length + 1
+    signal tabActivated(int index)
+    signal settingsClicked()
+    signal powerClicked()
 
-    signal tabSelected(int idx)
-    signal audioClicked()
-    signal settingsRequested()
-    signal powerRequested()
+    readonly property real sidePad: Math.max(44, Math.min(86, Math.round(root.width * 0.045)))
+    readonly property int topPad: Math.round(36 * uiScale)
+    readonly property int bottomPad: Math.round(10 * uiScale)
+    readonly property int chipHeight: Math.round(48 * uiScale)
+    readonly property int statusSize: Math.round(44 * uiScale)
+    readonly property int actionBtnSize: Math.round(46 * uiScale)
 
-    opacity: (revealed || focusActive || hoverArea.containsMouse) ? 1.0 : 0.0
-    y: (revealed || focusActive || hoverArea.containsMouse) ? 0 : -14
-    Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-    Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    implicitHeight: topPad + chipHeight + Math.round(16 * uiScale) + bottomPad
 
-    // Invisible top-edge mouse hover target so moving mouse to top reveals the bar
-    MouseArea {
-        id: hoverArea
-        anchors.fill: parent
-        hoverEnabled: true
-        acceptedButtons: Qt.NoButton
+    onFocusedIndexChanged: {
+        if (focusActive && focusedIndex >= 0 && focusedIndex < tabs.length) {
+            tabList.positionViewAtIndex(focusedIndex, ListView.Contain)
+        }
+    }
+
+    onActiveTabIndexChanged: {
+        if (activeTabIndex >= 0 && activeTabIndex < tabs.length) {
+            tabList.positionViewAtIndex(activeTabIndex, ListView.Contain)
+        }
     }
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: Theme.marginLeft
-        anchors.rightMargin: Theme.marginLeft
-        anchors.topMargin: 12
-        spacing: 12
+        anchors.topMargin: root.topPad
+        anchors.bottomMargin: root.bottomPad
+        anchors.leftMargin: root.sidePad
+        anchors.rightMargin: root.sidePad
+        spacing: Math.round(16 * root.uiScale)
 
-        // Clean pill tabs matching #filters / .chip
-        ListView {
-            id: tabList
+        // Left: #filters scrollable pill row (padding: 8px 6px, gap: 12px)
+        Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 46
-            orientation: ListView.Horizontal
-            spacing: 8
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            model: root.tabs
+            Layout.preferredHeight: root.chipHeight + Math.round(16 * root.uiScale)
+            clip: false
 
-            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+            ListView {
+                id: tabList
+                anchors.fill: parent
+                anchors.topMargin: Math.round(8 * root.uiScale)
+                anchors.bottomMargin: Math.round(8 * root.uiScale)
+                anchors.leftMargin: Math.round(6 * root.uiScale)
+                anchors.rightMargin: Math.round(6 * root.uiScale)
+                orientation: ListView.Horizontal
+                spacing: Math.round(12 * root.uiScale)
+                model: root.tabs
+                interactive: true
+                boundsBehavior: Flickable.StopAtBounds
+                clip: false
 
-            delegate: Item {
-                required property var modelData
-                required property int index
-                readonly property bool isActive: index === root.activeTabIndex
-                readonly property bool isKeyFocus: root.focusActive && index === root.focusTabIndex
+                delegate: Item {
+                    id: chipRoot
+                    required property var modelData
+                    required property int index
 
-                implicitWidth: Math.max(82, chipLabel.implicitWidth + 32)
-                height: 44
+                    readonly property bool isActive: index === root.activeTabIndex
+                    readonly property bool isFocused: root.focusActive && index === root.focusedIndex
 
-                // Soft purple-cyan outer aura when keyboard/controller focused (matches screenshot Steam chip)
-                Rectangle {
-                    visible: isKeyFocus
-                    anchors.centerIn: pillBody
-                    width: pillBody.width + 10
-                    height: pillBody.height + 10
-                    radius: 23
-                    color: "transparent"
-                    border.width: 3
-                    border.color: Qt.rgba(Theme.accent2.r, Theme.accent2.g, Theme.accent2.b, 0.72)
-                }
+                    // CRITICAL: Explicit width required by QtQuick horizontal ListView!
+                    width: Math.round(chipLabel.implicitWidth + 44 * root.uiScale)
+                    height: root.chipHeight
+                    z: isFocused ? 5 : (isActive ? 2 : 1)
 
-                Rectangle {
-                    id: pillBody
-                    anchors.centerIn: parent
-                    width: parent.implicitWidth
-                    height: 36
-                    radius: 18
-                    color: isActive ? Theme.accent : Qt.rgba(16 / 255, 22 / 255, 36 / 255, 0.72)
-                    border.width: isKeyFocus ? 2 : (isActive ? 0 : 1)
-                    border.color: isKeyFocus ? "#ffffff" : Theme.glassBorder
+                    // Soft purple glow halo for .chip.keyfocus (0 0 0 3px #080d1a, 0 0 0 6px #9682fa, 0 0 22px rgba(168,85,247,0.48))
+                    Rectangle {
+                        visible: chipRoot.isFocused
+                        anchors.fill: parent
+                        anchors.margins: -Math.round(11 * root.uiScale)
+                        radius: height / 2
+                        color: Theme.withAlpha(Theme.accent2, 0.22)
+                    }
+                    Rectangle {
+                        visible: chipRoot.isFocused
+                        anchors.fill: parent
+                        anchors.margins: -Math.round(6 * root.uiScale)
+                        radius: height / 2
+                        color: Theme.focusKeyRing
+                    }
+                    Rectangle {
+                        visible: chipRoot.isFocused
+                        anchors.fill: parent
+                        anchors.margins: -Math.round(3 * root.uiScale)
+                        radius: height / 2
+                        color: Theme.focusGapRing
+                    }
 
-                    Behavior on color { ColorAnimation { duration: 150 } }
+                    // Active cyan-purple soft drop shadow (0 4px 18px rgba(168,85,247,0.38))
+                    Rectangle {
+                        visible: chipRoot.isActive && !chipRoot.isFocused
+                        anchors.fill: parent
+                        anchors.topMargin: Math.round(3 * root.uiScale)
+                        anchors.bottomMargin: -Math.round(4 * root.uiScale)
+                        anchors.leftMargin: -Math.round(3 * root.uiScale)
+                        anchors.rightMargin: -Math.round(3 * root.uiScale)
+                        radius: height / 2
+                        color: Theme.withAlpha(Theme.accent2, 0.24)
+                    }
 
-                    Text {
-                        id: chipLabel
-                        anchors.centerIn: parent
-                        text: modelData.label || ""
-                        color: isActive ? "#090c12" : (isKeyFocus ? Theme.fg : Theme.fg2)
-                        font.family: Theme.fontMain
-                        font.pixelSize: 14
-                        font.weight: isActive ? Font.Bold : Theme.fontWeight
+                    // Pill body
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: height / 2
+                        color: chipRoot.isActive ? Theme.chipGradMid : Theme.chipBg
+                        border.width: chipRoot.isActive ? 0 : 1
+                        border.color: Theme.chipBorder
+
+                        // Exact 125deg cyan -> indigo -> purple gradient when active
+                        gradient: chipRoot.isActive ? activeChipGrad : null
+
+                        Gradient {
+                            id: activeChipGrad
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: Theme.chipGradStart }
+                            GradientStop { position: 0.52; color: Theme.chipGradMid }
+                            GradientStop { position: 1.0; color: Theme.chipGradEnd }
+                        }
+
+                        Text {
+                            id: chipLabel
+                            anchors.centerIn: parent
+                            text: String(chipRoot.modelData.label || "")
+                            color: chipRoot.isActive ? Theme.accentText : Theme.chipText
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(16 * root.uiScale)
+                            font.weight: chipRoot.isActive ? Font.Bold : Font.DemiBold
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.tabActivated(chipRoot.index)
+                        }
                     }
                 }
-
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: root.tabSelected(index)
-                }
             }
         }
 
-        // Bold Clock + Date matching #clock-widget
+        // Right: #top-right (gap: 14px) -> #clock-widget, #status-icons, #settings-btn, #power-btn
         Row {
-            spacing: 9
-            Layout.leftMargin: 8
-            Layout.rightMargin: 6
+            Layout.alignment: Qt.AlignVCenter
+            spacing: Math.round(14 * root.uiScale)
 
-            Text {
+            // #clock-widget (align-items: baseline, gap: 12px, padding: 4px 6px)
+            Row {
+                visible: Theme.showClock || Theme.showDate
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.clockText
-                color: Theme.fg
-                font.family: Theme.fontMain
-                font.pixelSize: Theme.hudClockFontSize
-                font.weight: Font.Bold
-            }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.dateText
-                color: Theme.fg2
-                font.family: Theme.fontMain
-                font.pixelSize: 14
-                font.weight: Font.Medium
-            }
-        }
+                spacing: Math.round(12 * root.uiScale)
+                leftPadding: Math.round(6 * root.uiScale)
+                rightPadding: Math.round(6 * root.uiScale)
 
-        // Compact status icons matching screenshot (#status-icons)
-        Row {
-            spacing: 7
+                Text {
+                    id: timeLbl
+                    visible: Theme.showClock
+                    text: root.clockText
+                    color: Theme.fg
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(22 * root.uiScale)
+                    font.weight: Font.Bold
+                    font.letterSpacing: 0.44
+                }
 
-            // Gamepad connection status square
-            Rectangle {
-                width: 34
-                height: 34
-                radius: 10
-                color: root.gamepadConnected
-                       ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14)
-                       : Theme.glass
-                border.width: 1
-                border.color: root.gamepadConnected
-                              ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
-                              : Theme.glassBorder
-
-                VectorIcon {
-                    anchors.centerIn: parent
-                    width: 18
-                    height: 18
-                    name: "gamepad"
-                    strokeColor: root.gamepadConnected ? Theme.accent : Theme.fg2
-                    lineWidth: 1.9
+                Text {
+                    visible: Theme.showDate
+                    anchors.baseline: timeLbl.baseline
+                    text: root.dateText
+                    color: Theme.dateTextColor
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(16 * root.uiScale)
+                    font.weight: Font.Medium
                 }
             }
 
-            // Volume / Mute square
-            Rectangle {
-                width: 34
-                height: 34
-                radius: 10
-                color: root.muted
-                       ? Qt.rgba(Theme.statusWarn.r, Theme.statusWarn.g, Theme.statusWarn.b, 0.14)
-                       : Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14)
-                border.width: 1
-                border.color: root.muted
-                              ? Qt.rgba(Theme.statusWarn.r, Theme.statusWarn.g, Theme.statusWarn.b, 0.4)
-                              : Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
+            // #status-icons (gap: 10px, each .st-icon 44x44 radius 12)
+            Row {
+                visible: Theme.showStatusIcons
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Math.round(10 * root.uiScale)
 
-                VectorIcon {
-                    anchors.centerIn: parent
-                    width: 17
-                    height: 17
-                    name: root.muted ? "mute" : "volume"
-                    strokeColor: root.muted ? Theme.statusWarn : Theme.accent
-                    lineWidth: 1.9
+                Repeater {
+                    model: [
+                        { icon: "controller", active: root.gamepadConnected },
+                        { icon: "wifi", active: root.wifiEnabled },
+                        { icon: "bluetooth", active: root.bluetoothEnabled }
+                    ]
+                    delegate: Rectangle {
+                        required property var modelData
+                        width: root.statusSize
+                        height: root.statusSize
+                        radius: Math.round(12 * root.uiScale)
+                        color: modelData.active ? Theme.statusActiveBg : Theme.statusBtnBg
+                        border.width: 1
+                        border.color: modelData.active ? Theme.statusActiveBorder : Theme.chipBorder
+
+                        VectorIcon {
+                            anchors.centerIn: parent
+                            width: Math.round(20 * root.uiScale)
+                            height: Math.round(20 * root.uiScale)
+                            iconName: modelData.icon
+                            color: modelData.active ? Theme.accent : Theme.fg2
+                        }
+                    }
                 }
+            }
 
-                MouseArea {
+            // #settings-btn (46x46 radius 12, full keyfocus ring + glow)
+            Item {
+                id: settingsBtnWrap
+                anchors.verticalCenter: parent.verticalCenter
+                width: root.actionBtnSize
+                height: root.actionBtnSize
+                readonly property bool isFocused: root.focusActive && root.focusedIndex === root.tabs.length
+
+                Rectangle {
+                    visible: settingsBtnWrap.isFocused
                     anchors.fill: parent
-                    onClicked: root.audioClicked()
+                    anchors.margins: -Math.round(11 * root.uiScale)
+                    radius: Math.round(22 * root.uiScale)
+                    color: Theme.withAlpha(Theme.accent2, 0.22)
+                }
+                Rectangle {
+                    visible: settingsBtnWrap.isFocused
+                    anchors.fill: parent
+                    anchors.margins: -Math.round(6 * root.uiScale)
+                    radius: Math.round(17 * root.uiScale)
+                    color: Theme.focusKeyRing
+                }
+                Rectangle {
+                    visible: settingsBtnWrap.isFocused
+                    anchors.fill: parent
+                    anchors.margins: -Math.round(3 * root.uiScale)
+                    radius: Math.round(14 * root.uiScale)
+                    color: Theme.focusGapRing
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Math.round(12 * root.uiScale)
+                    color: Theme.topBtnBg
+                    border.width: 1
+                    border.color: settingsHover.containsMouse ? Theme.accent : Theme.chipBorder
+
+                    VectorIcon {
+                        anchors.centerIn: parent
+                        width: Math.round(20 * root.uiScale)
+                        height: Math.round(20 * root.uiScale)
+                        iconName: "settings"
+                        color: Theme.fg
+                    }
+
+                    MouseArea {
+                        id: settingsHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.settingsClicked()
+                    }
                 }
             }
-        }
 
-        // Settings gear icon button matching #settings-btn
-        Rectangle {
-            width: 38
-            height: 38
-            radius: 11
-            color: root.guideOpen
-                   ? Theme.accent
-                   : Qt.rgba(16 / 255, 22 / 255, 36 / 255, 0.72)
-            border.width: (root.focusActive && root.focusTabIndex === root.tabs.length) ? Theme.focusBorderWidth : (root.guideOpen ? 0 : 1)
-            border.color: (root.focusActive && root.focusTabIndex === root.tabs.length) ? Theme.focusBorderColor : Theme.glassBorder
+            // #power-btn (46x46 radius 12, full keyfocus ring + red hover)
+            Item {
+                id: powerBtnWrap
+                anchors.verticalCenter: parent.verticalCenter
+                width: root.actionBtnSize
+                height: root.actionBtnSize
+                readonly property bool isFocused: root.focusActive && root.focusedIndex === root.tabs.length + 1
 
-            VectorIcon {
-                anchors.centerIn: parent
-                width: 18
-                height: 18
-                name: "gear"
-                strokeColor: root.guideOpen ? "#090c12" : Theme.fg
-                lineWidth: 1.9
+                Rectangle {
+                    visible: powerBtnWrap.isFocused
+                    anchors.fill: parent
+                    anchors.margins: -Math.round(11 * root.uiScale)
+                    radius: Math.round(22 * root.uiScale)
+                    color: Theme.withAlpha(Theme.accent2, 0.22)
+                }
+                Rectangle {
+                    visible: powerBtnWrap.isFocused
+                    anchors.fill: parent
+                    anchors.margins: -Math.round(6 * root.uiScale)
+                    radius: Math.round(17 * root.uiScale)
+                    color: Theme.focusKeyRing
+                }
+                Rectangle {
+                    visible: powerBtnWrap.isFocused
+                    anchors.fill: parent
+                    anchors.margins: -Math.round(3 * root.uiScale)
+                    radius: Math.round(14 * root.uiScale)
+                    color: Theme.focusGapRing
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Math.round(12 * root.uiScale)
+                    color: Theme.topBtnBg
+                    border.width: 1
+                    border.color: powerHover.containsMouse ? Theme.danger : Theme.chipBorder
+
+                    VectorIcon {
+                        anchors.centerIn: parent
+                        width: Math.round(20 * root.uiScale)
+                        height: Math.round(20 * root.uiScale)
+                        iconName: "power"
+                        color: powerHover.containsMouse ? "#fecaca" : Theme.fg
+                    }
+
+                    MouseArea {
+                        id: powerHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.powerClicked()
+                    }
+                }
             }
-
-            MouseArea {
-                anchors.fill: parent
-                onClicked: root.settingsRequested()
-            }
-        }
-
-        // Power icon button matching #power-btn
-        Rectangle {
-            width: 38
-            height: 38
-            radius: 11
-            color: Qt.rgba(16 / 255, 22 / 255, 36 / 255, 0.72)
-            border.width: (root.focusActive && root.focusTabIndex === root.tabs.length + 1) ? Theme.focusBorderWidth : 1
-            border.color: (root.focusActive && root.focusTabIndex === root.tabs.length + 1) ? Theme.focusBorderColor : Theme.glassBorder
-
-            VectorIcon {
-                anchors.centerIn: parent
-                width: 17
-                height: 17
-                name: "power"
-                strokeColor: Theme.fg
-                lineWidth: 2.0
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                onClicked: root.powerRequested()
-            }
-        }
-    }
-
-    onFocusTabIndexChanged: {
-        if (focusTabIndex >= 0 && focusTabIndex < tabList.count) {
-            tabList.currentIndex = focusTabIndex
-        }
-    }
-    onActiveTabIndexChanged: {
-        if (activeTabIndex >= 0 && activeTabIndex < tabList.count) {
-            tabList.currentIndex = activeTabIndex
         }
     }
 }

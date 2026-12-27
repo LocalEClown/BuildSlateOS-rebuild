@@ -57,12 +57,12 @@ class TestTokenParityWithV0741(unittest.TestCase):
             "marginTop: 92",
             "marginLeft: 64",
             "rowSpacing: 34",
-            "cardGap: 20",
-            "cardRadius: 14",
-            "cardHeight: 248",
-            "focusScale: 1.09",
+            "cardGap: 28",
+            "cardRadius: 16",
+            "cardHeight: 344",
+            "focusScale: 1.15",
             "focusBorderWidth: 3",
-            "focusGlow: 28",
+            "focusGlow: 36",
             "unfocusedDim: 0.62",
             "glassBlur: 0",
             "hudTopbarFontSize: 15",
@@ -78,17 +78,17 @@ class TestTokenParityWithV0741(unittest.TestCase):
             with self.subTest(token_expr=token_expr):
                 self.assertIn(token_expr, self.theme_qml)
 
-        # Cross-check HUD defaults against v0.7.41 js/state.js
+        # Cross-check HUD defaults against styles.css & js/state.js
         for css_check in (
             "--margin-top: 92px",
             "--margin-left: 64px",
             "--row-spacing: 34px",
-            "--card-gap: 20px",
-            "--card-radius: 14px",
-            "--card-h: 248px",
-            "--focus-scale: 1.09",
+            "--card-gap: 28px",
+            "--card-radius: 16px",
+            "--card-h: 344px",
+            "--focus-scale: 1.15",
             "--focus-border-w: 3px",
-            "--focus-glow: 28px",
+            "--focus-glow: 36px",
             "--unfocused-dim: 0.62",
             "--glass-blur: 0px",
         ):
@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.9.6")
+        self.assertEqual(VERSION, "0.9.8")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 
@@ -256,16 +256,16 @@ class TestV082OutOfTheBoxNative(unittest.TestCase):
     def test_update_checker_logic(self) -> None:
         from services.updater import check_for_updates
 
-        newer = check_for_updates("0.9.6", fetch_fn=lambda repo, cur: ("0.9.7", ""))
+        newer = check_for_updates("0.9.8", fetch_fn=lambda repo, cur: ("0.9.9", ""))
         self.assertTrue(newer.ok)
         self.assertTrue(newer.update_available)
-        self.assertEqual(newer.latest_version, "0.9.7")
+        self.assertEqual(newer.latest_version, "0.9.9")
 
-        same = check_for_updates("0.9.6", fetch_fn=lambda repo, cur: ("0.9.6", ""))
+        same = check_for_updates("0.9.8", fetch_fn=lambda repo, cur: ("0.9.8", ""))
         self.assertTrue(same.ok)
         self.assertFalse(same.update_available)
 
-        err = check_for_updates("0.9.6", fetch_fn=lambda repo, cur: ("", "offline"))
+        err = check_for_updates("0.9.8", fetch_fn=lambda repo, cur: ("", "offline"))
         self.assertFalse(err.ok)
         self.assertFalse(err.update_available)
         self.assertIn("offline", err.message)
@@ -372,6 +372,7 @@ class TestV087NativeLibraryClient(unittest.TestCase):
     def test_tabs_filtering_dock_and_enrichment(self) -> None:
         from services.library_client import (
             build_dock_items,
+            build_dock_storefronts,
             build_tabs,
             enrich_item_for_qml,
             filter_items_for_tab,
@@ -409,8 +410,12 @@ class TestV087NativeLibraryClient(unittest.TestCase):
         ui_cfg = {
             "favs": ["gog:123"],
             "dockPinnedIds": ["steam:440", "app:firefox"],
+            "dockStorefronts": ["steamlink", "steam", "luna", "gog", "invalid_store"],
             "recentLaunchedIds": ["gog:123", "steam:440"],
         }
+
+        stores = build_dock_storefronts(ui_cfg)
+        self.assertEqual([s["id"] for s in stores], ["steam", "gog", "luna", "steamlink"])
 
         tabs = build_tabs(items, ui_cfg)
         tab_ids = [t["id"] for t in tabs]
@@ -517,6 +522,113 @@ class TestV087NativeLibraryClient(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class TestV098VisualParityAndReliability(unittest.TestCase):
+    def test_extract_ui_tokens_and_masked_art_urls(self) -> None:
+        from services.library_client import (
+            deep_merge_dict,
+            enrich_item_for_qml,
+            extract_ui_tokens,
+            parse_art_provider_request,
+            resolve_masked_art_url,
+        )
+
+        defaults = extract_ui_tokens({})
+        self.assertEqual(defaults["theme"], "dark")
+        self.assertEqual(defaults["accentColor"], "#6ee7ff")
+        self.assertEqual(defaults["highlightColor"], "#a855f7")
+        self.assertEqual(defaults["cardBaseHeight"], 344)
+        self.assertEqual(defaults["cardGap"], 28)
+        self.assertEqual(defaults["cardRadius"], 16)
+        self.assertAlmostEqual(defaults["focusScale"], 1.15)
+        self.assertEqual(defaults["focusBorderThickness"], 3)
+        self.assertAlmostEqual(defaults["bgDim"], 0.48)
+
+        custom = extract_ui_tokens({
+            "theme": "midnight",
+            "accentColor": "#38bdf8",
+            "layout": {"cardBaseHeight": 380, "cardGap": 32, "cardRadius": 20},
+            "background": {"dimmer": 60},
+            "performanceHud": {"enabled": True, "position": "bottom-left"},
+        })
+        self.assertEqual(custom["theme"], "midnight")
+        self.assertEqual(custom["accentColor"], "#38bdf8")
+        self.assertEqual(custom["cardBaseHeight"], 380)
+        self.assertEqual(custom["cardRadius"], 20)
+        self.assertAlmostEqual(custom["bgDim"], 0.60)
+        self.assertTrue(custom["perfHudEnabled"])
+        self.assertEqual(custom["perfHudPosition"], "bottom-left")
+
+        self.assertEqual(
+            parse_art_provider_request("circle/art/steam:440/grid?v=1"),
+            ("circle", 0, "art/steam:440/grid?v=1"),
+        )
+        self.assertEqual(
+            parse_art_provider_request("round/20/art/steam:440/grid?v=1"),
+            ("round", 20, "art/steam:440/grid?v=1"),
+        )
+        self.assertEqual(
+            parse_art_provider_request("art/steam:440/grid?v=1"),
+            ("raw", 0, "art/steam:440/grid?v=1"),
+        )
+
+        circle_url = resolve_masked_art_url("art/steam:440/grid?v=1", mode="circle")
+        round_url = resolve_masked_art_url("art/steam:440/grid?v=1", mode="round", radius=16)
+        self.assertTrue(circle_url.startswith("image://art/circle/"))
+        self.assertTrue(round_url.startswith("image://art/round/16/"))
+
+        enriched = enrich_item_for_qml(
+            {"id": "steam:440", "title": "TF2", "grid": "art/steam:440/grid?v=1"},
+            {"layout": {"cardRadius": 18}},
+        )
+        self.assertTrue(enriched["gridRoundedUrl"].startswith("image://art/round/18/"))
+        self.assertTrue(enriched["dockCircleUrl"].startswith("image://art/circle/"))
+
+        merged = deep_merge_dict({"layout": {"cardGap": 28, "cardRadius": 16}}, {"layout": {"cardGap": 32}})
+        self.assertEqual(merged["layout"], {"cardGap": 32, "cardRadius": 16})
+
+    def test_qml_static_integrity_and_zero_forbidden_imports(self) -> None:
+        qml_dir = NATIVE_ROOT / "ui"
+        qml_files = sorted(qml_dir.rglob("*.qml"))
+        self.assertGreaterEqual(len(qml_files), 9)
+
+        for qf in qml_files:
+            src = qf.read_text(encoding="utf-8")
+            with self.subTest(file=qf.name):
+                # Never import optional Qt modules that may not exist on Fedora
+                self.assertNotIn("Qt5Compat", src)
+                self.assertNotIn("QtQuick.Effects", src)
+                # Balanced braces
+                self.assertEqual(src.count("{"), src.count("}"), f"Unbalanced braces in {qf.name}")
+                # No raw float literal assigned to font.pixelSize
+                self.assertIsNone(
+                    re.search(r"font\.pixelSize\s*:\s*\d+\.\d+", src),
+                    f"Fractional font.pixelSize in {qf.name}",
+                )
+
+        # TopBar horizontal ListView delegate MUST define explicit width (not just implicitWidth)
+        topbar = (NATIVE_ROOT / "ui" / "shell" / "TopBar.qml").read_text(encoding="utf-8")
+        self.assertRegex(topbar, r"delegate:\s*Item\s*\{[\s\S]*?\bwidth:\s*Math\.round\(")
+
+        # Native modals exist and are wired into Main.qml
+        main_qml = (NATIVE_ROOT / "ui" / "shell" / "Main.qml").read_text(encoding="utf-8")
+        for modal_comp in ("PowerModal {", "GameDetailsModal {", "SettingsModal {"):
+            self.assertIn(modal_comp, main_qml)
+        self.assertIn("notifyGuideOpen(", main_qml)
+        self.assertIn("onGuideStateSyncRequested(", main_qml)
+
+    def test_web_lag_blur_removed_and_launcher_guide_isolation(self) -> None:
+        styles = (REPO_ROOT / "styles.css").read_text(encoding="utf-8")
+        # Software WebKitGTK full-screen #ui blur must stay removed
+        self.assertNotRegex(styles, r"body\.(menu|dock)-open\s+#ui\s*\{[^}]*filter:\s*blur\(")
+
+        launcher_src = (REPO_ROOT / "launcher.py").read_text(encoding="utf-8")
+        self.assertIn("_NATIVE_SHELL_ACTIVE = False", launcher_src)
+        self.assertIn("if _NATIVE_SHELL_ACTIVE:", launcher_src)
+        self.assertIn('native_src = os.path.join(APP_DIR, "native")', launcher_src)
+        self.assertIn("shutil.copytree(", launcher_src)
+        self.assertIn('env["QT_QPA_PLATFORM"] = "wayland;xcb"', launcher_src)
 
 
 if __name__ == "__main__":

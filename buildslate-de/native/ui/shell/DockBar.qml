@@ -1,212 +1,475 @@
 import QtQuick
-import "../tokens"
+import tokens 1.0
 
-// Bottom Centered Glass Dock matching screenshots v0.5.8__1__ / v0.5.8__2__:
-// All icons are circular (54x54), vertical divider separates pinned user apps from
-// soft cyan/purple tinted utility circles with crisp vector icons.
+// Exact 1:1 port of #dock, .dk, .sep, .dk.tool-store, .dk.tool-add-app, .dk.gear, .dk .lb in styles.css
 Item {
-    id: root
+    id: dockRoot
     property var dockItems: []
+    property var dockStorefronts: []
     property bool focusActive: false
-    property int focusIndex: 0
-    property bool updateAvailable: false
-    property string legacyVersion: "0.7.41"
+    property int focusedIndex: 0
+    property real uiScale: 1.0
 
-    // Pinned real apps + 4 utility circles: Apps/Guide, Updates, Legacy, Settings
-    readonly property int totalCount: dockItems.length + 4
+    signal launchItem(string itemId)
+    signal activateStorefront(string storeId)
+    signal refreshLibraryClicked()
+    signal openSettingsClicked()
 
-    signal itemActivated(int idx)
-    signal guideRequested()
-    signal updateRequested()
-    signal switchLegacyRequested()
+    readonly property int circleSize: Math.round(68 * uiScale)
+    readonly property int itemGap: Math.round(18 * uiScale)
+    readonly property int padV: Math.round(18 * uiScale)
+    readonly property int padH: Math.round(28 * uiScale)
 
-    implicitHeight: 80
-    implicitWidth: dockRow.implicitWidth + 42
+    // Canonical order: [pinned apps...] | [enabled storefronts...] [Add/Refresh] [Settings]
+    readonly property int pinnedCount: dockItems ? dockItems.length : 0
+    readonly property int storeCount: dockStorefronts ? dockStorefronts.length : 0
+    readonly property int totalCount: pinnedCount + storeCount + 2
 
-    // Obsidian translucent glass pill matching #dock
+    implicitWidth: dockContainer.width
+    implicitHeight: dockContainer.height
+
+    // Outer ambient shadow under dock pill (0 24px 60px rgba(0,0,0,0.68))
     Rectangle {
-        anchors.fill: parent
-        radius: 30
-        color: Qt.rgba(16 / 255, 22 / 255, 38 / 255, 0.72)
+        anchors.fill: dockContainer
+        anchors.topMargin: Math.round(10 * dockRoot.uiScale)
+        anchors.bottomMargin: -Math.round(14 * dockRoot.uiScale)
+        anchors.leftMargin: -Math.round(6 * dockRoot.uiScale)
+        anchors.rightMargin: -Math.round(6 * dockRoot.uiScale)
+        radius: dockContainer.radius + Math.round(6 * dockRoot.uiScale)
+        color: Qt.rgba(0, 0, 0, Theme.isLight ? 0.14 : 0.42)
+        scale: dockContainer.scale
+        transform: Translate { y: dockRoot.focusActive ? -Math.round(8 * dockRoot.uiScale) : 0 }
+    }
+
+    Rectangle {
+        id: dockContainer
+        anchors.centerIn: parent
+        width: dockRow.implicitWidth + dockRoot.padH * 2
+        height: dockRoot.circleSize + dockRoot.padV * 2
+        radius: Math.round(36 * dockRoot.uiScale)
+        color: Theme.dockBg
         border.width: 1
-        border.color: Qt.rgba(140 / 255, 175 / 255, 255 / 255, 0.16)
+        border.color: Theme.dockBorder
+        scale: dockRoot.focusActive ? 1.06 : 1.0
+
+        transform: Translate {
+            y: dockRoot.focusActive ? -Math.round(8 * dockRoot.uiScale) : 0
+            Behavior on y { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+        }
+        Behavior on scale { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
 
         Row {
             id: dockRow
             anchors.centerIn: parent
-            spacing: 13
+            spacing: dockRoot.itemGap
 
-            // Real pinned/favorite apps & games — ALL circular like Plex/YouTube/AudioRelay
+            // 1. Pinned app circles (100% circular via image://art/circle/...)
             Repeater {
-                model: root.dockItems
+                model: dockRoot.dockItems
                 delegate: Item {
+                    id: appWrap
                     required property var modelData
                     required property int index
-                    readonly property bool isFocused: root.focusActive && root.focusIndex === index
-                    width: 54
-                    height: 54
 
-                    // Floating tooltip label above focused dock tile
+                    readonly property bool isFocused: dockRoot.focusActive && dockRoot.focusedIndex === index
+                    width: dockRoot.circleSize
+                    height: dockRoot.circleSize
+                    z: isFocused ? 20 : 1
+
+                    Item {
+                        id: appCircleHost
+                        anchors.fill: parent
+                        scale: appWrap.isFocused ? 1.22 : 1.0
+
+                        transform: Translate {
+                            y: appWrap.isFocused ? -Math.round(12 * dockRoot.uiScale) : 0
+                            Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                        }
+                        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                        // Double focus ring: 0 0 0 3px #080d1a, 0 0 0 6px var(--accent) + glow
+                        Rectangle {
+                            visible: appWrap.isFocused
+                            anchors.fill: parent
+                            anchors.margins: -Math.round(10 * dockRoot.uiScale)
+                            radius: height / 2
+                            color: Theme.withAlpha(Theme.accent, 0.24)
+                        }
+                        Rectangle {
+                            visible: appWrap.isFocused
+                            anchors.fill: parent
+                            anchors.margins: -Math.round(6 * dockRoot.uiScale)
+                            radius: height / 2
+                            color: Theme.accent
+                        }
+                        Rectangle {
+                            visible: appWrap.isFocused
+                            anchors.fill: parent
+                            anchors.margins: -Math.round(3 * dockRoot.uiScale)
+                            radius: height / 2
+                            color: Theme.focusGapRing
+                        }
+
+                        // Base circle (fallback when art absent)
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: appWrap.modelData.color || Theme.panelSolid
+                            border.width: 1
+                            border.color: Qt.rgba(1, 1, 1, 0.14)
+
+                            Text {
+                                visible: dkImg.status !== Image.Ready
+                                anchors.centerIn: parent
+                                text: String(appWrap.modelData.initial || "?")
+                                color: Theme.fg
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(24 * dockRoot.uiScale)
+                                font.weight: Font.Bold
+                            }
+                        }
+
+                        // Pre-masked antialiased circular icon (ZERO square corner bleed!)
+                        Image {
+                            id: dkImg
+                            anchors.fill: parent
+                            source: String(appWrap.modelData.dockCircleUrl || appWrap.modelData.gridUrl || "")
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            smooth: true
+                            mipmap: true
+                            cache: true
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: dockRoot.launchItem(String(appWrap.modelData.id || ""))
+                        }
+                    }
+
+                    // Tooltip .dk .lb
                     Rectangle {
-                        visible: isFocused
-                        anchors.bottom: tileBox.top
-                        anchors.bottomMargin: 14
+                        visible: appWrap.isFocused
+                        anchors.bottom: appCircleHost.top
+                        anchors.bottomMargin: Math.round(22 * dockRoot.uiScale)
                         anchors.horizontalCenter: parent.horizontalCenter
-                        implicitWidth: tipLbl.implicitWidth + 20
-                        implicitHeight: 26
-                        radius: 9
+                        width: Math.round(appTip.implicitWidth + 22 * dockRoot.uiScale)
+                        height: Math.round(appTip.implicitHeight + 10 * dockRoot.uiScale)
+                        radius: Math.round(8 * dockRoot.uiScale)
                         color: Theme.panel
                         border.width: 1
                         border.color: Theme.glassBorder
+                        z: 40
 
                         Text {
-                            id: tipLbl
+                            id: appTip
                             anchors.centerIn: parent
-                            text: modelData.title || ""
+                            text: String(appWrap.modelData.title || "")
                             color: Theme.fg
-                            font.family: Theme.fontMain
-                            font.pixelSize: 12
-                            font.weight: Theme.fontWeight
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12 * dockRoot.uiScale)
+                            font.weight: Font.DemiBold
                         }
-                    }
-
-                    Rectangle {
-                        id: tileBox
-                        anchors.fill: parent
-                        radius: 27
-                        clip: true
-                        color: modelData.color || Theme.panelSolid
-                        border.width: isFocused ? 3 : 1
-                        border.color: isFocused ? Theme.accent : Qt.rgba(1, 1, 1, 0.12)
-                        transform: Translate { y: isFocused ? -11 : 0 }
-                        scale: isFocused ? 1.22 : 1.0
-                        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
-
-                        Text {
-                            anchors.centerIn: parent
-                            visible: dockImg.status !== Image.Ready
-                            text: modelData.initial || "?"
-                            color: "#ffffff"
-                            font.family: Theme.fontMain
-                            font.pixelSize: 21
-                            font.weight: Font.Bold
-                        }
-
-                        Image {
-                            id: dockImg
-                            anchors.fill: parent
-                            source: modelData.gridUrl || ""
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
-                            cache: true
-                            visible: status === Image.Ready
-                        }
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: root.itemActivated(index)
                     }
                 }
             }
 
-            // Hairline vertical divider matching screenshot dock
+            // 2. Vertical separator .sep (2x42px)
             Rectangle {
-                visible: root.dockItems.length > 0
-                width: 1
-                height: 30
+                visible: dockRoot.pinnedCount > 0
                 anchors.verticalCenter: parent.verticalCenter
-                color: Qt.rgba(1, 1, 1, 0.16)
+                width: Math.max(2, Math.round(2 * dockRoot.uiScale))
+                height: Math.round(42 * dockRoot.uiScale)
+                radius: 1
+                color: Theme.dockSep
             }
 
-            // Utility circles matching signature cyan-to-purple gradient circles with vector icons
+            // 3. Enabled storefront circles (.dk.tool-store)
             Repeater {
-                model: [
-                    { icon: "apps", label: "Quick Guide", kind: "guide" },
-                    { icon: "update", label: root.updateAvailable ? "Update Ready" : "Updates", kind: "update" },
-                    { icon: "legacy", label: "Switch to v" + root.legacyVersion, kind: "legacy" },
-                    { icon: "gear", label: "Menu & Settings", kind: "guide" }
-                ]
+                model: dockRoot.dockStorefronts
                 delegate: Item {
+                    id: stWrap
                     required property var modelData
                     required property int index
-                    readonly property int globalIdx: root.dockItems.length + index
-                    readonly property bool isFocused: root.focusActive && root.focusIndex === globalIdx
-                    width: 54
-                    height: 54
+
+                    readonly property int absIdx: dockRoot.pinnedCount + index
+                    readonly property bool isFocused: dockRoot.focusActive && dockRoot.focusedIndex === absIdx
+                    width: dockRoot.circleSize
+                    height: dockRoot.circleSize
+                    z: isFocused ? 20 : 1
+
+                    Item {
+                        id: stCircleHost
+                        anchors.fill: parent
+                        scale: stWrap.isFocused ? 1.22 : 1.0
+
+                        transform: Translate {
+                            y: stWrap.isFocused ? -Math.round(12 * dockRoot.uiScale) : 0
+                            Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                        }
+                        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                        Rectangle {
+                            visible: stWrap.isFocused
+                            anchors.fill: parent
+                            anchors.margins: -Math.round(10 * dockRoot.uiScale)
+                            radius: height / 2
+                            color: Theme.withAlpha(Theme.accent, 0.24)
+                        }
+                        Rectangle {
+                            visible: stWrap.isFocused
+                            anchors.fill: parent
+                            anchors.margins: -Math.round(6 * dockRoot.uiScale)
+                            radius: height / 2
+                            color: Theme.accent
+                        }
+                        Rectangle {
+                            visible: stWrap.isFocused
+                            anchors.fill: parent
+                            anchors.margins: -Math.round(3 * dockRoot.uiScale)
+                            radius: height / 2
+                            color: Theme.focusGapRing
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            border.width: Math.max(1, Math.round(1.5 * dockRoot.uiScale))
+                            border.color: Theme.dockToolBorder
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: Theme.dockToolTop }
+                                GradientStop { position: 1.0; color: Theme.dockToolBottom }
+                            }
+
+                            VectorIcon {
+                                anchors.centerIn: parent
+                                width: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
+                                height: Math.round((String(stWrap.modelData.icon) === "amazon" ? 40 : 34) * dockRoot.uiScale)
+                                iconName: String(stWrap.modelData.icon || "steam")
+                                color: Theme.fg
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: dockRoot.activateStorefront(String(stWrap.modelData.id || ""))
+                            }
+                        }
+                    }
 
                     Rectangle {
-                        visible: isFocused
-                        anchors.bottom: utilCircle.top
-                        anchors.bottomMargin: 14
+                        visible: stWrap.isFocused
+                        anchors.bottom: stCircleHost.top
+                        anchors.bottomMargin: Math.round(22 * dockRoot.uiScale)
                         anchors.horizontalCenter: parent.horizontalCenter
-                        implicitWidth: utilTip.implicitWidth + 20
-                        implicitHeight: 26
-                        radius: 9
+                        width: Math.round(stTip.implicitWidth + 22 * dockRoot.uiScale)
+                        height: Math.round(stTip.implicitHeight + 10 * dockRoot.uiScale)
+                        radius: Math.round(8 * dockRoot.uiScale)
                         color: Theme.panel
                         border.width: 1
                         border.color: Theme.glassBorder
+                        z: 40
 
                         Text {
-                            id: utilTip
+                            id: stTip
                             anchors.centerIn: parent
-                            text: modelData.label
+                            text: String(stWrap.modelData.label || "")
                             color: Theme.fg
-                            font.family: Theme.fontMain
-                            font.pixelSize: 12
-                            font.weight: Theme.fontWeight
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Math.round(12 * dockRoot.uiScale)
+                            font.weight: Font.DemiBold
                         }
+                    }
+                }
+            }
+
+            // 4. Add / Refresh Library circle (.dk.tool-add-app)
+            Item {
+                id: addWrap
+                readonly property int absIdx: dockRoot.pinnedCount + dockRoot.storeCount
+                readonly property bool isFocused: dockRoot.focusActive && dockRoot.focusedIndex === absIdx
+                width: dockRoot.circleSize
+                height: dockRoot.circleSize
+                z: isFocused ? 20 : 1
+
+                Item {
+                    id: addCircleHost
+                    anchors.fill: parent
+                    scale: addWrap.isFocused ? 1.22 : 1.0
+
+                    transform: Translate {
+                        y: addWrap.isFocused ? -Math.round(12 * dockRoot.uiScale) : 0
+                        Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                    }
+                    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                    Rectangle {
+                        visible: addWrap.isFocused
+                        anchors.fill: parent
+                        anchors.margins: -Math.round(10 * dockRoot.uiScale)
+                        radius: height / 2
+                        color: Theme.withAlpha(Theme.accent, 0.24)
+                    }
+                    Rectangle {
+                        visible: addWrap.isFocused
+                        anchors.fill: parent
+                        anchors.margins: -Math.round(6 * dockRoot.uiScale)
+                        radius: height / 2
+                        color: Theme.accent
+                    }
+                    Rectangle {
+                        visible: addWrap.isFocused
+                        anchors.fill: parent
+                        anchors.margins: -Math.round(3 * dockRoot.uiScale)
+                        radius: height / 2
+                        color: Theme.focusGapRing
                     }
 
                     Rectangle {
-                        id: utilCircle
                         anchors.fill: parent
-                        radius: 27
+                        radius: height / 2
+                        border.width: Math.max(1, Math.round(1.5 * dockRoot.uiScale))
+                        border.color: Theme.dockToolBorder
                         gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.rgba(110 / 255, 231 / 255, 255 / 255, 0.20) }
-                            GradientStop { position: 1.0; color: Qt.rgba(168 / 255, 85 / 255, 247 / 255, 0.24) }
+                            GradientStop { position: 0.0; color: Theme.dockToolTop }
+                            GradientStop { position: 1.0; color: Theme.dockToolBottom }
                         }
-                        border.width: isFocused ? 3 : 1
-                        border.color: isFocused
-                                      ? Theme.accent
-                                      : (modelData.kind === "update" && root.updateAvailable
-                                         ? Theme.accent
-                                         : Qt.rgba(110 / 255, 231 / 255, 255 / 255, 0.30))
-                        scale: isFocused ? 1.22 : 1.0
-                        transform: Translate { y: isFocused ? -11 : 0 }
-                        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
 
                         VectorIcon {
                             anchors.centerIn: parent
-                            width: 24
-                            height: 24
-                            name: modelData.icon
-                            strokeColor: Theme.accent
-                            lineWidth: 2.0
+                            width: Math.round(34 * dockRoot.uiScale)
+                            height: Math.round(34 * dockRoot.uiScale)
+                            iconName: "add_app"
+                            color: Theme.fg
                         }
 
-                        // Small live badge when an update is available
-                        Rectangle {
-                            visible: modelData.kind === "update" && root.updateAvailable
-                            width: 10
-                            height: 10
-                            radius: 5
-                            color: Theme.statusPass
-                            border.width: 1.5
-                            border.color: "#090c12"
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            anchors.margins: 2
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: dockRoot.refreshLibraryClicked()
                         }
                     }
+                }
 
-                    MouseArea {
+                Rectangle {
+                    visible: addWrap.isFocused
+                    anchors.bottom: addCircleHost.top
+                    anchors.bottomMargin: Math.round(22 * dockRoot.uiScale)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.round(addTip.implicitWidth + 22 * dockRoot.uiScale)
+                    height: Math.round(addTip.implicitHeight + 10 * dockRoot.uiScale)
+                    radius: Math.round(8 * dockRoot.uiScale)
+                    color: Theme.panel
+                    border.width: 1
+                    border.color: Theme.glassBorder
+                    z: 40
+
+                    Text {
+                        id: addTip
+                        anchors.centerIn: parent
+                        text: "Refresh Library"
+                        color: Theme.fg
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * dockRoot.uiScale)
+                        font.weight: Font.DemiBold
+                    }
+                }
+            }
+
+            // 5. Settings gear circle (.dk.gear)
+            Item {
+                id: gearWrap
+                readonly property int absIdx: dockRoot.pinnedCount + dockRoot.storeCount + 1
+                readonly property bool isFocused: dockRoot.focusActive && dockRoot.focusedIndex === absIdx
+                width: dockRoot.circleSize
+                height: dockRoot.circleSize
+                z: isFocused ? 20 : 1
+
+                Item {
+                    id: gearCircleHost
+                    anchors.fill: parent
+                    scale: gearWrap.isFocused ? 1.22 : 1.0
+
+                    transform: Translate {
+                        y: gearWrap.isFocused ? -Math.round(12 * dockRoot.uiScale) : 0
+                        Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                    }
+                    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                    Rectangle {
+                        visible: gearWrap.isFocused
                         anchors.fill: parent
-                        onClicked: {
-                            if (modelData.kind === "guide") root.guideRequested()
-                            else if (modelData.kind === "update") root.updateRequested()
-                            else root.switchLegacyRequested()
+                        anchors.margins: -Math.round(10 * dockRoot.uiScale)
+                        radius: height / 2
+                        color: Theme.withAlpha(Theme.accent, 0.24)
+                    }
+                    Rectangle {
+                        visible: gearWrap.isFocused
+                        anchors.fill: parent
+                        anchors.margins: -Math.round(6 * dockRoot.uiScale)
+                        radius: height / 2
+                        color: Theme.accent
+                    }
+                    Rectangle {
+                        visible: gearWrap.isFocused
+                        anchors.fill: parent
+                        anchors.margins: -Math.round(3 * dockRoot.uiScale)
+                        radius: height / 2
+                        color: Theme.focusGapRing
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: height / 2
+                        border.width: Math.max(1, Math.round(1.5 * dockRoot.uiScale))
+                        border.color: Theme.dockToolBorder
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Theme.dockToolTop }
+                            GradientStop { position: 1.0; color: Theme.dockToolBottom }
                         }
+
+                        VectorIcon {
+                            anchors.centerIn: parent
+                            width: Math.round(34 * dockRoot.uiScale)
+                            height: Math.round(34 * dockRoot.uiScale)
+                            iconName: "settings"
+                            color: Theme.fg
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: dockRoot.openSettingsClicked()
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: gearWrap.isFocused
+                    anchors.bottom: gearCircleHost.top
+                    anchors.bottomMargin: Math.round(22 * dockRoot.uiScale)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.round(gearTip.implicitWidth + 22 * dockRoot.uiScale)
+                    height: Math.round(gearTip.implicitHeight + 10 * dockRoot.uiScale)
+                    radius: Math.round(8 * dockRoot.uiScale)
+                    color: Theme.panel
+                    border.width: 1
+                    border.color: Theme.glassBorder
+                    z: 40
+
+                    Text {
+                        id: gearTip
+                        anchors.centerIn: parent
+                        text: "Settings"
+                        color: Theme.fg
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Math.round(12 * dockRoot.uiScale)
+                        font.weight: Font.DemiBold
                     }
                 }
             }
