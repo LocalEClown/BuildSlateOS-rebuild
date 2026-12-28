@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.17"
+VERSION = "0.9.18"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -9365,27 +9365,49 @@ def _probe_branch_launcher_update(repo, default_branch="main"):
     checksum_url = ""
     checksum_name = ""
     tar_name = "buildslate-de-%s-linux.tar.gz" % tag
-    sha_probe = "https://raw.githubusercontent.com/%s/%s/%s.sha256" % (repo, branch, tar_name)
+    source = "branch"
+    name = "BuildSlateDE %s (%s @ %s)" % (tag, repo, branch)
+    body = "Latest commit on %s branch of %s." % (branch, repo)
+    html_url = "https://github.com/%s/tree/%s" % (repo, branch)
+    # 1. Direct GitHub Release latest download (bypasses api.github.com 403 rate limits!)
+    latest_sha_probe = "https://github.com/%s/releases/latest/download/%s.sha256" % (repo, tar_name)
     try:
-        sreq = urllib.request.Request(sha_probe, headers={"User-Agent": "BuildSlateDE/" + VERSION})
-        with urllib.request.urlopen(sreq, timeout=5.0) as sresp:
-            sha_txt = sresp.read(4096).decode("utf-8", errors="replace")
+        lreq = urllib.request.Request(latest_sha_probe, headers={"User-Agent": "BuildSlateDE/" + VERSION})
+        with urllib.request.urlopen(lreq, timeout=6.0) as lresp:
+            sha_txt = lresp.read(4096).decode("utf-8", errors="replace")
             if _parse_sha256_text(sha_txt, asset_filename=tar_name):
-                asset_url = "https://github.com/%s/raw/%s/%s" % (repo, branch, tar_name)
-                checksum_url = sha_probe
+                asset_url = "https://github.com/%s/releases/latest/download/%s" % (repo, tar_name)
+                checksum_url = latest_sha_probe
                 checksum_name = tar_name + ".sha256"
+                source = "release"
+                name = "BuildSlateDE %s (Latest Release)" % tag
+                body = "Published GitHub release %s with verified SHA-256 checksum." % tag
+                html_url = "https://github.com/%s/releases/latest" % repo
     except Exception:
         pass
+    # 2. Fallback raw branch .sha256 probe (if present in branch)
+    if not checksum_url:
+        sha_probe = "https://raw.githubusercontent.com/%s/%s/%s.sha256" % (repo, branch, tar_name)
+        try:
+            sreq = urllib.request.Request(sha_probe, headers={"User-Agent": "BuildSlateDE/" + VERSION})
+            with urllib.request.urlopen(sreq, timeout=5.0) as sresp:
+                sha_txt = sresp.read(4096).decode("utf-8", errors="replace")
+                if _parse_sha256_text(sha_txt, asset_filename=tar_name):
+                    asset_url = "https://github.com/%s/raw/%s/%s" % (repo, branch, tar_name)
+                    checksum_url = sha_probe
+                    checksum_name = tar_name + ".sha256"
+        except Exception:
+            pass
     return {
         "semver": ver_tuple,
         "tag": tag,
-        "name": "BuildSlateDE %s (%s @ %s)" % (tag, repo, branch),
-        "body": "Latest commit on %s branch of %s." % (branch, repo),
-        "htmlUrl": "https://github.com/%s/tree/%s" % (repo, branch),
+        "name": name,
+        "body": body,
+        "htmlUrl": html_url,
         "assetUrl": asset_url,
         "checksumUrl": checksum_url,
         "checksumName": checksum_name,
-        "source": "branch",
+        "source": source,
         "isPrerelease": False,
     }, ""
 
@@ -9543,6 +9565,13 @@ def _desktop_check_update():
         is_pre = best["isPrerelease"]
 
     update_available = _desktop_parse_semver(latest) > cur_semver
+    pending_release_build = bool(update_available and source == "branch" and not checksum_url)
+    if pending_release_build:
+        body = (
+            "GitHub Actions may still be building %s (no .sha256 checksum published yet). "
+            "Wait 2–3 minutes for the green check on GitHub Actions, then check again."
+            % latest
+        )
     return {
         "ok": True,
         "repo": repo,
@@ -9553,6 +9582,7 @@ def _desktop_check_update():
         "currentVersion": cur_tag,
         "latestVersion": latest,
         "updateAvailable": update_available,
+        "pendingReleaseBuild": pending_release_build,
         "releaseName": name,
         "releaseNotes": body,
         "htmlUrl": url,

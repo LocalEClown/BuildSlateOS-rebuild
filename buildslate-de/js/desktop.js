@@ -404,7 +404,9 @@
       const errMsg = stage === "error" && ust && (ust.error || ust.message);
       const checksumNote = upd.hasChecksum
         ? " SHA-256 checksum included and verified before installing."
-        : " No SHA-256 checksum found on this release — you will be asked to confirm before installing.";
+        : (upd.pendingReleaseBuild || upd.source === "branch")
+          ? ` GitHub Actions may still be building ${latestTag} (no .sha256 published yet) — wait 2–3 minutes and check again, or press Install to review the unverified warning.`
+          : " No SHA-256 checksum found on this release — you will be asked to confirm before installing.";
       return {
         mode: "install",
         label: `Update Available (${latestTag})`,

@@ -62,8 +62,8 @@ jobs:
           QT_QPA_PLATFORM=offscreen python3 buildslate-de/native/ui/shell/main.py --check-qml
 
   release:
-    needs: [build-overlay, verify-native-qml]
-    if: always() && (needs.verify-native-qml.result == 'success' || needs.verify-native-qml.result == 'failure') && (needs.build-overlay.result == 'success' || needs.build-overlay.result == 'failure')
+    needs: [build-overlay]
+    if: always() && needs.build-overlay.result != 'cancelled'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -74,7 +74,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install dependencies & Build
         run: |
@@ -96,7 +96,7 @@ jobs:
         id: ver
         run: |
           APP_VER="$(sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' buildslate-de/launcher.py | head -n 1)"
-          APP_VER="${APP_VER:-0.9.17}"
+          APP_VER="${APP_VER:-0.9.18}"
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
           echo "Resolved BuildSlateDE version: v$APP_VER"
 
@@ -132,13 +132,15 @@ jobs:
           tar --exclude='__pycache__' --exclude='*.pyc' --exclude='buildslate-de/native/overlay-host/build' \
             -czf "$TAR_NAME" buildslate-de buildslate-input install.sh package.json server.ts dist
           sha256sum "$TAR_NAME" > "${TAR_NAME}.sha256"
+          cat "${TAR_NAME}.sha256"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}-${{ github.run_number }}
           name: BuildSlateDE v${{ steps.ver.outputs.version }} (Automated Release)
-          body: "Automated release of BuildSlateDE v${{ steps.ver.outputs.version }} with bundled Fedora C++ LayerShellQt overlay helper and SHA-256 checksum. (overlay=${{ needs.build-overlay.result }}, qml-check=${{ needs.verify-native-qml.result }})"
+          body: "Automated release of BuildSlateDE v${{ steps.ver.outputs.version }} with bundled Fedora C++ LayerShellQt overlay helper and SHA-256 checksum. (overlay=${{ needs.build-overlay.result }})"
+          make_latest: "true"
           files: |
             buildslate-de-v${{ steps.ver.outputs.version }}-linux.tar.gz
             buildslate-de-v${{ steps.ver.outputs.version }}-linux.tar.gz.sha256

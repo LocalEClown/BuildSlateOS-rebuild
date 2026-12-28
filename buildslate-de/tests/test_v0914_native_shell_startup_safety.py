@@ -67,8 +67,8 @@ def _parse_shell_bridge():
 
 class NativeShellStartupSafetyTests(unittest.TestCase):
     def test_versions_synced_at_0917(self):
-        self.assertEqual(launcher.VERSION, "0.9.17")
-        self.assertEqual(NATIVE_VERSION, "0.9.17")
+        self.assertEqual(launcher.VERSION, "0.9.18")
+        self.assertEqual(NATIVE_VERSION, "0.9.18")
 
     def test_no_string_or_qvariant_in_pyside6_signals(self):
         """PySide6 6.7/6.8+ crashes when Signal/Property uses 'QVariant' string types."""
@@ -136,8 +136,9 @@ class NativeShellStartupSafetyTests(unittest.TestCase):
         release_yml = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("verify-native-qml:", release_yml)
         self.assertIn("python3 buildslate-de/native/ui/shell/main.py --check-qml", release_yml)
-        self.assertIn("needs.verify-native-qml.result == 'failure'", release_yml)
-        self.assertIn("qml-check=${{ needs.verify-native-qml.result }}", release_yml)
+        self.assertIn("needs: [build-overlay]", release_yml)
+        self.assertIn('make_latest: "true"', release_yml)
+        self.assertNotIn("needs: [build-overlay, verify-native-qml]", release_yml)
 
     def test_force_native_helper_roundtrip(self):
         import tempfile

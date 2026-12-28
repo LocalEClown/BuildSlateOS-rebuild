@@ -38,7 +38,7 @@ class _FakeResp(io.BytesIO):
 
 class TestUpdaterChecksumStuckFix(unittest.TestCase):
     def test_version_is_086(self):
-        self.assertEqual(launcher.VERSION, "0.9.17")
+        self.assertEqual(launcher.VERSION, "0.9.18")
 
     def test_desktop_js_accepts_ok_false_stage_states(self):
         js = DESKTOP_JS_PATH.read_text(encoding="utf-8")
@@ -178,6 +178,56 @@ class TestUpdaterChecksumStuckFix(unittest.TestCase):
         self.assertIn('mode: canCancel ? "cancel" : "busy"', js)
         self.assertIn("cancelUpdate,", js)
         self.assertGreaterEqual(app_js.count('u.mode === "cancel"'), 2)
+
+    def test_branch_probe_discovers_latest_release_sha256_without_api(self):
+        digest = "a" * 64
+        repo = "LocalEClown/BuildSlateOS-rebuild"
+
+        def fake_urlopen(req, timeout=8.0):
+            url = req.full_url
+            if url.endswith("/buildslate-de/launcher.py"):
+                return _FakeResp(b'VERSION = "9.9.9"\n')
+            if url == f"https://github.com/{repo}/releases/latest/download/buildslate-de-v9.9.9-linux.tar.gz.sha256":
+                return _FakeResp(f"{digest}  buildslate-de-v9.9.9-linux.tar.gz\n".encode("utf-8"))
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+        with mock.patch.object(launcher.urllib.request, "urlopen", side_effect=fake_urlopen):
+            cand, err = launcher._probe_branch_launcher_update(repo, default_branch="main")
+        self.assertEqual(err, "")
+        self.assertIsNotNone(cand)
+        self.assertEqual(cand["source"], "release")
+        self.assertEqual(
+            cand["assetUrl"],
+            f"https://github.com/{repo}/releases/latest/download/buildslate-de-v9.9.9-linux.tar.gz",
+        )
+        self.assertEqual(
+            cand["checksumUrl"],
+            f"https://github.com/{repo}/releases/latest/download/buildslate-de-v9.9.9-linux.tar.gz.sha256",
+        )
+
+    def test_check_update_flags_pending_release_build_when_branch_has_no_sha256(self):
+        branch_cand = {
+            "semver": (9, 9, 9),
+            "tag": "v9.9.9",
+            "name": "BuildSlateDE v9.9.9 (main)",
+            "body": "Latest commit on main.",
+            "htmlUrl": "https://github.com/LocalEClown/BuildSlateOS-rebuild/tree/main",
+            "assetUrl": "https://github.com/LocalEClown/BuildSlateOS-rebuild/archive/refs/heads/main.tar.gz",
+            "checksumUrl": "",
+            "checksumName": "",
+            "source": "branch",
+            "isPrerelease": False,
+        }
+        with (
+            mock.patch.object(launcher, "_github_api_get_json", return_value=([], 200, "")),
+            mock.patch.object(launcher, "_probe_branch_launcher_update", return_value=(branch_cand, "")),
+        ):
+            res = launcher._desktop_check_update()
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["updateAvailable"])
+        self.assertTrue(res["pendingReleaseBuild"])
+        self.assertFalse(res["hasChecksum"])
+        self.assertIn("GitHub Actions may still be building v9.9.9", res["releaseNotes"])
 
 
 if __name__ == "__main__":
