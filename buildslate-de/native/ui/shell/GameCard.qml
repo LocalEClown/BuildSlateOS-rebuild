@@ -56,45 +56,77 @@ Item {
         Behavior on scale { NumberAnimation { duration: 230; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 210; easing.type: Easing.OutCubic } }
 
-        // Multi-layer feathered cyan-to-purple outer glow halo (exact visual match to CSS box-shadow)
-        Rectangle {
-            visible: card.focused && card.glowSpread > 0
+        // Multi-layer feathered cyan-to-purple outer glow halo + drop shadow (exact CSS match)
+        // Drifts slowly up and down behind the selected card with subtle staggered parallax.
+        Item {
+            id: haloStack
             anchors.fill: parent
-            anchors.margins: -Math.round(card.glowSpread * 0.92)
-            radius: card.cornerR + Math.round(card.glowSpread * 0.72)
-            color: Theme.withAlpha(Theme.accent2, 0.08)
-        }
-        Rectangle {
-            visible: card.focused && card.glowSpread > 0
-            anchors.fill: parent
-            anchors.margins: -Math.round(card.glowSpread * 0.62)
-            radius: card.cornerR + Math.round(card.glowSpread * 0.48)
-            color: Theme.withAlpha(Theme.cardGlowColor, 0.14)
-        }
-        Rectangle {
-            visible: card.focused && card.glowSpread > 0
-            anchors.fill: parent
-            anchors.margins: -Math.round(card.glowSpread * 0.34)
-            radius: card.cornerR + Math.round(card.glowSpread * 0.28)
-            color: Theme.withAlpha(Theme.focusBorderColor, 0.22)
-        }
-        Rectangle {
-            visible: card.focused && card.glowSpread > 0
-            anchors.fill: parent
-            anchors.margins: -Math.round(card.glowSpread * 0.16)
-            radius: card.cornerR + Math.round(card.glowSpread * 0.14)
-            color: Theme.withAlpha(Theme.focusBorderColor, 0.30)
-        }
-        // Deep bottom drop shadow (0 20px 36px rgba(0,0,0,0.58))
-        Rectangle {
             visible: card.focused
-            anchors.fill: parent
-            anchors.topMargin: Math.round(16 * card.uiScale)
-            anchors.bottomMargin: -Math.round(22 * card.uiScale)
-            anchors.leftMargin: -Math.round(6 * card.uiScale)
-            anchors.rightMargin: -Math.round(6 * card.uiScale)
-            radius: card.cornerR + Math.round(8 * card.uiScale)
-            color: Qt.rgba(0, 0, 0, 0.48)
+
+            property real driftY: 0.0
+
+            SequentialAnimation on driftY {
+                running: card.focused && card.visible
+                loops: Animation.Infinite
+                NumberAnimation {
+                    to: -7.0 * card.uiScale
+                    duration: 2400
+                    easing.type: Easing.InOutSine
+                }
+                NumberAnimation {
+                    to: 7.0 * card.uiScale
+                    duration: 2400
+                    easing.type: Easing.InOutSine
+                }
+            }
+
+            onVisibleChanged: {
+                if (!visible) driftY = 0.0
+            }
+
+            Rectangle {
+                visible: card.glowSpread > 0
+                anchors.fill: parent
+                anchors.margins: -Math.round(card.glowSpread * 0.92)
+                radius: card.cornerR + Math.round(card.glowSpread * 0.72)
+                color: Theme.withAlpha(Theme.accent2, 0.08)
+                transform: Translate { y: haloStack.driftY * 1.15 }
+            }
+            Rectangle {
+                visible: card.glowSpread > 0
+                anchors.fill: parent
+                anchors.margins: -Math.round(card.glowSpread * 0.62)
+                radius: card.cornerR + Math.round(card.glowSpread * 0.48)
+                color: Theme.withAlpha(Theme.cardGlowColor, 0.14)
+                transform: Translate { y: haloStack.driftY * 0.85 }
+            }
+            Rectangle {
+                visible: card.glowSpread > 0
+                anchors.fill: parent
+                anchors.margins: -Math.round(card.glowSpread * 0.34)
+                radius: card.cornerR + Math.round(card.glowSpread * 0.28)
+                color: Theme.withAlpha(Theme.focusBorderColor, 0.22)
+                transform: Translate { y: haloStack.driftY * 0.55 }
+            }
+            Rectangle {
+                visible: card.glowSpread > 0
+                anchors.fill: parent
+                anchors.margins: -Math.round(card.glowSpread * 0.16)
+                radius: card.cornerR + Math.round(card.glowSpread * 0.14)
+                color: Theme.withAlpha(Theme.focusBorderColor, 0.30)
+                transform: Translate { y: haloStack.driftY * 0.30 }
+            }
+            // Deep bottom drop shadow (0 20px 36px rgba(0,0,0,0.58))
+            Rectangle {
+                anchors.fill: parent
+                anchors.topMargin: Math.round(16 * card.uiScale)
+                anchors.bottomMargin: -Math.round(22 * card.uiScale)
+                anchors.leftMargin: -Math.round(6 * card.uiScale)
+                anchors.rightMargin: -Math.round(6 * card.uiScale)
+                radius: card.cornerR + Math.round(8 * card.uiScale)
+                color: Qt.rgba(0, 0, 0, 0.48)
+                transform: Translate { y: haloStack.driftY * 0.90 }
+            }
         }
 
         // Card art frame (antialiased rounded art via image://art/round/<r>/... -> ZERO square bleed!)
