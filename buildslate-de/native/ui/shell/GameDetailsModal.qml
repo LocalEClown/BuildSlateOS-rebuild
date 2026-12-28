@@ -22,6 +22,7 @@ Item {
 
     property bool optionsOpen: false
     property int optionsTab: 0 // 0=Choose artwork, 1=General, 2=Music, 3=Manage
+    property bool sgdbBrowserOpen: false
     property bool confirmUninstallOpen: false
     property bool deleteSavesChecked: false
     property int focusedBtn: 0 // Overview: 0=Play, 1=Options, 2=Stop, 3=Music, 4=Favorite, 5=Pin, 6=Uninstall, 7=Close
@@ -177,10 +178,17 @@ Item {
     }
 
     function openOptionsPanel() {
+        if (optionsOpen) {
+            clearTextFocus()
+            optionsOpen = false
+            focusedBtn = 1
+            return
+        }
         syncEditableFields()
         confirmUninstallOpen = false
         optionsOpen = true
         optionsTab = 0
+        sgdbBrowserOpen = false
         optionsOpenedRequested(String(itemData.id || ""))
     }
 
@@ -195,6 +203,7 @@ Item {
         if (!optionsOpen) return
         clearTextFocus()
         optionsTab = (optionsTab + delta + 4) % 4
+        optFadeAnim.restart()
         sfxMove()
     }
 
@@ -279,6 +288,7 @@ Item {
         if (open) {
             optionsOpen = false
             optionsTab = 0
+            sgdbBrowserOpen = false
             confirmUninstallOpen = false
             deleteSavesChecked = false
             focusedBtn = 0
@@ -341,13 +351,17 @@ Item {
 
             Image {
                 id: heroArt
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: detailsModal.optionsOpen ? Math.round(210 * detailsModal.uiScale) : parent.height
                 source: String(detailsModal.itemData.heroUrl || detailsModal.itemData.gridUrl || "")
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 smooth: true
-                opacity: status === Image.Ready ? (detailsModal.optionsOpen ? 0.34 : 0.85) : 0.0
+                opacity: status === Image.Ready ? (detailsModal.optionsOpen ? 0.56 : 0.85) : 0.0
                 Behavior on opacity { NumberAnimation { duration: 200 } }
+                Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
             }
 
             // Subtle geometric ambient rings in upper-right when hero art is absent (matches screenshot aesthetic)
@@ -400,24 +414,24 @@ Item {
             }
         }
 
-        // ==================== MODE A: OVERVIEW VIEW (1:1 HADES SCREENSHOT) ====================
+        // ==================== UNIFIED SHEET LAYOUT (Banner + Action Strip + Optional Inline Options) ====================
         ColumnLayout {
-            visible: !detailsModal.optionsOpen
             anchors.fill: parent
-            anchors.leftMargin: Math.round(34 * detailsModal.uiScale)
-            anchors.rightMargin: Math.round(34 * detailsModal.uiScale)
-            anchors.topMargin: Math.round(28 * detailsModal.uiScale)
-            anchors.bottomMargin: Math.round(28 * detailsModal.uiScale)
-            spacing: Math.round(18 * detailsModal.uiScale)
+            anchors.leftMargin: Math.round(30 * detailsModal.uiScale)
+            anchors.rightMargin: Math.round(30 * detailsModal.uiScale)
+            anchors.topMargin: Math.round((detailsModal.optionsOpen ? 20 : 28) * detailsModal.uiScale)
+            anchors.bottomMargin: Math.round((detailsModal.optionsOpen ? 18 : 26) * detailsModal.uiScale)
+            spacing: Math.round((detailsModal.optionsOpen ? 12 : 18) * detailsModal.uiScale)
 
-            // TOP BAR: Logo (Left) + Source Pill & Circular Close (Right)
+            // TOP BAR: Logo (Left) + Source Pill & Circular Close (Right) — ALWAYS VISIBLE
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Math.round(16 * detailsModal.uiScale)
 
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.round(88 * detailsModal.uiScale)
+                    Layout.preferredHeight: Math.round((detailsModal.optionsOpen ? 64 : 88) * detailsModal.uiScale)
+                    Behavior on Layout.preferredHeight { NumberAnimation { duration: 190; easing.type: Easing.OutCubic } }
 
                     Image {
                         id: gdLogo
@@ -498,11 +512,15 @@ Item {
                 }
             }
 
-            // Flexible breathing room for hero artwork
-            Item { Layout.fillHeight: true }
+            // Flexible breathing room for hero artwork (overview mode only)
+            Item {
+                visible: !detailsModal.optionsOpen
+                Layout.fillHeight: true
+            }
 
-            // MIDDLE METADATA: Cyan Genres/Players + Description + Release/Dev
+            // MIDDLE METADATA: Cyan Genres/Players + Description + Release/Dev (overview mode only)
             ColumnLayout {
+                visible: !detailsModal.optionsOpen
                 Layout.fillWidth: true
                 Layout.maximumWidth: Math.round(740 * detailsModal.uiScale)
                 spacing: Math.round(10 * detailsModal.uiScale)
@@ -675,14 +693,14 @@ Item {
                 }
             }
 
-            // BOTTOM TRANSLUCENT ACTION BAR (.gd-bar)
+            // BOTTOM TRANSLUCENT ACTION BAR (.gd-bar) — ALWAYS VISIBLE (matches screenshot 1:1!)
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.round(118 * detailsModal.uiScale)
+                Layout.preferredHeight: Math.round((detailsModal.optionsOpen ? 102 : 118) * detailsModal.uiScale)
                 radius: Math.round(18 * detailsModal.uiScale)
-                color: Theme.isLight ? Qt.rgba(15/255, 23/255, 42/255, 0.04) : Qt.rgba(1, 1, 1, 0.035)
+                color: Theme.isLight ? Qt.rgba(15/255, 23/255, 42/255, 0.04) : Qt.rgba(14/255, 16/255, 26/255, 0.72)
                 border.width: 1
-                border.color: Theme.isLight ? Theme.glassBorder : Qt.rgba(1, 1, 1, 0.095)
+                border.color: Theme.isLight ? Theme.glassBorder : Qt.rgba(1, 1, 1, 0.10)
 
                 RowLayout {
                     anchors.fill: parent
@@ -869,32 +887,47 @@ Item {
                         spacing: Math.round(10 * detailsModal.uiScale)
                         Layout.alignment: Qt.AlignVCenter
 
-                        // Button 1: Game Options (Gear)
-                        Rectangle {
+                        // Button 1: Game Options (Gear) — highlighted violet with glow when optionsOpen!
+                        Item {
                             readonly property bool foc: !detailsModal.confirmUninstallOpen && detailsModal.focusedBtn === 1
+                            readonly property bool activeGear: detailsModal.optionsOpen
                             width: Math.round(44 * detailsModal.uiScale)
                             height: width
-                            radius: Math.round(12 * detailsModal.uiScale)
-                            color: foc ? Theme.accent : Theme.glass
-                            border.width: foc ? 0 : 1
-                            border.color: Theme.glassBorder
 
-                            VectorIcon {
-                                anchors.centerIn: parent
-                                width: Math.round(19 * detailsModal.uiScale)
-                                height: width
-                                iconName: "gear"
-                                color: parent.foc ? Theme.accentText : Theme.fg
-                                accentColor: parent.foc ? Theme.accentText : Theme.fg
-                            }
-                            MouseArea {
+                            Rectangle {
+                                visible: parent.activeGear
                                 anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onEntered: detailsModal.focusedBtn = 1
-                                onClicked: {
-                                    detailsModal.sfxConfirm()
-                                    detailsModal.openOptionsPanel()
+                                anchors.margins: -Math.round(3 * detailsModal.uiScale)
+                                radius: Math.round(15 * detailsModal.uiScale)
+                                color: Theme.withAlpha(Theme.accent2, 0.30)
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Math.round(12 * detailsModal.uiScale)
+                                color: parent.activeGear
+                                       ? Theme.accent2
+                                       : (parent.foc ? Theme.accent : Theme.glass)
+                                border.width: (parent.activeGear || parent.foc) ? 0 : 1
+                                border.color: Theme.glassBorder
+
+                                VectorIcon {
+                                    anchors.centerIn: parent
+                                    width: Math.round(19 * detailsModal.uiScale)
+                                    height: width
+                                    iconName: "gear"
+                                    color: parent.parent.activeGear ? "#ffffff" : (parent.parent.foc ? Theme.accentText : Theme.fg)
+                                    accentColor: parent.parent.activeGear ? "#ffffff" : (parent.parent.foc ? Theme.accentText : Theme.fg)
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: detailsModal.focusedBtn = 1
+                                    onClicked: {
+                                        detailsModal.sfxConfirm()
+                                        detailsModal.openOptionsPanel()
+                                    }
                                 }
                             }
                         }
@@ -1050,460 +1083,571 @@ Item {
                     }
                 }
             }
-        }
-
-        // ==================== MODE B: 4-TAB GAME OPTIONS PANEL (.gd-options) ====================
-        ColumnLayout {
-            visible: detailsModal.optionsOpen
-            anchors.fill: parent
-            anchors.leftMargin: Math.round(30 * detailsModal.uiScale)
-            anchors.rightMargin: Math.round(30 * detailsModal.uiScale)
-            anchors.topMargin: Math.round(24 * detailsModal.uiScale)
-            anchors.bottomMargin: Math.round(24 * detailsModal.uiScale)
-            spacing: Math.round(16 * detailsModal.uiScale)
-
-            // Options Top Header
-            RowLayout {
+            // ==================== INLINE GAME OPTIONS PANEL (.gd-options) — 1:1 SCREENSHOT ====================
+            Rectangle {
+                id: optionsCard
+                visible: detailsModal.optionsOpen
                 Layout.fillWidth: true
-                spacing: Math.round(14 * detailsModal.uiScale)
-
-                Rectangle {
-                    Layout.preferredWidth: Math.round(126 * detailsModal.uiScale)
-                    Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
-                    radius: Math.round(11 * detailsModal.uiScale)
-                    color: backOvMa.containsMouse ? Theme.glassHover : Theme.glass
-                    border.width: 1
-                    border.color: Theme.glassBorder
-
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: Math.round(6 * detailsModal.uiScale)
-                        VectorIcon {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.round(15 * detailsModal.uiScale)
-                            height: width
-                            iconName: "chevron_left"
-                            color: Theme.fg
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Overview"
-                            color: Theme.fg
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(13 * detailsModal.uiScale)
-                            font.weight: Font.DemiBold
-                        }
-                    }
-                    MouseArea {
-                        id: backOvMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            detailsModal.clearTextFocus()
-                            detailsModal.optionsOpen = false
-                            detailsModal.focusedBtn = 1
-                        }
-                    }
-                }
+                Layout.fillHeight: true
+                radius: Math.round(18 * detailsModal.uiScale)
+                color: Theme.isLight ? Qt.rgba(1, 1, 1, 0.88) : Qt.rgba(14/255, 16/255, 25/255, 0.88)
+                border.width: 1
+                border.color: Theme.isLight ? Theme.glassBorder : Qt.rgba(1, 1, 1, 0.11)
+                clip: true
+                opacity: detailsModal.optionsOpen ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: 190; easing.type: Easing.OutCubic } }
 
                 ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(18 * detailsModal.uiScale)
+                    anchors.rightMargin: Math.round(18 * detailsModal.uiScale)
+                    anchors.topMargin: Math.round(14 * detailsModal.uiScale)
+                    anchors.bottomMargin: Math.round(12 * detailsModal.uiScale)
+                    spacing: Math.round(12 * detailsModal.uiScale)
+
+                    // Options Header: "GAME OPTIONS  <Title>" left + compact segmented pill tabs right
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: String(detailsModal.itemData.title || "Item Options")
-                        color: Theme.fg
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Math.round(20 * detailsModal.uiScale)
-                        font.weight: Font.Bold
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        text: detailsModal.sourceLabel + "  ·  " + detailsModal.categoryLabel + " Options"
-                        color: Theme.fg2
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Math.round(12 * detailsModal.uiScale)
-                    }
-                }
+                        spacing: Math.round(12 * detailsModal.uiScale)
 
-                Rectangle {
-                    Layout.preferredWidth: Math.round(38 * detailsModal.uiScale)
-                    Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
-                    radius: width / 2
-                    color: optCloseMa.containsMouse ? Theme.glassHover : Theme.glass
-                    border.width: 1
-                    border.color: Theme.glassBorder
-                    VectorIcon {
-                        anchors.centerIn: parent
-                        width: Math.round(16 * detailsModal.uiScale)
-                        height: width
-                        iconName: "close"
-                        color: Theme.fg
-                    }
-                    MouseArea {
-                        id: optCloseMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: detailsModal.closeRequested()
-                    }
-                }
-            }
+                        Row {
+                            Layout.fillWidth: true
+                            spacing: Math.round(10 * detailsModal.uiScale)
 
-            // 4-Tab Pill Strip: Choose artwork | General | Music | Manage
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Math.round(8 * detailsModal.uiScale)
-
-                Repeater {
-                    model: ["Choose artwork", "General", "Music", "Manage"]
-                    delegate: Rectangle {
-                        required property string modelData
-                        required property int index
-                        readonly property bool activeTab: detailsModal.optionsTab === index
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.round(40 * detailsModal.uiScale)
-                        radius: Math.round(11 * detailsModal.uiScale)
-                        color: activeTab ? Theme.accent : Theme.glass
-                        border.width: activeTab ? 0 : 1
-                        border.color: Theme.glassBorder
-                        gradient: activeTab ? optTabGrad : null
-
-                        Gradient {
-                            id: optTabGrad
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "#8be7ff" }
-                            GradientStop { position: 1.0; color: Theme.accent2 }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "GAME OPTIONS"
+                                color: Theme.fg2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.9
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: String(detailsModal.itemData.title || "Item")
+                                color: Theme.fg
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(14.5 * detailsModal.uiScale)
+                                font.weight: Font.Bold
+                                elide: Text.ElideRight
+                            }
                         }
 
-                        Text {
-                            anchors.centerIn: parent
-                            text: modelData
-                            color: activeTab ? "#090c12" : Theme.fg
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(13.5 * detailsModal.uiScale)
-                            font.weight: activeTab ? Font.Bold : Font.DemiBold
-                        }
+                        // Compact segmented pill bar matching screenshot 1:1
+                        Rectangle {
+                            Layout.preferredWidth: Math.round(segRow.implicitWidth + 8 * detailsModal.uiScale)
+                            Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
+                            radius: height / 2
+                            color: Qt.rgba(1, 1, 1, Theme.isLight ? 0.55 : 0.035)
+                            border.width: 1
+                            border.color: Theme.glassBorder
 
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                detailsModal.clearTextFocus()
-                                detailsModal.optionsTab = index
-                                detailsModal.sfxMove()
+                            Row {
+                                id: segRow
+                                anchors.centerIn: parent
+                                spacing: Math.round(2 * detailsModal.uiScale)
+
+                                Repeater {
+                                    model: ["Choose artwork", "General", "Music", "Manage"]
+                                    delegate: Item {
+                                        required property string modelData
+                                        required property int index
+                                        readonly property bool activeTab: detailsModal.optionsTab === index
+                                        width: Math.round(segLbl.implicitWidth + 24 * detailsModal.uiScale)
+                                        height: Math.round(32 * detailsModal.uiScale)
+
+                                        // Soft outer purple halo glow on active tab pill (exact screenshot match!)
+                                        Rectangle {
+                                            visible: activeTab
+                                            anchors.fill: parent
+                                            anchors.margins: -Math.round(3 * detailsModal.uiScale)
+                                            radius: height / 2
+                                            color: Theme.withAlpha(Theme.accent2, 0.28)
+                                        }
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: height / 2
+                                            color: activeTab ? Theme.accent : (segMa.containsMouse ? Theme.glass : "transparent")
+                                            border.width: activeTab ? 1 : 0
+                                            border.color: Theme.mixColor(Theme.accent, Theme.accent2, 0.5, 1.0)
+                                            gradient: activeTab ? optTabGrad : null
+
+                                            Gradient {
+                                                id: optTabGrad
+                                                orientation: Gradient.Horizontal
+                                                GradientStop { position: 0.0; color: "#8be7ff" }
+                                                GradientStop { position: 0.55; color: "#98a9fc" }
+                                                GradientStop { position: 1.0; color: Theme.accent2 }
+                                            }
+
+                                            Text {
+                                                id: segLbl
+                                                anchors.centerIn: parent
+                                                text: modelData
+                                                color: activeTab ? "#090c12" : (segMa.containsMouse ? Theme.fg : Theme.fg2)
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                                font.weight: activeTab ? Font.Bold : Font.DemiBold
+                                            }
+
+                                            MouseArea {
+                                                id: segMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    detailsModal.clearTextFocus()
+                                                    detailsModal.optionsTab = index
+                                                    optFadeAnim.restart()
+                                                    detailsModal.sfxMove()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            // Scrollable Tab Content Area
-            Flickable {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                contentWidth: width
-                contentHeight: optBody.implicitHeight + Math.round(24 * detailsModal.uiScale)
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-
-                ColumnLayout {
-                    id: optBody
-                    width: parent.width
-                    spacing: Math.round(14 * detailsModal.uiScale)
-
-                    // -------- OPTIONS TAB 0: CHOOSE ARTWORK --------
-                    ColumnLayout {
-                        visible: detailsModal.optionsTab === 0
+                    Rectangle {
                         Layout.fillWidth: true
-                        spacing: Math.round(14 * detailsModal.uiScale)
+                        Layout.preferredHeight: 1
+                        color: Theme.glassBorder
+                    }
 
-                        // Current Artwork Preview Strip (Box Art / Hero / Logo)
-                        RowLayout {
-                            Layout.fillWidth: true
+                    // Scrollable Tab Content Area
+                    Flickable {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        contentWidth: width
+                        contentHeight: optBody.implicitHeight + Math.round(10 * detailsModal.uiScale)
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        ColumnLayout {
+                            id: optBody
+                            width: parent.width
                             spacing: Math.round(12 * detailsModal.uiScale)
+                            opacity: 1.0
 
-                            Repeater {
-                                model: [
-                                    { kind: "grid", label: "Box Art (2:3)", url: String(detailsModal.itemData.gridUrl || "") },
-                                    { kind: "hero", label: "Hero Background", url: String(detailsModal.itemData.heroUrl || "") },
-                                    { kind: "logo", label: "Title Logo", url: String(detailsModal.itemData.logoUrl || "") }
-                                ]
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    readonly property bool selKind: detailsModal.selectedArtKind === modelData.kind
+                            NumberAnimation {
+                                id: optFadeAnim
+                                target: optBody
+                                property: "opacity"
+                                from: 0.38
+                                to: 1.0
+                                duration: 170
+                                easing.type: Easing.OutCubic
+                            }
+
+                            // -------- OPTIONS TAB 0: CHOOSE ARTWORK (1:1 SCREENSHOT: 3 VERTICAL CARDS + FOOTER) --------
+                            ColumnLayout {
+                                visible: detailsModal.optionsTab === 0
+                                Layout.fillWidth: true
+                                spacing: Math.round(12 * detailsModal.uiScale)
+
+                                // 3 Equal Side-by-Side Artwork Cards (Box art, Hero art, Game logo)
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: Math.round(136 * detailsModal.uiScale)
-                                    radius: Math.round(14 * detailsModal.uiScale)
-                                    color: Theme.glass
-                                    border.width: selKind ? 2 : 1
-                                    border.color: selKind ? Theme.accent : Theme.glassBorder
+                                    spacing: Math.round(12 * detailsModal.uiScale)
+
+                                    Repeater {
+                                        model: [
+                                            { kind: "grid", label: "Box art", url: String(detailsModal.itemData.gridUrl || "") },
+                                            { kind: "hero", label: "Hero art", url: String(detailsModal.itemData.heroUrl || "") },
+                                            { kind: "logo", label: "Game logo", url: String(detailsModal.itemData.logoUrl || "") }
+                                        ]
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            readonly property bool selKind: detailsModal.selectedArtKind === modelData.kind
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: Math.round(218 * detailsModal.uiScale)
+                                            radius: Math.round(14 * detailsModal.uiScale)
+                                            color: Qt.rgba(1, 1, 1, Theme.isLight ? 0.55 : 0.028)
+                                            border.width: selKind && detailsModal.sgdbBrowserOpen ? 2 : 1
+                                            border.color: selKind && detailsModal.sgdbBrowserOpen ? Theme.accent : (artCardMa.containsMouse ? Theme.withAlpha(Theme.accent2, 0.55) : Theme.glassBorder)
+
+                                            ColumnLayout {
+                                                anchors.fill: parent
+                                                anchors.margins: Math.round(12 * detailsModal.uiScale)
+                                                spacing: Math.round(10 * detailsModal.uiScale)
+
+                                                // Top row: "Box art" left + "SteamGridDB" pill right
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: Math.round(8 * detailsModal.uiScale)
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.label
+                                                        color: Theme.fg
+                                                        font.family: Theme.fontFamily
+                                                        font.pixelSize: Math.round(14 * detailsModal.uiScale)
+                                                        font.weight: Font.Bold
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Rectangle {
+                                                        Layout.preferredWidth: Math.round(sgdbPillLbl.implicitWidth + 22 * detailsModal.uiScale)
+                                                        Layout.preferredHeight: Math.round(30 * detailsModal.uiScale)
+                                                        radius: Math.round(8 * detailsModal.uiScale)
+                                                        color: Qt.rgba(1, 1, 1, Theme.isLight ? 0.72 : 0.06)
+                                                        border.width: 1
+                                                        border.color: selKind && detailsModal.sgdbBrowserOpen ? Theme.accent : Theme.glassBorder
+
+                                                        Text {
+                                                            id: sgdbPillLbl
+                                                            anchors.centerIn: parent
+                                                            text: "SteamGridDB"
+                                                            color: Theme.fg
+                                                            font.family: Theme.fontFamily
+                                                            font.pixelSize: Math.round(11.5 * detailsModal.uiScale)
+                                                            font.weight: Font.DemiBold
+                                                        }
+
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: {
+                                                                detailsModal.selectedArtKind = modelData.kind
+                                                                detailsModal.sgdbBrowserOpen = true
+                                                                if (detailsModal.selectedSgdbGameId > 0) {
+                                                                    detailsModal.loadSgdbAssetsRequested(detailsModal.selectedSgdbGameId, modelData.kind)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Wide bordered thumbnail preview (matches screenshot 1:1!)
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    Layout.fillHeight: true
+                                                    radius: Math.round(10 * detailsModal.uiScale)
+                                                    color: Qt.rgba(0, 0, 0, 0.36)
+                                                    border.width: 1
+                                                    border.color: Qt.rgba(1, 1, 1, 0.09)
+                                                    clip: true
+
+                                                    Image {
+                                                        anchors.fill: parent
+                                                        anchors.margins: modelData.kind === "logo" ? Math.round(12 * detailsModal.uiScale) : 0
+                                                        source: modelData.url
+                                                        fillMode: modelData.kind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                                                        asynchronous: true
+                                                        smooth: true
+                                                    }
+                                                    Text {
+                                                        visible: !modelData.url
+                                                        anchors.centerIn: parent
+                                                        text: "No artwork"
+                                                        color: Theme.fg2
+                                                        font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                                    }
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: artCardMa
+                                                anchors.fill: parent
+                                                z: -1
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    detailsModal.selectedArtKind = modelData.kind
+                                                    if (detailsModal.selectedSgdbGameId > 0) {
+                                                        detailsModal.loadSgdbAssetsRequested(detailsModal.selectedSgdbGameId, modelData.kind)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Footer Actions Row matching screenshot 1:1:
+                                // Left: "Browse SteamGridDB" (cyan->violet glow) + "Create Custom Art"
+                                // Right: "Re-fetch artwork" + "Reset changes"
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Math.round(10 * detailsModal.uiScale)
+
+                                    Item {
+                                        Layout.preferredWidth: Math.round(168 * detailsModal.uiScale)
+                                        Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: -Math.round(3 * detailsModal.uiScale)
+                                            radius: Math.round(13 * detailsModal.uiScale)
+                                            color: Theme.withAlpha(Theme.accent2, 0.28)
+                                        }
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: Math.round(10 * detailsModal.uiScale)
+                                            gradient: Gradient {
+                                                orientation: Gradient.Horizontal
+                                                GradientStop { position: 0.0; color: "#8be7ff" }
+                                                GradientStop { position: 0.52; color: "#98a9fc" }
+                                                GradientStop { position: 1.0; color: Theme.accent2 }
+                                            }
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: detailsModal.sgdbBrowserOpen ? "Hide SteamGridDB" : "Browse SteamGridDB"
+                                                color: "#090c12"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                                font.weight: Font.Bold
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    detailsModal.sgdbBrowserOpen = !detailsModal.sgdbBrowserOpen
+                                                    detailsModal.sfxConfirm()
+                                                    if (detailsModal.sgdbBrowserOpen && detailsModal.sgdbQuery.trim().length > 0 && (!detailsModal.sgdbSearchResults || detailsModal.sgdbSearchResults.length === 0)) {
+                                                        detailsModal.searchSgdbRequested(detailsModal.sgdbQuery.trim())
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.preferredWidth: Math.round(146 * detailsModal.uiScale)
+                                        Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
+                                        radius: Math.round(10 * detailsModal.uiScale)
+                                        color: Theme.glass
+                                        border.width: 1
+                                        border.color: Theme.glassBorder
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Create Custom Art"
+                                            color: Theme.fg
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                            font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                detailsModal.sgdbBrowserOpen = true
+                                                detailsModal.sfxMove()
+                                            }
+                                        }
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Rectangle {
+                                        Layout.preferredWidth: Math.round(142 * detailsModal.uiScale)
+                                        Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
+                                        radius: Math.round(10 * detailsModal.uiScale)
+                                        color: Theme.glass
+                                        border.width: 1
+                                        border.color: Theme.glassBorder
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Re-fetch artwork"
+                                            color: Theme.fg
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                            font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: detailsModal.refetchArtworkRequested(String(detailsModal.itemData.id || ""))
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.preferredWidth: Math.round(126 * detailsModal.uiScale)
+                                        Layout.preferredHeight: Math.round(38 * detailsModal.uiScale)
+                                        radius: Math.round(10 * detailsModal.uiScale)
+                                        color: Theme.glass
+                                        border.width: 1
+                                        border.color: Theme.glassBorder
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Reset changes"
+                                            color: Theme.fg
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
+                                            font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: detailsModal.resetArtworkRequested(String(detailsModal.itemData.id || ""), detailsModal.selectedArtKind)
+                                        }
+                                    }
+                                }
+
+                                // Expandable Inline SteamGridDB Search & Asset Picker
+                                ColumnLayout {
+                                    visible: detailsModal.sgdbBrowserOpen || (detailsModal.sgdbSearchResults && detailsModal.sgdbSearchResults.length > 0) || (detailsModal.sgdbAssets && detailsModal.sgdbAssets.length > 0)
+                                    Layout.fillWidth: true
+                                    spacing: Math.round(10 * detailsModal.uiScale)
 
                                     RowLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: Math.round(10 * detailsModal.uiScale)
+                                        Layout.fillWidth: true
                                         spacing: Math.round(10 * detailsModal.uiScale)
 
                                         Rectangle {
-                                            Layout.preferredWidth: Math.round(86 * detailsModal.uiScale)
-                                            Layout.fillHeight: true
-                                            radius: Math.round(9 * detailsModal.uiScale)
-                                            color: Qt.rgba(0, 0, 0, 0.35)
-                                            clip: true
-                                            Image {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: Math.round(40 * detailsModal.uiScale)
+                                            radius: Math.round(10 * detailsModal.uiScale)
+                                            color: Qt.rgba(0, 0, 0, 0.30)
+                                            border.width: sgdbInput.activeFocus ? 2 : 1
+                                            border.color: sgdbInput.activeFocus ? Theme.accent : Theme.glassBorder
+
+                                            TextInput {
+                                                id: sgdbInput
                                                 anchors.fill: parent
-                                                source: modelData.url
-                                                fillMode: modelData.kind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
-                                                asynchronous: true
-                                                smooth: true
-                                            }
-                                            Text {
-                                                visible: !modelData.url
-                                                anchors.centerIn: parent
-                                                text: "None"
-                                                color: Theme.fg2
-                                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                                anchors.leftMargin: Math.round(12 * detailsModal.uiScale)
+                                                anchors.rightMargin: Math.round(12 * detailsModal.uiScale)
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                text: detailsModal.sgdbQuery
+                                                onTextEdited: detailsModal.sgdbQuery = text
+                                                color: Theme.fg
+                                                selectionColor: Theme.accent
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                                clip: true
+                                                onAccepted: {
+                                                    if (text.trim().length > 0) detailsModal.searchSgdbRequested(text.trim())
+                                                }
                                             }
                                         }
 
-                                        ColumnLayout {
-                                            Layout.fillWidth: true
-                                            Layout.fillHeight: true
-                                            spacing: Math.round(6 * detailsModal.uiScale)
-
+                                        Rectangle {
+                                            Layout.preferredWidth: Math.round(156 * detailsModal.uiScale)
+                                            Layout.preferredHeight: Math.round(40 * detailsModal.uiScale)
+                                            radius: Math.round(10 * detailsModal.uiScale)
+                                            gradient: Gradient {
+                                                orientation: Gradient.Horizontal
+                                                GradientStop { position: 0.0; color: "#8be7ff" }
+                                                GradientStop { position: 1.0; color: Theme.accent2 }
+                                            }
                                             Text {
-                                                text: modelData.label
-                                                color: Theme.fg
+                                                anchors.centerIn: parent
+                                                text: "Search SteamGridDB"
+                                                color: "#090c12"
                                                 font.family: Theme.fontFamily
-                                                font.pixelSize: Math.round(13 * detailsModal.uiScale)
+                                                font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
                                                 font.weight: Font.Bold
                                             }
-                                            Text {
-                                                text: selKind ? "Selected for SteamGridDB" : "Click to target"
-                                                color: selKind ? Theme.accent : Theme.fg2
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: Math.round(11 * detailsModal.uiScale)
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    detailsModal.clearTextFocus()
+                                                    if (detailsModal.sgdbQuery.trim().length > 0) {
+                                                        detailsModal.searchSgdbRequested(detailsModal.sgdbQuery.trim())
+                                                    }
+                                                }
                                             }
-                                            Item { Layout.fillHeight: true }
-                                            Rectangle {
-                                                Layout.preferredWidth: Math.round(84 * detailsModal.uiScale)
-                                                Layout.preferredHeight: Math.round(28 * detailsModal.uiScale)
-                                                radius: Math.round(8 * detailsModal.uiScale)
-                                                color: Qt.rgba(1, 1, 1, 0.08)
+                                        }
+                                    }
+
+                                    Text {
+                                        visible: detailsModal.sgdbStatus.length > 0
+                                        Layout.fillWidth: true
+                                        text: detailsModal.sgdbStatus
+                                        color: Theme.accent
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(12 * detailsModal.uiScale)
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Flow {
+                                        visible: detailsModal.sgdbSearchResults && detailsModal.sgdbSearchResults.length > 0
+                                        Layout.fillWidth: true
+                                        spacing: Math.round(8 * detailsModal.uiScale)
+
+                                        Repeater {
+                                            model: detailsModal.sgdbSearchResults
+                                            delegate: Rectangle {
+                                                required property var modelData
+                                                readonly property bool isPicked: Number(modelData.id || 0) === detailsModal.selectedSgdbGameId
+                                                width: Math.round(sgdbGameLbl.implicitWidth + 24 * detailsModal.uiScale)
+                                                height: Math.round(30 * detailsModal.uiScale)
+                                                radius: Math.round(9 * detailsModal.uiScale)
+                                                color: isPicked ? Theme.withAlpha(Theme.accent, 0.25) : Theme.glass
                                                 border.width: 1
-                                                border.color: Theme.glassBorder
+                                                border.color: isPicked ? Theme.accent : Theme.glassBorder
+
                                                 Text {
+                                                    id: sgdbGameLbl
                                                     anchors.centerIn: parent
-                                                    text: "Reset"
-                                                    color: Theme.fg
+                                                    text: String(modelData.name || "Game")
+                                                    color: isPicked ? Theme.accent : Theme.fg
                                                     font.family: Theme.fontFamily
-                                                    font.pixelSize: Math.round(11.5 * detailsModal.uiScale)
+                                                    font.pixelSize: Math.round(12 * detailsModal.uiScale)
                                                     font.weight: Font.DemiBold
                                                 }
                                                 MouseArea {
                                                     anchors.fill: parent
                                                     cursorShape: Qt.PointingHandCursor
-                                                    onClicked: detailsModal.resetArtworkRequested(String(detailsModal.itemData.id || ""), modelData.kind)
+                                                    onClicked: {
+                                                        detailsModal.selectedSgdbGameId = Number(modelData.id || 0)
+                                                        detailsModal.loadSgdbAssetsRequested(detailsModal.selectedSgdbGameId, detailsModal.selectedArtKind)
+                                                    }
                                                 }
                                             }
                                         }
                                     }
 
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        z: -1
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            detailsModal.selectedArtKind = modelData.kind
-                                            if (detailsModal.selectedSgdbGameId > 0) {
-                                                detailsModal.loadSgdbAssetsRequested(detailsModal.selectedSgdbGameId, modelData.kind)
+                                    GridLayout {
+                                        visible: detailsModal.sgdbAssets && detailsModal.sgdbAssets.length > 0
+                                        Layout.fillWidth: true
+                                        columns: detailsModal.selectedArtKind === "grid" ? 6 : 3
+                                        columnSpacing: Math.round(10 * detailsModal.uiScale)
+                                        rowSpacing: Math.round(10 * detailsModal.uiScale)
+
+                                        Repeater {
+                                            model: detailsModal.sgdbAssets
+                                            delegate: Rectangle {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: Math.round((detailsModal.selectedArtKind === "grid" ? 148 : 98) * detailsModal.uiScale)
+                                                radius: Math.round(10 * detailsModal.uiScale)
+                                                color: Qt.rgba(0, 0, 0, 0.38)
+                                                border.width: artMa.containsMouse ? 2 : 1
+                                                border.color: artMa.containsMouse ? Theme.accent : Theme.glassBorder
+                                                clip: true
+
+                                                Image {
+                                                    anchors.fill: parent
+                                                    source: String(modelData.thumb || modelData.url || "")
+                                                    fillMode: detailsModal.selectedArtKind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                                                    asynchronous: true
+                                                    smooth: true
+                                                }
+
+                                                MouseArea {
+                                                    id: artMa
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        detailsModal.sfxConfirm()
+                                                        detailsModal.applySgdbAssetRequested(
+                                                            String(detailsModal.itemData.id || ""),
+                                                            detailsModal.selectedArtKind,
+                                                            String(modelData.url || modelData.thumb || "")
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-
-                        // SteamGridDB Search & Auto Re-Fetch Row
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Math.round(10 * detailsModal.uiScale)
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
-                                radius: Math.round(11 * detailsModal.uiScale)
-                                color: Qt.rgba(0, 0, 0, 0.28)
-                                border.width: sgdbInput.activeFocus ? 2 : 1
-                                border.color: sgdbInput.activeFocus ? Theme.accent : Theme.glassBorder
-
-                                TextInput {
-                                    id: sgdbInput
-                                    anchors.fill: parent
-                                    anchors.leftMargin: Math.round(12 * detailsModal.uiScale)
-                                    anchors.rightMargin: Math.round(12 * detailsModal.uiScale)
-                                    verticalAlignment: TextInput.AlignVCenter
-                                    text: detailsModal.sgdbQuery
-                                    onTextEdited: detailsModal.sgdbQuery = text
-                                    color: Theme.fg
-                                    selectionColor: Theme.accent
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(13.5 * detailsModal.uiScale)
-                                    clip: true
-                                    onAccepted: {
-                                        if (text.trim().length > 0) detailsModal.searchSgdbRequested(text.trim())
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.preferredWidth: Math.round(156 * detailsModal.uiScale)
-                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
-                                radius: Math.round(11 * detailsModal.uiScale)
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0.0; color: "#8be7ff" }
-                                    GradientStop { position: 1.0; color: Theme.accent2 }
-                                }
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "Search SteamGridDB"
-                                    color: "#090c12"
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
-                                    font.weight: Font.Bold
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        detailsModal.clearTextFocus()
-                                        if (detailsModal.sgdbQuery.trim().length > 0) {
-                                            detailsModal.searchSgdbRequested(detailsModal.sgdbQuery.trim())
-                                        }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.preferredWidth: Math.round(146 * detailsModal.uiScale)
-                                Layout.preferredHeight: Math.round(42 * detailsModal.uiScale)
-                                radius: Math.round(11 * detailsModal.uiScale)
-                                color: Theme.glass
-                                border.width: 1
-                                border.color: Theme.glassBorder
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "Auto Re-Fetch"
-                                    color: Theme.fg
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Math.round(12.5 * detailsModal.uiScale)
-                                    font.weight: Font.DemiBold
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: detailsModal.refetchArtworkRequested(String(detailsModal.itemData.id || ""))
-                                }
-                            }
-                        }
-
-                        Text {
-                            visible: detailsModal.sgdbStatus.length > 0
-                            Layout.fillWidth: true
-                            text: detailsModal.sgdbStatus
-                            color: Theme.accent
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(12 * detailsModal.uiScale)
-                            wrapMode: Text.WordWrap
-                        }
-
-                        // Matching SteamGridDB Games Pills
-                        Flow {
-                            visible: detailsModal.sgdbSearchResults && detailsModal.sgdbSearchResults.length > 0
-                            Layout.fillWidth: true
-                            spacing: Math.round(8 * detailsModal.uiScale)
-
-                            Repeater {
-                                model: detailsModal.sgdbSearchResults
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    readonly property bool isPicked: Number(modelData.id || 0) === detailsModal.selectedSgdbGameId
-                                    width: Math.round(sgdbGameLbl.implicitWidth + 24 * detailsModal.uiScale)
-                                    height: Math.round(32 * detailsModal.uiScale)
-                                    radius: Math.round(9 * detailsModal.uiScale)
-                                    color: isPicked ? Theme.withAlpha(Theme.accent, 0.25) : Theme.glass
-                                    border.width: 1
-                                    border.color: isPicked ? Theme.accent : Theme.glassBorder
-
-                                    Text {
-                                        id: sgdbGameLbl
-                                        anchors.centerIn: parent
-                                        text: String(modelData.name || "Game")
-                                        color: isPicked ? Theme.accent : Theme.fg
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Math.round(12 * detailsModal.uiScale)
-                                        font.weight: Font.DemiBold
-                                    }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            detailsModal.selectedSgdbGameId = Number(modelData.id || 0)
-                                            detailsModal.loadSgdbAssetsRequested(detailsModal.selectedSgdbGameId, detailsModal.selectedArtKind)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Clickable Artwork Asset Grid
-                        GridLayout {
-                            visible: detailsModal.sgdbAssets && detailsModal.sgdbAssets.length > 0
-                            Layout.fillWidth: true
-                            columns: detailsModal.selectedArtKind === "grid" ? 6 : 3
-                            columnSpacing: Math.round(10 * detailsModal.uiScale)
-                            rowSpacing: Math.round(10 * detailsModal.uiScale)
-
-                            Repeater {
-                                model: detailsModal.sgdbAssets
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: Math.round((detailsModal.selectedArtKind === "grid" ? 168 : 112) * detailsModal.uiScale)
-                                    radius: Math.round(10 * detailsModal.uiScale)
-                                    color: Qt.rgba(0, 0, 0, 0.38)
-                                    border.width: artMa.containsMouse ? 2 : 1
-                                    border.color: artMa.containsMouse ? Theme.accent : Theme.glassBorder
-                                    clip: true
-
-                                    Image {
-                                        anchors.fill: parent
-                                        source: String(modelData.thumb || modelData.url || "")
-                                        fillMode: detailsModal.selectedArtKind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
-                                        asynchronous: true
-                                        smooth: true
-                                    }
-
-                                    MouseArea {
-                                        id: artMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            detailsModal.sfxConfirm()
-                                            detailsModal.applySgdbAssetRequested(
-                                                String(detailsModal.itemData.id || ""),
-                                                detailsModal.selectedArtKind,
-                                                String(modelData.url || modelData.thumb || "")
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
 
                     // -------- OPTIONS TAB 1: GENERAL --------
                     ColumnLayout {
@@ -2215,6 +2359,8 @@ Item {
                                         detailsModal.confirmUninstallOpen = true
                                         detailsModal.focusedBtn = 0
                                     }
+                                }
+                            }
                                 }
                             }
                         }

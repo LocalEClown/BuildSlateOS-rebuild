@@ -109,6 +109,20 @@ QtObject {
                                       : themeName === "black" ? "#0c0c0e"
                                       : "#131722"
 
+    // Exact two-tone Settings 2 surface tokens matching Web UI screenshot
+    readonly property color s2MainBg: themeName === "light" ? "#f8f9fc"
+                                    : themeName === "midnight" ? "#0d1638"
+                                    : themeName === "black" ? "#0c0c0e"
+                                    : "#121621"
+    readonly property color s2SidebarBg: themeName === "light" ? "#e8ecf4"
+                                       : themeName === "midnight" ? "#09112b"
+                                       : themeName === "black" ? "#070709"
+                                       : "#0c0f18"
+    readonly property color s2CardBg: themeName === "light" ? Qt.rgba(15/255, 23/255, 42/255, 0.04)
+                                    : Qt.rgba(1, 1, 1, 0.042)
+    readonly property color s2CardBorder: themeName === "light" ? Qt.rgba(20/255, 23/255, 31/255, 0.13)
+                                        : Qt.rgba(1, 1, 1, 0.10)
+
     // Exact styles.css TopBar / Dock / Focus colors
     readonly property color chipBg: isLight ? Qt.rgba(1, 1, 1, 0.82) : Qt.rgba(14/255, 21/255, 40/255, 0.76)
     readonly property color chipBorder: isLight ? Qt.rgba(15/255, 23/255, 42/255, 0.14) : Qt.rgba(120/255, 148/255, 210/255, 0.30)

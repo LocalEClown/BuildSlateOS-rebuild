@@ -22,7 +22,7 @@ _SPEC.loader.exec_module(launcher)
 
 class TestV099WindowsKeyGuideShortcut(unittest.TestCase):
     def test_version_is_099(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.9.19")
+        self.assertEqual(launcher.VERSION, "0.9.20")
 
     def test_bare_left_and_right_super_tap_toggles_guide(self) -> None:
         tracker = launcher._KeyboardShortcutTracker()

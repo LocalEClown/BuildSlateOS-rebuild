@@ -244,25 +244,58 @@ def extract_ui_tokens(ui_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
     qcols = 5 if _clamp_int(cfg.get("quickGridCols"), 4, 5, 4) == 5 else 4
     qhidden = [str(x) for x in (cfg.get("quickHiddenTiles") or []) if x]
 
+    audio_cfg = cfg.get("audio") if isinstance(cfg.get("audio"), dict) else {}
+    splash_style = str(cfg.get("splashStyle") or "bloom").strip().lower()
+    if splash_style not in ("bloom", "lines", "orbit", "random"):
+        splash_style = "bloom"
+    splash_greet = str(cfg.get("splashGreetings") or "random").strip().lower()
+    if splash_greet not in ("random", "classic"):
+        splash_greet = "random"
+    shelf_vid = str(cfg.get("shelfVideoMode") or "focused").strip().lower()
+    if shelf_vid not in ("focused", "all"):
+        shelf_vid = "focused"
+    raw_pt_mode = str(cfg.get("playtimeMode") or "").strip().lower()
+    if raw_pt_mode in ("hidden", "focused", "all"):
+        pt_mode = raw_pt_mode
+    else:
+        pt_mode = "all" if bool(cfg.get("playtimeOnCards", True)) else "hidden"
+    hold_sel = str(gp_cfg.get("holdSelectToExit") or "apps").strip().lower()
+    if hold_sel not in ("apps", "all"):
+        hold_sel = "apps"
+
     return {
         "theme": theme,
         "accentColor": accent,
         "highlightColor": accent2,
+        "userUiScale": _clamp_float(cfg.get("uiScale"), 0.65, 1.25, 1.0),
         "cardBaseHeight": _clamp_int(layout.get("cardBaseHeight"), 240, 460, 344),
         "cardGap": _clamp_int(layout.get("cardGap"), 12, 56, 28),
         "cardRadius": _clamp_int(layout.get("cardRadius"), 0, 32, 16),
+        "cardMenuHeight": _clamp_int(layout.get("cardMenuHeight"), 480, 920, 700),
+        "maxVisibleCards": _clamp_int(layout.get("maxVisibleCards"), 5, 25, 11),
         "focusScale": _clamp_float(cards.get("focusScale"), 1.04, 1.28, 1.15),
         "focusBorderThickness": _clamp_int(cards.get("focusBorderThickness"), 1, 6, 3),
         "focusBorderColor": focus_border_color,
         "focusGlow": _clamp_int(cards.get("focusGlow"), 0, 64, 36),
         "unfocusedDim": _clamp_float(cards.get("unfocusedDim"), 0.25, 1.0, 0.62),
         "bgDim": round(bg_dim, 3),
+        "bgVideoEnabled": bool(bg.get("video", False)),
+        "splashStyle": splash_style,
+        "splashGreetings": splash_greet,
+        "cardOpenAnim": str(cfg.get("cardOpenAnim") or "zoom").strip().lower(),
+        "cardAnimIntensity": str(cfg.get("cardAnimIntensity") or "normal").strip().lower(),
+        "shelfVideoMode": shelf_vid,
         "showClock": bool(widgets.get("showClock", True)),
         "showDate": bool(widgets.get("showDate", True)),
         "showStatusIcons": bool(widgets.get("showStatusIcons", True)),
         "clock24h": bool(widgets.get("clock24h", False)),
-        "playtimeOnCards": bool(cfg.get("playtimeOnCards", True)),
+        "playtimeOnCards": bool(cfg.get("playtimeOnCards", pt_mode != "hidden")),
+        "playtimeMode": pt_mode,
         "showHeroMeta": bool(cfg.get("showHeroMeta", True)),
+        "holdAOnApps": bool(cfg.get("holdAOnApps", False)),
+        "hideFavoritesInRecent": bool(cfg.get("hideFavoritesInRecent", False)),
+        "showStorefrontUninstalled": bool(cfg.get("showStorefrontUninstalled", False)),
+        "autoHideEmptyRows": bool(cfg.get("autoHideEmptyRows", True)),
         "guideSide": guide_side,
         "guideWidth": _clamp_int(cfg.get("guideWidth"), 240, 760, 380),
         "perfHudEnabled": bool(phud.get("enabled", False)),
@@ -271,6 +304,17 @@ def extract_ui_tokens(ui_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
         "perfHudLevel": hud_lvl_num,
         "perfHudLevelName": hud_lvl_name,
         "backPaddleMode": bp_mode,
+        "dpadNav": bool(gp_cfg.get("dpadNav", True)),
+        "holdSelectToExit": hold_sel,
+        "inAppControllerBridge": bool(gp_cfg.get("inAppControllerBridge", True)),
+        "virtualCursorSpeed": _clamp_int(gp_cfg.get("cursorSpeed"), 4, 30, 14),
+        "musicFadeIn": bool(audio_cfg.get("musicFadeIn", True)),
+        "autoThemeMusic": bool(audio_cfg.get("autoThemeMusic", True)),
+        "permanentThemeMute": bool(audio_cfg.get("permanentThemeMute", False)),
+        "steamSilentAutostart": bool(cfg.get("steamSilentAutostart", False)),
+        "developerMode": bool(cfg.get("developerMode", False)),
+        "showDockEdit": bool(cfg.get("showDockEdit", False)),
+        "editLock": bool(cfg.get("editLock", False)),
         "quickGridCols": qcols,
         "quickHiddenTiles": qhidden,
     }
@@ -1215,6 +1259,33 @@ class BackendClient:
             timeout=6.0,
         )
         return bool(ok and data.get("ok", ok)), str(data.get("message") or data.get("error") or "")
+
+    def fetch_rollback_status(self) -> Dict[str, Any]:
+        if not self.configured:
+            return {}
+        ok, _, data = self._request_json("GET", "/api/desktop/rollback/status", timeout=4.0)
+        return data if ok and isinstance(data, dict) else {}
+
+    def apply_rollback(self) -> Tuple[bool, str]:
+        if not self.configured:
+            return False, "Backend unavailable."
+        ok, _, data = self._request_json("POST", "/api/desktop/rollback", {"confirmed": True}, timeout=15.0)
+        return bool(ok and data.get("ok", ok)), str(data.get("message") or data.get("error") or "")
+
+    def set_ui_mode(self, mode: str, force_native: Optional[bool] = None) -> Tuple[bool, str]:
+        if not self.configured:
+            return False, "Backend unavailable."
+        body: Dict[str, Any] = {"mode": str(mode or "native")}
+        if force_native is not None:
+            body["forceNative"] = bool(force_native)
+        ok, _, data = self._request_json("POST", "/api/desktop/ui-mode", body, timeout=5.0)
+        return bool(ok and data.get("ok", ok)), str(data.get("message") or data.get("error") or "")
+
+    def fetch_update_config(self) -> Dict[str, Any]:
+        if not self.configured:
+            return {}
+        ok, _, data = self._request_json("GET", "/api/desktop/update/config", timeout=4.0)
+        return data if ok and isinstance(data, dict) else {}
 
     def fetch_art_bytes(self, provider_id: str) -> bytes:
         """Fetch /art/*, /api/local-file, or approved local image file bytes."""

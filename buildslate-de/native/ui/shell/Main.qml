@@ -770,39 +770,49 @@ Window {
             onOpenSettingsClicked: win.openSettingsModal()
         }
 
-        // ==================== LAYER 6: Performance HUD (All 6 Placements) ====================
+        // ==================== LAYER 6: Performance HUD (All 6 Placements, cyan->violet border matching screenshot) ====================
         Rectangle {
             id: perfHudPill
             visible: Boolean(bridge && bridge.fpsHudEnabled && bridge.performancePillText)
             z: 35
-            width: Math.round(perfLbl.implicitWidth + 24 * win.uiScale)
-            height: Math.round(32 * win.uiScale)
+            width: Math.round(perfLbl.implicitWidth + 28 * win.uiScale)
+            height: Math.round(34 * win.uiScale)
             radius: Math.round(10 * win.uiScale)
-            color: Qt.rgba(9/255, 12/255, 18/255, 0.84)
-            border.width: 1
-            border.color: Theme.withAlpha(Theme.accent, 0.42)
+            color: Qt.rgba(9/255, 12/255, 18/255, 0.88)
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: Theme.withAlpha(Theme.accent, 0.72) }
+                GradientStop { position: 1.0; color: Theme.withAlpha(Theme.accent2, 0.78) }
+            }
 
             x: {
                 var pos = Theme.perfHudPosition
-                var m = Math.round(24 * win.uiScale)
+                var m = Math.round(20 * win.uiScale)
                 if (pos.indexOf("left") >= 0) return m
                 if (pos.indexOf("center") >= 0) return Math.round((parent.width - width) / 2)
                 return parent.width - width - m
             }
             y: {
                 var pos = Theme.perfHudPosition
-                if (pos.indexOf("bottom") >= 0) return parent.height - height - Math.round(22 * win.uiScale)
-                return Math.round(100 * win.uiScale)
+                if (pos.indexOf("bottom") >= 0) return parent.height - height - Math.round(20 * win.uiScale)
+                return Math.round(14 * win.uiScale)
             }
 
-            Text {
-                id: perfLbl
-                anchors.centerIn: parent
-                text: bridge ? bridge.performancePillText : ""
-                color: Theme.accent
-                font.family: Theme.fontFamily
-                font.pixelSize: Math.round(12 * win.uiScale)
-                font.weight: Font.Bold
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1.5
+                radius: Math.max(4, parent.radius - 1.5)
+                color: Qt.rgba(10/255, 12/255, 22/255, 0.92)
+
+                Text {
+                    id: perfLbl
+                    anchors.centerIn: parent
+                    text: bridge ? bridge.performancePillText : ""
+                    color: Theme.fg
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Math.round(12 * win.uiScale)
+                    font.weight: Font.Bold
+                }
             }
         }
 
@@ -899,7 +909,7 @@ Window {
             updateBusy: bridge ? bridge.updateBusy : false
             updateProgressPct: bridge ? bridge.updateProgressPct : 0
             updateStatusText: bridge ? bridge.updateStatusText : ""
-            versionText: bridge ? bridge.version : "0.9.19"
+            versionText: bridge ? bridge.version : "0.9.20"
 
             onCloseRequested: win.openGuideLocal(false)
             onOpenPowerRequested: win.openPowerModal()
@@ -1034,13 +1044,17 @@ Window {
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.19"
+            versionText: bridge ? bridge.version : "0.9.20"
+            previousVersion: bridge ? bridge.previousVersion : ""
+            updateRepo: bridge ? bridge.updateRepo : "LocalEClown/BuildSlateOS-rebuild"
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check Updates"
+            forceNative: bridge ? bridge.forceNative : false
             fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
             backendConnected: bridge ? bridge.backendConnected : false
             backupCount: bridge ? bridge.backupCount : 0
             runningTasks: bridge ? bridge.runningTasks : []
             audioConfig: bridge ? bridge.audioConfig : ({})
+            uiTokens: bridge ? bridge.uiTokens : ({})
             systemVolume: bridge ? bridge.volume : 75
             guideSide: bridge ? bridge.guideSide : "right"
             guideWidth: bridge ? bridge.guideWidth : 380
@@ -1054,7 +1068,13 @@ Window {
             onLaunchTestOverlayRequested: bridge.launchTestOverlay()
             onSwitchToLegacyRequested: bridge.switchToLegacy()
             onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
+            onRollbackRequested: bridge.rollbackToPrevious()
+            onSetForceNativeRequested: function(en) { bridge.setForceNative(en) }
             onRescanLibraryRequested: bridge.rescanLibrary()
+            onReplaySplashRequested: {
+                win.settingsModalOpen = false
+                win.splashActive = true
+            }
             onSaveBackupRequested: bridge.saveSettingsBackup()
             onRestoreBackupRequested: bridge.restoreLatestBackup()
             onToggleFpsHudRequested: bridge.toggleFpsHud()
@@ -1064,6 +1084,7 @@ Window {
             onPreviewSplashSoundRequested: function(p) { bridge.playSplashSound(p) }
             onFocusTaskRequested: function(iid, title, pid) { bridge.focusTask(iid, title, pid) }
             onTerminateTaskRequested: function(iid, title, pid) { bridge.terminateTask(iid, title, pid) }
+            onDesktopToolRequested: function(tid) { bridge.openDesktopTool(tid) }
             onUpdateSettingRequested: function(k, v) { bridge.updateUiSetting(k, v) }
             onSfxMove: win.sfx("move")
             onSfxConfirm: win.sfx("confirm")
@@ -1117,7 +1138,7 @@ Window {
             active: win.splashActive
             libraryReady: Boolean(bridge && !bridge.libraryLoading)
             splashStyle: bridge ? bridge.splashStyle : "bloom"
-            versionText: bridge ? bridge.version : "0.9.19"
+            versionText: bridge ? bridge.version : "0.9.20"
             uiScale: win.uiScale
             onSoundRequested: {
                 if (bridge) bridge.playSplashSound("")

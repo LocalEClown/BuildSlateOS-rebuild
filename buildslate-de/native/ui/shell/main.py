@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.19).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.20).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -56,7 +56,14 @@ from services.library_client import (
 )
 from services.self_check import run_self_check, summarize_results, to_dict_list
 from services.sound_engine import SoundEngine, extract_audio_config
-from services.ui_mode import EXIT_SWITCH_TO_LEGACY, MODE_LEGACY, write_force_native, write_ui_mode
+from services.ui_mode import (
+    EXIT_SWITCH_TO_LEGACY,
+    MODE_LEGACY,
+    MODE_NATIVE,
+    read_force_native,
+    write_force_native,
+    write_ui_mode,
+)
 from services.updater import check_for_updates, find_updater_script, parse_semver
 from services.watchdog import clear_pending_update, read_pending_update
 from version import LEGACY_BASELINE_VERSION, VERSION
@@ -289,6 +296,7 @@ def main() -> int:
         launchOverlayChanged = Signal()
         appAudioChanged = Signal()
         optionsDataChanged = Signal()
+        systemMetaChanged = Signal()
         guideToggleRequested = Signal()
         guideStateSyncRequested = Signal(bool, bool)
         windowRaiseRequested = Signal()
@@ -306,6 +314,7 @@ def main() -> int:
         _launchOverlayFromThread = Signal(bool, str)
         _appAudioFromThread = Signal(list)
         _optionsDataFromThread = Signal(str, object)
+        _systemMetaFromThread = Signal(str, str)
         _padActionFromThread = Signal(str)
         _guideSyncFromThread = Signal(bool, bool)
         _restartFallbackFromThread = Signal(int)
@@ -324,6 +333,7 @@ def main() -> int:
             self._launchOverlayFromThread.connect(self._apply_launch_overlay)
             self._appAudioFromThread.connect(self._apply_app_audio)
             self._optionsDataFromThread.connect(self._apply_options_data)
+            self._systemMetaFromThread.connect(self._apply_system_meta)
             self._padActionFromThread.connect(self.inputAction.emit)
             self._guideSyncFromThread.connect(self._emit_guide_sync)
             self._restartFallbackFromThread.connect(self._schedule_restart_fallback)
@@ -366,6 +376,9 @@ def main() -> int:
             self._audio_config: Dict[str, Any] = extract_audio_config({})
             self._details_info: Dict[str, Any] = {}
             self._backup_count = 0
+            self._force_native = bool(read_force_native())
+            self._previous_version = ""
+            self._update_repo = "LocalEClown/BuildSlateOS-rebuild"
             self._launch_overlay_open = False
             self._launch_overlay_item: Dict[str, Any] = {}
             self._launch_overlay_status = "Launching…"
@@ -707,6 +720,18 @@ def main() -> int:
         def protonAssigned(self) -> Dict[str, str]:
             return self._proton_assigned
 
+        @Property(bool, notify=systemMetaChanged)
+        def forceNative(self) -> bool:
+            return self._force_native
+
+        @Property(str, notify=systemMetaChanged)
+        def previousVersion(self) -> str:
+            return self._previous_version
+
+        @Property(str, notify=systemMetaChanged)
+        def updateRepo(self) -> str:
+            return self._update_repo
+
         # ---------------- Internal Helpers ----------------
         def _record_alert(self, msg: str) -> None:
             clean = str(msg or "").strip()
@@ -764,6 +789,12 @@ def main() -> int:
             self._backup_count = max(0, int(count))
             self.backupCountChanged.emit()
 
+        def _apply_system_meta(self, prev_ver: str, repo: str) -> None:
+            self._previous_version = str(prev_ver or "").strip()
+            if repo:
+                self._update_repo = str(repo).strip()
+            self.systemMetaChanged.emit()
+
         def _apply_launch_overlay(self, is_open: bool, status_text: str) -> None:
             self._launch_overlay_open = bool(is_open)
             if status_text:
@@ -811,8 +842,16 @@ def main() -> int:
             self._rebuild_views()
             self.libraryChanged.emit()
             if client.configured:
+                def _load_meta() -> None:
+                    self._backupCountFromThread.emit(len(client.list_backups()))
+                    rb = client.fetch_rollback_status()
+                    prev_v = str(rb.get("previousVersion") or "").strip()
+                    uc = client.fetch_update_config()
+                    repo = str(uc.get("repo") or "LocalEClown/BuildSlateOS-rebuild").strip()
+                    self._systemMetaFromThread.emit(prev_v, repo)
+
                 threading.Thread(
-                    target=lambda: self._backupCountFromThread.emit(len(client.list_backups())),
+                    target=_load_meta,
                     daemon=True,
                     name="native-backups-count",
                 ).start()
@@ -1834,7 +1873,17 @@ def main() -> int:
             cur[parts[-1]] = value
             self._ui_cfg = deep_merge_dict(self._ui_cfg, patch)
             self._sync_ui_tokens()
-            if k in ("layout.cardRadius", "playtimeOnCards", "showHeroMeta"):
+            if k in (
+                "layout.cardRadius",
+                "layout.cardBaseHeight",
+                "layout.maxVisibleCards",
+                "playtimeOnCards",
+                "playtimeMode",
+                "showHeroMeta",
+                "hideFavoritesInRecent",
+                "showStorefrontUninstalled",
+                "autoHideEmptyRows",
+            ):
                 self._rebuild_views()
             if client.configured:
                 threading.Thread(
@@ -1842,6 +1891,59 @@ def main() -> int:
                     daemon=True,
                     name="native-save-setting",
                 ).start()
+
+        @Slot(bool)
+        def setForceNative(self, enabled: bool) -> None:
+            val = bool(enabled)
+            self._force_native = val
+            write_force_native(val)
+            self.systemMetaChanged.emit()
+            self._set_status(
+                "Force Native Shell on Boot is ON." if val else "Force Native Shell on Boot is OFF (auto-fallback enabled).",
+                2600,
+            )
+            if client.configured:
+                threading.Thread(
+                    target=lambda: client.set_ui_mode(MODE_NATIVE, force_native=val),
+                    daemon=True,
+                    name="native-force-flag",
+                ).start()
+
+        @Slot()
+        def rollbackToPrevious(self) -> None:
+            if not self._previous_version:
+                self._set_status("No previous version backup saved yet. A backup is created automatically on your next update.", 3500)
+                return
+            self._set_status(f"Rolling back to {self._previous_version}…", 0)
+
+            def _worker() -> None:
+                ok, msg = client.apply_rollback()
+                self._statusFromThread.emit(msg or ("Rollback completed. Restarting…" if ok else "Rollback failed."))
+                if ok:
+                    self._restartFallbackFromThread.emit(600)
+
+            threading.Thread(target=_worker, daemon=True, name="native-rollback").start()
+
+        @Slot(str)
+        def openDesktopTool(self, tool_id: str) -> None:
+            tid = str(tool_id or "").strip().lower()
+            if tid == "lock":
+                self.runQuickAction("lock", {})
+                return
+            if tid in ("control_center", "displays", "wifi", "bluetooth", "audio", "storage", "power_profile"):
+                self.runQuickAction("pc-settings", {})
+                return
+            if tid == "windows":
+                self._set_status("Use the Quick Guide (Win / Super / Guide) or Running Tasks tab to switch windows.", 3000)
+                return
+            if tid == "input_self_check":
+                self.refreshChecks()
+                self._set_status("Self-check refreshed in Diagnostics.", 2500)
+                return
+            if tid == "web_feature":
+                self._set_status("This setup wizard currently runs in the Web Shell — switch anytime from Desktop & System.", 3400)
+                return
+            self._set_status("Opening tool…", 2000)
 
         @Slot()
         def clearAlerts(self) -> None:
