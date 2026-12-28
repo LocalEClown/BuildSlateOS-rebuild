@@ -171,7 +171,7 @@ class TestLibraryClientParityV0910(unittest.TestCase):
 
 class TestQmlWebParityAndHygieneV0910(unittest.TestCase):
     def test_version_is_0910(self) -> None:
-        self.assertEqual(VERSION, "0.9.14")
+        self.assertEqual(VERSION, "0.9.15")
 
     def test_bundled_svg_asset_exists(self) -> None:
         svg_path = ASSETS_DIR / "icon.svg"
@@ -216,7 +216,7 @@ class TestQmlWebParityAndHygieneV0910(unittest.TestCase):
         self.assertIn("bloom", splash)
         self.assertIn("lines", splash)
         self.assertIn("orbit", splash)
-        self.assertIn("0.9.14", splash)
+        self.assertIn("0.9.15", splash)
 
         launch = (SHELL_DIR / "LaunchOverlay.qml").read_text(encoding="utf-8")
         self.assertIn("Return to Launcher", launch)

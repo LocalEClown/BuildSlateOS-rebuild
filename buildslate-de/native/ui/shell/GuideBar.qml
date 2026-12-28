@@ -47,7 +47,7 @@ Item {
     property bool updateBusy: false
     property int updateProgressPct: 0
     property string updateStatusText: ""
-    property string versionText: "0.9.14"
+    property string versionText: "0.9.15"
 
     property bool customizeOpen: false
     property bool perAppAudioExpanded: false

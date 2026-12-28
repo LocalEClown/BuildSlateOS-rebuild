@@ -66,9 +66,9 @@ def _parse_shell_bridge():
 
 
 class NativeShellStartupSafetyTests(unittest.TestCase):
-    def test_versions_synced_at_0914(self):
-        self.assertEqual(launcher.VERSION, "0.9.14")
-        self.assertEqual(NATIVE_VERSION, "0.9.14")
+    def test_versions_synced_at_0915(self):
+        self.assertEqual(launcher.VERSION, "0.9.15")
+        self.assertEqual(NATIVE_VERSION, "0.9.15")
 
     def test_no_string_or_qvariant_in_pyside6_signals(self):
         """PySide6 6.7/6.8+ crashes when Signal(...) uses 'QVariant' string types."""
@@ -90,8 +90,35 @@ class NativeShellStartupSafetyTests(unittest.TestCase):
                 py_argc,
                 f"@Slot on {name} (line {ln}) declares {len(args)} args but def takes {py_argc}",
             )
+            for a in args:
+                self.assertFalse(
+                    "QVariant" in a or "'" in a or '"' in a,
+                    f"@Slot on {name} (line {ln}) uses unsafe string/QVariant type {a!r}",
+                )
         self.assertEqual(slots["setAppAudioVolume"][1], ["str", "int"])
         self.assertEqual(slots["toggleAppAudioMute"][1], ["str", "bool"])
+        self.assertEqual(slots["runQuickAction"][1], ["str", "object"])
+        self.assertEqual(slots["updateUiSetting"][1], ["str", "object"])
+
+    def test_web_to_native_switch_and_ci_qml_check(self):
+        main_src = MAIN_PY.read_text(encoding="utf-8")
+        self.assertIn('"--check-qml"', main_src)
+        self.assertIn("QML check passed: Main.qml loaded cleanly.", main_src)
+
+        launcher_src = (DE_ROOT / "launcher.py").read_text(encoding="utf-8")
+        self.assertIn("last-native-error.txt", launcher_src)
+        self.assertIn('env.pop("COUCH_DE_SHELL_ACTIVE", None)', launcher_src)
+        self.assertIn("elapsed < 15.0", launcher_src)
+        self.assertIn("_read_last_native_error()", launcher_src)
+
+        desktop_js = (DE_ROOT / "js" / "desktop.js").read_text(encoding="utf-8")
+        self.assertIn("Web shell stayed open.", desktop_js)
+        self.assertIn("8000", desktop_js)
+
+        release_yml = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("verify-native-qml:", release_yml)
+        self.assertIn("python3 buildslate-de/native/ui/shell/main.py --check-qml", release_yml)
+        self.assertIn("needs.verify-native-qml.result == 'success'", release_yml)
 
     def test_signal_emit_and_connect_arity(self):
         bridge, signals, _, _, methods = _parse_shell_bridge()

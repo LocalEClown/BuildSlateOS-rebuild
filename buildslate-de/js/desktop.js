@@ -633,8 +633,24 @@
     );
     if (!(r.data && r.data.restarting)) {
       state.uiModeBusy = false;
-      notifyUpdateChange();
+      await getUiMode();
       await refreshSession();
+    } else {
+      setTimeout(async () => {
+        if (!state.uiModeBusy) return;
+        state.uiModeBusy = false;
+        const fresh = await getUiMode();
+        if (fresh && fresh.lastError) {
+          state.hooks.toast(fresh.lastError);
+        } else {
+          state.hooks.toast(
+            cleanMode === "native"
+              ? "Web shell stayed open. Try clicking Switch to Native Shell again or restart BuildSlateDE."
+              : "Switch timed out. Please try again."
+          );
+        }
+        notifyUpdateChange();
+      }, 8000);
     }
     return { ok: true, data: r.data };
   }

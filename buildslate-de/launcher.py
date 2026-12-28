@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.14"
+VERSION = "0.9.15"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -20221,6 +20221,35 @@ def install_desktop_environment(uninstall=False):
     return subprocess.call(cmd)
 
 
+def _last_native_error_path():
+    return os.path.join(_state_dir(), "last-native-error.txt")
+
+
+def _read_last_native_error():
+    try:
+        with open(_last_native_error_path(), "r", encoding="utf-8", errors="replace") as f:
+            return f.read().strip()[:400]
+    except Exception:
+        return ""
+
+
+def _write_last_native_error(msg):
+    path = _last_native_error_path()
+    text = str(msg or "").strip()[:400]
+    try:
+        if not text:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        os.makedirs(_state_dir(), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
 def _ui_mode_path():
     return os.path.join(_state_dir(), "ui-mode")
 
@@ -20282,7 +20311,7 @@ def _desktop_ui_mode_info():
     native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
     native_exists = os.path.isfile(native_entry)
     pyside_ok, missing_mod = _check_native_pyside_modules()
-    fallback_msg = _LAST_NATIVE_FALLBACK_REASON
+    fallback_msg = _LAST_NATIVE_FALLBACK_REASON or _read_last_native_error()
     if not fallback_msg and native_exists and not pyside_ok:
         fallback_msg = "Missing Python Qt6 module: %s (run System Update to install python3-pyside6)." % (missing_mod or "PySide6")
     return {
@@ -20317,20 +20346,30 @@ def _desktop_set_ui_mode(req_body=None):
     if raw_mode == "native":
         os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)
     want_restart = bool(req.get("restart", False))
+    will_restart = bool(want_restart and not DRY_LAUNCH)
     msg = (
         "Switching to the new BuildSlateOS native shell…"
         if raw_mode == "native"
         else "Switching to the legacy web shell (v0.7.41 UI)…"
     )
-    if want_restart and not DRY_LAUNCH:
+    if will_restart:
         global _SHELL_SWITCH_TARGET
-        _SHELL_SWITCH_TARGET = raw_mode
         if raw_mode == "native":
-            def _delayed_switch_to_native():
-                time.sleep(0.3)
-                _terminate_launcher_browsers()
-            threading.Thread(target=_delayed_switch_to_native, daemon=True, name="ui-mode-switch-native").start()
+            has_managed = (
+                (_LAUNCHER_BROWSER_PROC is not None and _LAUNCHER_BROWSER_PROC.poll() is None)
+                or bool(_launcher_browser_pids())
+            )
+            if not has_managed:
+                will_restart = False
+                msg = "Saved Native Shell mode. Restart BuildSlateDE to open the native shell."
+            else:
+                _SHELL_SWITCH_TARGET = raw_mode
+                def _delayed_switch_to_native():
+                    time.sleep(0.3)
+                    _terminate_launcher_browsers()
+                threading.Thread(target=_delayed_switch_to_native, daemon=True, name="ui-mode-switch-native").start()
         else:
+            _SHELL_SWITCH_TARGET = raw_mode
             def _delayed_switch_restart():
                 time.sleep(0.3)
                 _perform_power_action("restart")
@@ -20338,8 +20377,8 @@ def _desktop_set_ui_mode(req_body=None):
     return 200, {
         "ok": True,
         "mode": raw_mode,
-        "restarting": bool(want_restart and not DRY_LAUNCH),
-        "switching": bool(want_restart and not DRY_LAUNCH),
+        "restarting": will_restart,
+        "switching": will_restart,
         "message": msg if want_restart else ("Saved UI mode: %s" % raw_mode),
         "version": VERSION,
     }
@@ -20365,6 +20404,7 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         return None
 
     env = dict(os.environ)
+    env.pop("COUCH_DE_SHELL_ACTIVE", None)
     env["BUILDSLATE_DE_HOME"] = APP_DIR
     env["BUILDSLATE_MANAGED_LAUNCH"] = "1"
     if backend_url:
@@ -20380,6 +20420,7 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
             env["QT_QPA_PLATFORM"] = "xcb"
 
     _LAST_NATIVE_FALLBACK_REASON = ""
+    _write_last_native_error("")
     _NATIVE_SHELL_ACTIVE = True
     _stop_native_overlay_host()
     log_path = os.path.join(_state_dir(), "native-shell.log")
@@ -20403,6 +20444,7 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         rc = proc.wait()
     except Exception as e:
         _LAST_NATIVE_FALLBACK_REASON = "Native shell failed to start: %s" % e
+        _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
         log("Native shell failed to start (%s) — falling back to legacy web shell." % e)
         return None
     finally:
@@ -20416,10 +20458,11 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
     elapsed = time.monotonic() - started_at
     if rc == 42:
         _LAST_NATIVE_FALLBACK_REASON = ""
+        _write_last_native_error("")
         log("User requested switch back to legacy web shell (v0.7.41 UI).")
         os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
         return None
-    if rc != 0 and elapsed < 6.0:
+    if rc != 0 and elapsed < 15.0:
         tail_detail = ""
         try:
             with open(log_path, "r", encoding="utf-8", errors="replace") as rf:
@@ -20438,8 +20481,11 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
             if tail_detail
             else "Native shell crashed on startup (code %s after %.1fs)." % (rc, elapsed)
         )
+        _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
         log("Native shell exited early (rc=%s after %.1fs) — safely falling back to legacy web shell. %s" % (rc, elapsed, tail_detail))
         return None
+    if rc == 0:
+        _write_last_native_error("")
     return int(rc)
 
 
@@ -20605,6 +20651,7 @@ def main():
                 _SHELL_SWITCH_TARGET = None
                 _LAUNCHER_BROWSER_PROC = None
                 os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)
+                os.environ.pop("COUCH_DE_SHELL_ACTIVE", None)
                 continue
 
             if _SHELL_RESTART_REQUESTED:

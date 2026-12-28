@@ -35,9 +35,35 @@ jobs:
           name: buildslate-overlay-host-linux
           path: buildslate-de/native/bin/buildslate-overlay-host
 
+  verify-native-qml:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Fedora PySide6 and Qt6 QML runtime
+        run: |
+          dnf install -y \
+            python3 python3-pyside6 qt6-qtdeclarative qt6-qtsvg qt6-qtdeclarative-devel
+
+      - name: Lint QML files with qmllint (informational)
+        run: |
+          QMLLINT="$(command -v qmllint-qt6 || command -v /usr/lib64/qt6/bin/qmllint || true)"
+          if [ -n "$QMLLINT" ]; then
+            "$QMLLINT" -I buildslate-de/native/ui buildslate-de/native/ui/shell/*.qml buildslate-de/native/ui/tokens/*.qml || true
+          else
+            echo "qmllint not found in container; proceeding with PySide6 offscreen load check."
+          fi
+
+      - name: Verify Main.qml loads cleanly on real Fedora Qt6/PySide6
+        run: |
+          QT_QPA_PLATFORM=offscreen python3 buildslate-de/native/ui/shell/main.py --check-qml
+
   release:
-    needs: build-overlay
-    if: always() && (needs.build-overlay.result == 'success' || needs.build-overlay.result == 'failure')
+    needs: [build-overlay, verify-native-qml]
+    if: always() && needs.verify-native-qml.result == 'success' && (needs.build-overlay.result == 'success' || needs.build-overlay.result == 'failure')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -70,7 +96,7 @@ jobs:
         id: ver
         run: |
           APP_VER="$(sed -nE 's/^VERSION[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\1/p' buildslate-de/launcher.py | head -n 1)"
-          APP_VER="${APP_VER:-0.9.14}"
+          APP_VER="${APP_VER:-0.9.15}"
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
           echo "Resolved BuildSlateDE version: v$APP_VER"
 

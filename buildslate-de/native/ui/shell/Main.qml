@@ -899,7 +899,7 @@ Window {
             updateBusy: bridge ? bridge.updateBusy : false
             updateProgressPct: bridge ? bridge.updateProgressPct : 0
             updateStatusText: bridge ? bridge.updateStatusText : ""
-            versionText: bridge ? bridge.version : "0.9.14"
+            versionText: bridge ? bridge.version : "0.9.15"
 
             onCloseRequested: win.openGuideLocal(false)
             onOpenPowerRequested: win.openPowerModal()
@@ -1034,7 +1034,7 @@ Window {
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.14"
+            versionText: bridge ? bridge.version : "0.9.15"
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check Updates"
             fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
             backendConnected: bridge ? bridge.backendConnected : false
@@ -1117,7 +1117,7 @@ Window {
             active: win.splashActive
             libraryReady: Boolean(bridge && !bridge.libraryLoading)
             splashStyle: bridge ? bridge.splashStyle : "bloom"
-            versionText: bridge ? bridge.version : "0.9.14"
+            versionText: bridge ? bridge.version : "0.9.15"
             uiScale: win.uiScale
             onSoundRequested: {
                 if (bridge) bridge.playSplashSound("")

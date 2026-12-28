@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.14).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.15).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -101,7 +101,9 @@ def main() -> int:
         print(f"Import detail: {exc}", file=sys.stderr)
         return 1
 
-    app = QGuiApplication(sys.argv)
+    check_qml = "--check-qml" in sys.argv[1:]
+    qt_argv = [sys.argv[0]] + [a for a in sys.argv[1:] if a != "--check-qml"]
+    app = QGuiApplication(qt_argv)
     app.setApplicationName("BuildSlateOS Native")
     app.setApplicationVersion(VERSION)
     try:
@@ -302,8 +304,9 @@ def main() -> int:
         _guideSyncFromThread = Signal(bool, bool)
         _restartFallbackFromThread = Signal(int)
 
-        def __init__(self) -> None:
+        def __init__(self, offline_check: bool = False) -> None:
             super().__init__()
+            self._offline_check = bool(offline_check)
             self._statusFromThread.connect(self._set_status)
             self._libraryFromThread.connect(self._apply_library_payload)
             self._quickStatusFromThread.connect(self._apply_quick_status)
@@ -412,19 +415,19 @@ def main() -> int:
             # SSE stop handle
             self._stop_event = threading.Event()
 
-            # Timers: clock (10s) and quick status/running/telemetry poll (3.0s)
-            self._clock_timer = QTimer(self)
-            self._clock_timer.timeout.connect(self._update_clock)
-            self._clock_timer.start(10000)
+            if not self._offline_check:
+                self._clock_timer = QTimer(self)
+                self._clock_timer.timeout.connect(self._update_clock)
+                self._clock_timer.start(10000)
 
-            self._poll_timer = QTimer(self)
-            self._poll_timer.timeout.connect(self._poll_system_async)
-            self._poll_timer.start(3000)
+                self._poll_timer = QTimer(self)
+                self._poll_timer.timeout.connect(self._poll_system_async)
+                self._poll_timer.start(3000)
 
-            self.refreshLibrary()
-            if client.configured:
-                self._poll_system_async()
-                self._start_input_sse()
+                self.refreshLibrary()
+                if client.configured:
+                    self._poll_system_async()
+                    self._start_input_sse()
 
         def shutdown(self) -> None:
             self._stop_event.set()
@@ -1593,11 +1596,16 @@ def main() -> int:
                 return
             self._start_check_update()
 
-        @Slot(str, "QVariant")
+        @Slot(str, object)
         def runQuickAction(self, action: str, payload: Any = None) -> None:
             act = str(action or "").strip()
             if not act:
                 return
+            if hasattr(payload, "toVariant"):
+                try:
+                    payload = payload.toVariant()
+                except Exception:
+                    payload = None
             extra = dict(payload) if isinstance(payload, dict) else {}
 
             def _worker() -> None:
@@ -1800,12 +1808,17 @@ def main() -> int:
             next_theme = VALID_THEMES[(idx + 1) % len(VALID_THEMES)]
             self.updateUiSetting("theme", next_theme)
 
-        @Slot(str, "QVariant")
+        @Slot(str, object)
         def updateUiSetting(self, key: str, value: Any) -> None:
             """Live-update a single UI setting (supports dotted keys like 'layout.cardGap') and persist to /api/config."""
             k = str(key or "").strip()
             if not k:
                 return
+            if hasattr(value, "toVariant"):
+                try:
+                    value = value.toVariant()
+                except Exception:
+                    pass
             parts = k.split(".")
             patch: Dict[str, Any] = {}
             cur = patch
@@ -2133,7 +2146,7 @@ def main() -> int:
     engine.addImportPath(str(NATIVE_ROOT / "ui"))
     engine.addImageProvider("art", ArtImageProvider())
 
-    bridge = ShellBridge()
+    bridge = ShellBridge(offline_check=check_qml)
     app.aboutToQuit.connect(bridge.shutdown)
     engine.rootContext().setContextProperty("bridge", bridge)
 
@@ -2198,13 +2211,36 @@ def main() -> int:
 
     qml_file = Path(__file__).resolve().parent / "Main.qml"
     engine.load(QUrl.fromLocalFile(str(qml_file)))
+    if qml_errors:
+        for err_line in qml_errors:
+            print(err_line, file=sys.stderr, flush=True)
     if not engine.rootObjects():
-        if qml_errors:
-            for err_line in qml_errors:
-                print(err_line, file=sys.stderr, flush=True)
-        else:
+        if not qml_errors:
             print("Failed to load Main.qml (no QML details reported)", file=sys.stderr, flush=True)
         return 1
+
+    if check_qml:
+        fatal_markers = (
+            "is not a type",
+            "ReferenceError",
+            "TypeError",
+            "SyntaxError",
+            "Cannot assign",
+            "Cannot read property",
+            "Unable to assign",
+            "is not installed",
+            "module \"",
+            "error:",
+        )
+        fatal_errors = [
+            ln for ln in qml_errors
+            if any(marker.lower() in ln.lower() for marker in fatal_markers)
+        ]
+        if fatal_errors:
+            print(f"QML check failed with {len(fatal_errors)} fatal error(s).", file=sys.stderr, flush=True)
+            return 1
+        print("QML check passed: Main.qml loaded cleanly.", flush=True)
+        return 0
 
     # Acknowledge a healthy startup only AFTER Main.qml loads successfully
     if read_pending_update() is not None:
