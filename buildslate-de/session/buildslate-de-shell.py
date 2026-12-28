@@ -160,6 +160,10 @@ def run_webkit_gtk4(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
             webview.set_background_color(rgba)
         except Exception:
             pass
+        try:
+            webview.set_zoom_level(1.0)
+        except Exception:
+            pass
 
         def on_crash(wv, reason):
             elapsed = time.monotonic() - started_at
@@ -320,6 +324,10 @@ def run_webkit_gtk3(url: str, title: str, fullscreen: bool, dmabuf_disabled: boo
     webview = WebKit2.WebView.new_with_user_content_manager(ucm)
     webview.set_settings(settings)
     webview.set_background_color(rgba)
+    try:
+        webview.set_zoom_level(1.0)
+    except Exception:
+        pass
 
     def on_crash(wv, reason):
         elapsed = time.monotonic() - started_at
@@ -426,6 +434,10 @@ def run_qtwebengine(url: str, title: str, fullscreen: bool, api_token: str = "")
     view.setWindowTitle(title)
     view.setWindowFlags(Qt.WindowType.FramelessWindowHint)
     view.page().setBackgroundColor(QColor("#0c0e14"))
+    try:
+        view.setZoomFactor(1.0)
+    except Exception:
+        pass
     s = view.settings()
     s.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
     s.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)

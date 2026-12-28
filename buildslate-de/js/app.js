@@ -609,7 +609,7 @@
     const w = Math.max(320, Number(wRaw) || 1920);
     const h = Math.max(240, Number(hRaw) || 1080);
     const ratio = Math.min(w / 1920, h / 1080);
-    const clamped = Math.max(0.65, Math.min(1.15, 0.25 + 0.75 * ratio));
+    const clamped = Math.max(0.45, Math.min(1.15, ratio));
     return Math.round(clamped * 100) / 100;
   }
 
@@ -18471,6 +18471,17 @@
       setInterval(tickClock, 15000);
     }
     let resizeScaleTimer = null;
+    const syncViewportScaleNow = () => {
+      if ((ui.uiScale || "auto") === "auto") {
+        applyStyles();
+      } else if (!IS_GUIDE_OVERLAY_ONLY) {
+        reportShellMetrics(activeUiScale);
+      }
+      if (!IS_GUIDE_OVERLAY_ONLY) positionTracks();
+    };
+    window.addEventListener("load", syncViewportScaleNow);
+    setTimeout(syncViewportScaleNow, 250);
+    setTimeout(syncViewportScaleNow, 800);
     window.addEventListener("resize", () => {
       if ((ui.uiScale || "auto") === "auto") {
         clearTimeout(resizeScaleTimer);

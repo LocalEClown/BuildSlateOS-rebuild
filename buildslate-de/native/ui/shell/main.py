@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.16).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.17).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -449,7 +449,7 @@ def main() -> int:
         def libraryLoading(self) -> bool:
             return self._library_loading
 
-        @Property("QVariantList", notify=tabsChanged)
+        @Property(list, notify=tabsChanged)
         def tabs(self) -> List[Dict[str, Any]]:
             return self._tabs
 
@@ -457,15 +457,15 @@ def main() -> int:
         def activeTabIndex(self) -> int:
             return self._active_tab_index
 
-        @Property("QVariantList", notify=visibleItemsChanged)
+        @Property(list, notify=visibleItemsChanged)
         def visibleItems(self) -> List[Dict[str, Any]]:
             return self._visible_items
 
-        @Property("QVariantList", notify=dockChanged)
+        @Property(list, notify=dockChanged)
         def dockItems(self) -> List[Dict[str, Any]]:
             return self._dock_items
 
-        @Property("QVariantList", notify=dockChanged)
+        @Property(list, notify=dockChanged)
         def dockStorefronts(self) -> List[Dict[str, str]]:
             return self._dock_storefronts
 
@@ -481,7 +481,7 @@ def main() -> int:
         def guideWidth(self) -> int:
             return self._guide_width
 
-        @Property("QVariantMap", notify=themeChanged)
+        @Property(dict, notify=themeChanged)
         def uiTokens(self) -> Dict[str, Any]:
             return self._ui_tokens
 
@@ -529,7 +529,7 @@ def main() -> int:
         def performancePillText(self) -> str:
             return self._performance_pill_text
 
-        @Property("QVariantMap", notify=telemetryChanged)
+        @Property(dict, notify=telemetryChanged)
         def perfMetrics(self) -> Dict[str, Any]:
             return self._perf_metrics
 
@@ -545,15 +545,15 @@ def main() -> int:
         def runningTitle(self) -> str:
             return self._running_title
 
-        @Property("QVariantList", notify=launchStatusChanged)
+        @Property(list, notify=launchStatusChanged)
         def runningTasks(self) -> List[Dict[str, Any]]:
             return self._running_tasks
 
-        @Property("QVariantList", notify=checksChanged)
+        @Property(list, notify=checksChanged)
         def checks(self) -> List[Dict[str, str]]:
             return self._checks
 
-        @Property("QVariantMap", notify=checksChanged)
+        @Property(dict, notify=checksChanged)
         def summary(self) -> Dict[str, int]:
             return self._summary
 
@@ -561,7 +561,7 @@ def main() -> int:
         def statusMessage(self) -> str:
             return self._status_message
 
-        @Property("QVariantList", notify=alertsChanged)
+        @Property(list, notify=alertsChanged)
         def alerts(self) -> List[Dict[str, str]]:
             return self._alerts
 
@@ -577,7 +577,7 @@ def main() -> int:
         def updateButtonLabel(self) -> str:
             return self._update_button_label
 
-        @Property("QVariantMap", notify=audioConfigChanged)
+        @Property(dict, notify=audioConfigChanged)
         def audioConfig(self) -> Dict[str, Any]:
             return self._audio_config
 
@@ -617,7 +617,7 @@ def main() -> int:
         def dndEnabled(self) -> bool:
             return self._dnd_enabled
 
-        @Property("QVariantMap", notify=detailsInfoChanged)
+        @Property(dict, notify=detailsInfoChanged)
         def detailsInfo(self) -> Dict[str, Any]:
             return self._details_info
 
@@ -629,7 +629,7 @@ def main() -> int:
         def launchOverlayOpen(self) -> bool:
             return self._launch_overlay_open
 
-        @Property("QVariantMap", notify=launchOverlayChanged)
+        @Property(dict, notify=launchOverlayChanged)
         def launchOverlayItem(self) -> Dict[str, Any]:
             return self._launch_overlay_item
 
@@ -669,19 +669,19 @@ def main() -> int:
         def quickGridCols(self) -> int:
             return int(self._ui_tokens.get("quickGridCols") or 4)
 
-        @Property("QVariantList", notify=themeChanged)
+        @Property(list, notify=themeChanged)
         def quickHiddenTiles(self) -> List[str]:
             return list(self._ui_tokens.get("quickHiddenTiles") or [])
 
-        @Property("QVariantList", notify=appAudioChanged)
+        @Property(list, notify=appAudioChanged)
         def appAudioStreams(self) -> List[Dict[str, Any]]:
             return self._app_audio_streams
 
-        @Property("QVariantList", notify=optionsDataChanged)
+        @Property(list, notify=optionsDataChanged)
         def sgdbSearchResults(self) -> List[Dict[str, Any]]:
             return self._sgdb_results
 
-        @Property("QVariantList", notify=optionsDataChanged)
+        @Property(list, notify=optionsDataChanged)
         def sgdbAssets(self) -> List[Dict[str, Any]]:
             return self._sgdb_assets
 
@@ -689,15 +689,15 @@ def main() -> int:
         def sgdbStatus(self) -> str:
             return self._sgdb_status
 
-        @Property("QVariantList", notify=optionsDataChanged)
+        @Property(list, notify=optionsDataChanged)
         def themeCandidates(self) -> List[Dict[str, Any]]:
             return self._theme_candidates
 
-        @Property("QVariantList", notify=optionsDataChanged)
+        @Property(list, notify=optionsDataChanged)
         def protonTools(self) -> List[Dict[str, Any]]:
             return self._proton_tools
 
-        @Property("QVariantMap", notify=optionsDataChanged)
+        @Property(dict, notify=optionsDataChanged)
         def protonAssigned(self) -> Dict[str, str]:
             return self._proton_assigned
 

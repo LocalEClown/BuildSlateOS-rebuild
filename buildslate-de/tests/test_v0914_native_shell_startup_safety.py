@@ -66,12 +66,14 @@ def _parse_shell_bridge():
 
 
 class NativeShellStartupSafetyTests(unittest.TestCase):
-    def test_versions_synced_at_0916(self):
-        self.assertEqual(launcher.VERSION, "0.9.16")
-        self.assertEqual(NATIVE_VERSION, "0.9.16")
+    def test_versions_synced_at_0917(self):
+        self.assertEqual(launcher.VERSION, "0.9.17")
+        self.assertEqual(NATIVE_VERSION, "0.9.17")
 
     def test_no_string_or_qvariant_in_pyside6_signals(self):
-        """PySide6 6.7/6.8+ crashes when Signal(...) uses 'QVariant' string types."""
+        """PySide6 6.7/6.8+ crashes when Signal/Property uses 'QVariant' string types."""
+        main_src = MAIN_PY.read_text(encoding="utf-8")
+        self.assertNotIn("QVariant", main_src, "main.py must not use QVariant string type hints")
         _, signals, _, _, _ = _parse_shell_bridge()
         self.assertIn("_optionsDataFromThread", signals)
         self.assertEqual(signals["_optionsDataFromThread"][1], ["str", "object"])
@@ -105,6 +107,14 @@ class NativeShellStartupSafetyTests(unittest.TestCase):
         self.assertIn('"--check-qml"', main_src)
         self.assertIn("QML check passed: Main.qml loaded cleanly.", main_src)
         self.assertIn("write_force_native(False)", main_src)
+
+        shell_py = (DE_ROOT / "session" / "buildslate-de-shell.py").read_text(encoding="utf-8")
+        self.assertIn("webview.set_zoom_level(1.0)", shell_py)
+        self.assertIn("view.setZoomFactor(1.0)", shell_py)
+
+        app_js = (DE_ROOT / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("Math.max(0.45, Math.min(1.15, ratio))", app_js)
+        self.assertIn("syncViewportScaleNow", app_js)
 
         launcher_src = (DE_ROOT / "launcher.py").read_text(encoding="utf-8")
         self.assertIn("last-native-error.txt", launcher_src)
