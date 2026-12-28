@@ -132,7 +132,7 @@ class TestVerbatimTwoToneDockSvgs(unittest.TestCase):
 
 class TestNativeUpdateAndRestartFlow(unittest.TestCase):
     def test_version_bumped_to_0911(self) -> None:
-        self.assertEqual(VERSION, "0.9.20")
+        self.assertEqual(VERSION, "0.9.21")
 
     def test_update_button_action_state_machine(self) -> None:
         self.assertEqual(plan_update_button_action(True, False, False), "noop")

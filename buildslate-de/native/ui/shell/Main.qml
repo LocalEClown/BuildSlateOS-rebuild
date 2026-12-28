@@ -909,7 +909,7 @@ Window {
             updateBusy: bridge ? bridge.updateBusy : false
             updateProgressPct: bridge ? bridge.updateProgressPct : 0
             updateStatusText: bridge ? bridge.updateStatusText : ""
-            versionText: bridge ? bridge.version : "0.9.20"
+            versionText: bridge ? bridge.version : "0.9.21"
 
             onCloseRequested: win.openGuideLocal(false)
             onOpenPowerRequested: win.openPowerModal()
@@ -1044,7 +1044,7 @@ Window {
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.20"
+            versionText: bridge ? bridge.version : "0.9.21"
             previousVersion: bridge ? bridge.previousVersion : ""
             updateRepo: bridge ? bridge.updateRepo : "LocalEClown/BuildSlateOS-rebuild"
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check Updates"
@@ -1138,7 +1138,7 @@ Window {
             active: win.splashActive
             libraryReady: Boolean(bridge && !bridge.libraryLoading)
             splashStyle: bridge ? bridge.splashStyle : "bloom"
-            versionText: bridge ? bridge.version : "0.9.20"
+            versionText: bridge ? bridge.version : "0.9.21"
             uiScale: win.uiScale
             onSoundRequested: {
                 if (bridge) bridge.playSplashSound("")
