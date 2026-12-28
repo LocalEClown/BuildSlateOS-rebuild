@@ -1,0 +1,270 @@
+"""Regression tests for v0.9.14 Native Shell PySide6/QML startup safety.
+
+Guards against the v0.9.13 startup crash (Signal(str, 'QVariant') failing on
+Fedora PySide6 6.7/6.8+) and statically validates every QML <-> ShellBridge,
+Main.qml <-> child component, Theme.qml, and QML syntax contract so broken
+native shell builds can never ship silently.
+"""
+
+import ast
+import pathlib
+import re
+import sys
+import unittest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+DE_ROOT = REPO_ROOT / "buildslate-de"
+NATIVE_ROOT = DE_ROOT / "native"
+SHELL_DIR = NATIVE_ROOT / "ui" / "shell"
+THEME_QML = NATIVE_ROOT / "ui" / "tokens" / "Theme.qml"
+MAIN_PY = SHELL_DIR / "main.py"
+
+for p in (str(DE_ROOT), str(NATIVE_ROOT)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import launcher  # noqa: E402
+from services.library_client import build_tabs, enrich_item_for_qml, extract_ui_tokens  # noqa: E402
+from version import VERSION as NATIVE_VERSION  # noqa: E402
+
+
+def _parse_shell_bridge():
+    tree = ast.parse(MAIN_PY.read_text(encoding="utf-8"))
+    bridge = next(
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.ClassDef) and n.name == "ShellBridge"
+    )
+    signals = {}
+    props = set()
+    slots = {}
+    methods = {}
+    for item in bridge.body:
+        if isinstance(item, ast.Assign):
+            for t in item.targets:
+                if (
+                    isinstance(t, ast.Name)
+                    and isinstance(item.value, ast.Call)
+                    and getattr(item.value.func, "id", None) == "Signal"
+                ):
+                    signals[t.id] = (item.lineno, [ast.unparse(a) for a in item.value.args])
+        elif isinstance(item, ast.FunctionDef):
+            n_total = len(item.args.args) - 1
+            n_def = len(item.args.defaults)
+            methods[item.name] = (n_total - n_def, n_total)
+            for d in item.decorator_list:
+                if isinstance(d, ast.Call):
+                    fn = getattr(d.func, "id", None)
+                    if fn == "Property":
+                        props.add(item.name)
+                    elif fn == "Slot":
+                        slots[item.name] = (
+                            item.lineno,
+                            [ast.unparse(a) for a in d.args],
+                            n_total,
+                        )
+    return bridge, signals, props, slots, methods
+
+
+class NativeShellStartupSafetyTests(unittest.TestCase):
+    def test_versions_synced_at_0914(self):
+        self.assertEqual(launcher.VERSION, "0.9.14")
+        self.assertEqual(NATIVE_VERSION, "0.9.14")
+
+    def test_no_string_or_qvariant_in_pyside6_signals(self):
+        """PySide6 6.7/6.8+ crashes when Signal(...) uses 'QVariant' string types."""
+        _, signals, _, _, _ = _parse_shell_bridge()
+        self.assertIn("_optionsDataFromThread", signals)
+        self.assertEqual(signals["_optionsDataFromThread"][1], ["str", "object"])
+        for name, (ln, args) in signals.items():
+            for a in args:
+                self.assertFalse(
+                    "'" in a or '"' in a or "QVariant" in a,
+                    f"Signal {name} at line {ln} uses unsafe string/QVariant type {a!r}",
+                )
+
+    def test_slots_arity_and_concrete_app_audio_signatures(self):
+        _, _, _, slots, _ = _parse_shell_bridge()
+        for name, (ln, args, py_argc) in slots.items():
+            self.assertEqual(
+                len(args),
+                py_argc,
+                f"@Slot on {name} (line {ln}) declares {len(args)} args but def takes {py_argc}",
+            )
+        self.assertEqual(slots["setAppAudioVolume"][1], ["str", "int"])
+        self.assertEqual(slots["toggleAppAudioMute"][1], ["str", "bool"])
+
+    def test_signal_emit_and_connect_arity(self):
+        bridge, signals, _, _, methods = _parse_shell_bridge()
+        for node in ast.walk(bridge):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr == "emit" and isinstance(node.func.value, ast.Attribute):
+                    sname = node.func.value.attr
+                    if sname in signals:
+                        expected = len(signals[sname][1])
+                        self.assertEqual(
+                            len(node.args),
+                            expected,
+                            f"Line {node.lineno}: {sname}.emit() passed {len(node.args)} args, expected {expected}",
+                        )
+                elif node.func.attr == "connect" and isinstance(node.func.value, ast.Attribute):
+                    sname = node.func.value.attr
+                    if sname in signals and node.args and isinstance(node.args[0], ast.Attribute):
+                        mname = node.args[0].attr
+                        if mname in methods:
+                            lo, hi = methods[mname]
+                            argc = len(signals[sname][1])
+                            self.assertTrue(
+                                lo <= argc <= hi,
+                                f"Line {node.lineno}: {sname}({argc}) connected to {mname}({lo}..{hi})",
+                            )
+
+    def test_all_qml_bridge_and_theme_references_exist(self):
+        _, signals, props, slots, _ = _parse_shell_bridge()
+        theme_src = THEME_QML.read_text(encoding="utf-8")
+        theme_syms = set(re.findall(r"(?:readonly\s+)?property\s+\S+\s+(\w+)\s*:", theme_src))
+        theme_syms |= set(re.findall(r"\bfunction\s+(\w+)\s*\(", theme_src))
+
+        for qml in sorted(SHELL_DIR.glob("*.qml")):
+            txt = qml.read_text(encoding="utf-8")
+            for m in re.finditer(r"\bbridge\.(\w+)\s*(\()?", txt):
+                name, is_call = m.group(1), bool(m.group(2))
+                if is_call:
+                    self.assertTrue(
+                        name in slots or name in signals,
+                        f"{qml.name}: missing bridge slot/signal bridge.{name}()",
+                    )
+                else:
+                    self.assertTrue(
+                        name in props or name in signals or name in slots or name.startswith("on"),
+                        f"{qml.name}: missing bridge property bridge.{name}",
+                    )
+            for m in re.finditer(r"\bTheme\.(\w+)", txt):
+                self.assertIn(
+                    m.group(1),
+                    theme_syms,
+                    f"{qml.name}: missing Theme.{m.group(1)} in Theme.qml",
+                )
+
+    def test_main_qml_child_component_bindings_exist(self):
+        comp_props = {}
+        comp_signals = {}
+        for qml in sorted(SHELL_DIR.glob("*.qml")):
+            txt = qml.read_text(encoding="utf-8")
+            comp_props[qml.stem] = set(re.findall(r"^    (?:readonly\s+)?property\s+\S+\s+(\w+)\s*:", txt, re.M))
+            comp_signals[qml.stem] = set(re.findall(r"^    signal\s+(\w+)\s*\(", txt, re.M))
+
+        main_txt = (SHELL_DIR / "Main.qml").read_text(encoding="utf-8")
+        base_item_props = {
+            "id", "anchors", "width", "height", "x", "y", "z", "visible",
+            "opacity", "enabled", "focus", "clip", "scale", "rotation",
+            "Layout", "Keys", "state", "states", "transitions", "layer",
+        }
+        for comp in comp_props:
+            if comp == "Main":
+                continue
+            for m in re.finditer(rf"^\s*{comp}\s*\{{", main_txt, re.M):
+                depth = 0
+                i = m.end() - 1
+                while i < len(main_txt):
+                    ch = main_txt[i]
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    if depth == 1 and ch == "\n":
+                        eol = main_txt.find("\n", i + 1)
+                        if eol == -1:
+                            eol = len(main_txt)
+                        s = main_txt[i + 1 : eol].strip()
+                        if s and not s.startswith("//") and not s.startswith("/*"):
+                            pm = re.match(r"^([a-zA-Z_]\w*)(?:\.(\w+))?\s*:", s)
+                            if pm:
+                                key = pm.group(1)
+                                if key in base_item_props:
+                                    pass
+                                elif key.startswith("on") and len(key) > 2 and key[2].isupper():
+                                    sig = key[2].lower() + key[3:]
+                                    if sig.endswith("Changed"):
+                                        self.assertIn(sig[:-7], comp_props[comp] | base_item_props, f"Main.qml -> {comp}.{key}")
+                                    else:
+                                        self.assertIn(sig, comp_signals[comp], f"Main.qml -> {comp}.{key}")
+                                else:
+                                    self.assertIn(key, comp_props[comp], f"Main.qml -> {comp}.{key}")
+                    i += 1
+
+    def test_all_qml_files_have_balanced_delimiters_and_no_controls_import(self):
+        for qml in list(sorted(SHELL_DIR.glob("*.qml"))) + [THEME_QML]:
+            txt = qml.read_text(encoding="utf-8")
+            self.assertNotIn("QtQuick.Controls", txt, f"{qml.name} must not depend on QtQuick.Controls")
+            stack = []
+            in_block = False
+            for ln, line in enumerate(txt.splitlines(), 1):
+                j = 0
+                in_str = None
+                while j < len(line):
+                    c = line[j]
+                    n = line[j + 1] if j + 1 < len(line) else ""
+                    if in_block:
+                        if c == "*" and n == "/":
+                            in_block = False
+                            j += 2
+                            continue
+                        j += 1
+                        continue
+                    if in_str:
+                        if c == "\\":
+                            j += 2
+                            continue
+                        if c == in_str:
+                            in_str = None
+                        j += 1
+                        continue
+                    if c == "/" and n == "/":
+                        break
+                    if c == "/" and n == "*":
+                        in_block = True
+                        j += 2
+                        continue
+                    if c in ('"', "'"):
+                        in_str = c
+                        j += 1
+                        continue
+                    if c in "([{":
+                        stack.append((c, ln))
+                    elif c in ")]}":
+                        expected = {"(": ")", "[": "]", "{": "}"}
+                        self.assertTrue(stack, f"{qml.name}:{ln} unexpected closing {c!r}")
+                        open_c, open_ln = stack.pop()
+                        self.assertEqual(
+                            expected[open_c],
+                            c,
+                            f"{qml.name}:{ln} mismatched {c!r} for {open_c!r} opened at line {open_ln}",
+                        )
+                    j += 1
+                self.assertIsNone(in_str, f"{qml.name}:{ln} unterminated string literal")
+            self.assertEqual(stack, [], f"{qml.name} unclosed delimiters: {stack}")
+
+    def test_main_py_flushes_startup_tracebacks(self):
+        src = MAIN_PY.read_text(encoding="utf-8")
+        self.assertIn("traceback.print_exc(file=sys.stderr)", src)
+        self.assertIn("flush=True", src)
+
+    def test_library_client_handles_null_or_malformed_config(self):
+        for cfg in (
+            {},
+            {"theme": None, "guideWidth": None, "quickGridCols": None, "quickHiddenTiles": None, "performanceHud": None, "gamepad": None},
+            {"theme": "midnight", "guideWidth": "invalid", "quickGridCols": "5", "quickHiddenTiles": "mute", "performanceHud": {"enabled": True, "position": None, "level": None}},
+        ):
+            tok = extract_ui_tokens(cfg)
+            self.assertIn("guideWidth", tok)
+            self.assertIn("quickGridCols", tok)
+            enriched = enrich_item_for_qml({"id": "steam:1", "title": "Hades", "musicTrimStart": None}, cfg, set())
+            self.assertEqual(enriched["id"], "steam:1")
+            tabs = build_tabs([{"id": "steam:1", "title": "Hades", "source": "steam"}], cfg)
+            self.assertGreaterEqual(len(tabs), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

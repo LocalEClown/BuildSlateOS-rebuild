@@ -47,7 +47,7 @@ Item {
     property bool updateBusy: false
     property int updateProgressPct: 0
     property string updateStatusText: ""
-    property string versionText: "0.9.13"
+    property string versionText: "0.9.14"
 
     property bool customizeOpen: false
     property bool perAppAudioExpanded: false
@@ -82,8 +82,8 @@ Item {
     signal recheckUpdatesRequested()
     signal switchLegacyRequested()
     signal refreshAppAudioRequested()
-    signal setAppAudioVolumeRequested(var streamId, int vol)
-    signal toggleAppAudioMuteRequested(var streamId, bool muted)
+    signal setAppAudioVolumeRequested(string streamId, int vol)
+    signal toggleAppAudioMuteRequested(string streamId, bool muted)
     signal focusTaskRequested(string itemId, string title, int pid)
     signal terminateTaskRequested(string itemId, string title, int pid)
     signal clearAlertsRequested()
@@ -92,7 +92,7 @@ Item {
     signal sfxConfirm()
 
     readonly property int clampedDrawerW: Math.max(240, Math.min(760, drawerWidth > 0 ? drawerWidth : 380))
-    readonly property int panelW: Math.max(320, Math.min(Math.round(parent.width * 0.58), Math.round(clampedDrawerW * uiScale)))
+    readonly property int panelW: Math.max(320, Math.min(Math.round((parent ? parent.width : 1920) * 0.58), Math.round(clampedDrawerW * uiScale)))
     readonly property int effectiveGridCols: quickGridCols === 5 ? 5 : 4
     readonly property var tabLabels: ["Controls", "System", "Tasks", "Alerts"]
     readonly property color sectionTitleColor: Theme.mixColor(Theme.accent2, Theme.accent, 0.52, 1.0)
@@ -1025,7 +1025,7 @@ Item {
                                                 MouseArea {
                                                     anchors.fill: parent
                                                     cursorShape: Qt.PointingHandCursor
-                                                    onClicked: drawerRoot.toggleAppAudioMuteRequested(modelData.id, !sMuted)
+                                                    onClicked: drawerRoot.toggleAppAudioMuteRequested(String(modelData.id !== undefined ? modelData.id : ""), !sMuted)
                                                 }
                                             }
                                         }
@@ -1051,7 +1051,7 @@ Item {
                                                 cursorShape: Qt.PointingHandCursor
                                                 function setStreamX(mx) {
                                                     var pct = Math.max(0, Math.min(100, Math.round((mx / Math.max(1, width)) * 100)))
-                                                    drawerRoot.setAppAudioVolumeRequested(modelData.id, pct)
+                                                    drawerRoot.setAppAudioVolumeRequested(String(modelData.id !== undefined ? modelData.id : ""), pct)
                                                 }
                                                 onPressed: function(mouse) { setStreamX(mouse.x) }
                                                 onPositionChanged: function(mouse) { if (pressed) setStreamX(mouse.x) }

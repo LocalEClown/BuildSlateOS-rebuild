@@ -7,7 +7,7 @@ Item {
     property bool active: true
     property bool libraryReady: false
     property string splashStyle: "bloom" // "bloom" | "lines" | "orbit" | "random"
-    property string versionText: "0.9.13"
+    property string versionText: "0.9.14"
     property real uiScale: 1.0
 
     signal finished()

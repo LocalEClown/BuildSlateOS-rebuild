@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.13).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.14).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
@@ -296,7 +297,7 @@ def main() -> int:
         _backupCountFromThread = Signal(int)
         _launchOverlayFromThread = Signal(bool, str)
         _appAudioFromThread = Signal(list)
-        _optionsDataFromThread = Signal(str, "QVariant")
+        _optionsDataFromThread = Signal(str, object)
         _padActionFromThread = Signal(str)
         _guideSyncFromThread = Signal(bool, bool)
         _restartFallbackFromThread = Signal(int)
@@ -1491,24 +1492,28 @@ def main() -> int:
 
             threading.Thread(target=_worker, daemon=True, name="native-app-audio-get").start()
 
-        @Slot("QVariant", int)
-        def setAppAudioVolume(self, stream_id: Any, volume: int) -> None:
+        @Slot(str, int)
+        def setAppAudioVolume(self, stream_id: str, volume: int) -> None:
             if not client.configured:
                 return
+            sid_clean = str(stream_id or "").strip()
+            sid_arg: Any = int(sid_clean) if sid_clean.isdigit() else sid_clean
 
             def _worker() -> None:
-                _, streams = client.set_app_audio(stream_id, volume=max(0, min(150, int(volume))))
+                _, streams = client.set_app_audio(sid_arg, volume=max(0, min(150, int(volume))))
                 self._appAudioFromThread.emit(streams)
 
             threading.Thread(target=_worker, daemon=True, name="native-app-audio-vol").start()
 
-        @Slot("QVariant", bool)
-        def toggleAppAudioMute(self, stream_id: Any, muted: bool) -> None:
+        @Slot(str, bool)
+        def toggleAppAudioMute(self, stream_id: str, muted: bool) -> None:
             if not client.configured:
                 return
+            sid_clean = str(stream_id or "").strip()
+            sid_arg: Any = int(sid_clean) if sid_clean.isdigit() else sid_clean
 
             def _worker() -> None:
-                _, streams = client.set_app_audio(stream_id, muted=bool(muted))
+                _, streams = client.set_app_audio(sid_arg, muted=bool(muted))
                 self._appAudioFromThread.emit(streams)
 
             threading.Thread(target=_worker, daemon=True, name="native-app-audio-mute").start()
@@ -2196,9 +2201,9 @@ def main() -> int:
     if not engine.rootObjects():
         if qml_errors:
             for err_line in qml_errors:
-                print(err_line, file=sys.stderr)
+                print(err_line, file=sys.stderr, flush=True)
         else:
-            print("Failed to load Main.qml (no QML details reported)", file=sys.stderr)
+            print("Failed to load Main.qml (no QML details reported)", file=sys.stderr, flush=True)
         return 1
 
     # Acknowledge a healthy startup only AFTER Main.qml loads successfully
@@ -2209,4 +2214,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        raise SystemExit(1)
