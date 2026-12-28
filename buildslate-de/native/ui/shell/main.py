@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.15).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.16).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -50,7 +50,7 @@ from services.library_client import (
 )
 from services.self_check import run_self_check, summarize_results, to_dict_list
 from services.sound_engine import SoundEngine, extract_audio_config
-from services.ui_mode import EXIT_SWITCH_TO_LEGACY, MODE_LEGACY, write_ui_mode
+from services.ui_mode import EXIT_SWITCH_TO_LEGACY, MODE_LEGACY, write_force_native, write_ui_mode
 from services.updater import check_for_updates, find_updater_script, parse_semver
 from services.watchdog import clear_pending_update, read_pending_update
 from version import LEGACY_BASELINE_VERSION, VERSION
@@ -1923,6 +1923,7 @@ def main() -> int:
         @Slot()
         def switchToLegacy(self) -> None:
             self._stop_event.set()
+            write_force_native(False)
             write_ui_mode(MODE_LEGACY)
             managed = os.environ.get("BUILDSLATE_MANAGED_LAUNCH") == "1"
             if managed:

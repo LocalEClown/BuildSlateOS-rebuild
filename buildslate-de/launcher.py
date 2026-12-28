@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.15"
+VERSION = "0.9.16"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -9295,7 +9295,10 @@ def _verify_update_archive_sha256(archive_path, asset_url="", checksum_url="", a
             "error": "",
         }
 
-    reason = checksum_fetch_err or "This release does not include a SHA-256 checksum file."
+    reason = checksum_fetch_err or (
+        "No SHA-256 checksum file was found for this release yet. "
+        "If you just pushed to GitHub, wait 2–4 minutes for GitHub Actions to finish building the release and its .sha256 file, then tap Re-check."
+    )
     return {
         "ok": False,
         "status": "missing",
@@ -10143,7 +10146,10 @@ def _desktop_apply_update(req_body=None):
                         expectedSha256="",
                         requiresChecksumConfirm=True,
                         error=chk.get("error") or "No SHA-256 checksum file found for this release.",
-                        message="No SHA-256 checksum file was found for %s. Confirm to install anyway, or cancel." % target_version,
+                        message=(
+                            "No SHA-256 checksum was found for %s yet. Wait 2–4 minutes for GitHub Actions to finish publishing the release, or confirm to install anyway."
+                            % target_version
+                        ),
                         shouldReloadShell=False,
                     )
                     return
@@ -20250,11 +20256,86 @@ def _write_last_native_error(msg):
         pass
 
 
+def _force_native_path():
+    return os.path.join(_state_dir(), "force-native")
+
+
+def _is_force_native():
+    if os.environ.get("BUILDSLATE_FORCE_NATIVE") == "1":
+        return True
+    try:
+        with open(_force_native_path(), "r", encoding="utf-8", errors="ignore") as f:
+            return f.read().strip().lower() in ("1", "true", "yes", "on", "native")
+    except Exception:
+        return False
+
+
+def _set_force_native(enabled):
+    flag = bool(enabled)
+    path = _force_native_path()
+    try:
+        if not flag:
+            os.environ.pop("BUILDSLATE_FORCE_NATIVE", None)
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        os.makedirs(_state_dir(), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("1\n")
+        os.replace(tmp, path)
+    except Exception as e:
+        log("Warning: could not update force-native:", e)
+
+
+def _prompt_force_native_failure(reason_text, log_path):
+    """Show a zero-terminal native dialog when Force Native is ON and Native Shell crashed."""
+    msg = (
+        "Force Native Shell is enabled, so BuildSlateDE did not silently switch to the Web Shell.\n\n"
+        "Reason: %s\n\n"
+        "Log: %s\n\n"
+        "Retry Native Shell, or disable Force Native and open the Web Shell?"
+    ) % (reason_text or "Native shell exited unexpectedly.", log_path)
+    if shutil.which("kdialog"):
+        try:
+            rc = subprocess.call(
+                [
+                    "kdialog",
+                    "--title", "BuildSlateOS Native Shell Error",
+                    "--yesno", msg,
+                    "--yes-label", "Retry Native Shell",
+                    "--no-label", "Open Web Shell",
+                ],
+                timeout=300,
+            )
+            return "retry" if rc == 0 else "web"
+        except Exception:
+            pass
+    if shutil.which("zenity"):
+        try:
+            rc = subprocess.call(
+                [
+                    "zenity", "--question",
+                    "--title=BuildSlateOS Native Shell Error",
+                    "--text=" + msg,
+                    "--ok-label=Retry Native Shell",
+                    "--cancel-label=Open Web Shell",
+                ],
+                timeout=300,
+            )
+            return "retry" if rc == 0 else "web"
+        except Exception:
+            pass
+    return "exit"
+
+
 def _ui_mode_path():
     return os.path.join(_state_dir(), "ui-mode")
 
 
 def _get_ui_mode():
+    if _is_force_native():
+        return "native"
     try:
         with open(_ui_mode_path(), "r", encoding="utf-8", errors="ignore") as f:
             val = f.read().strip().lower()
@@ -20318,6 +20399,7 @@ def _desktop_ui_mode_info():
         "ok": True,
         "activeShell": "native" if _NATIVE_SHELL_ACTIVE else "web",
         "mode": _get_ui_mode(),
+        "forceNative": _is_force_native(),
         "nativeEntryExists": native_exists,
         "pysideAvailable": pyside_ok,
         "missingModule": missing_mod,
@@ -20330,7 +20412,27 @@ def _desktop_ui_mode_info():
 
 def _desktop_set_ui_mode(req_body=None):
     req = req_body if isinstance(req_body, dict) else {}
+    has_force_toggle = "forceNative" in req
     raw_mode = str(req.get("mode") or "").strip().lower()
+    if not raw_mode and has_force_toggle:
+        force_val = bool(req.get("forceNative"))
+        _set_force_native(force_val)
+        if force_val:
+            _set_ui_mode("native")
+            os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)
+        return 200, {
+            "ok": True,
+            "mode": _get_ui_mode(),
+            "forceNative": _is_force_native(),
+            "restarting": False,
+            "switching": False,
+            "message": (
+                "Force Native Shell on Boot enabled. BuildSlateDE will refuse to silently fall back to the Web Shell."
+                if force_val
+                else "Force Native Shell on Boot disabled. Automatic Web fallback is back on."
+            ),
+            "version": VERSION,
+        }
     if raw_mode not in ("native", "legacy"):
         return 400, {"ok": False, "error": "mode must be 'native' or 'legacy'"}
     info = _desktop_ui_mode_info()
@@ -20342,6 +20444,10 @@ def _desktop_set_ui_mode(req_body=None):
                 "ok": False,
                 "error": "PySide6 is not installed on this PC yet. Run System Update to install it automatically.",
             }
+    if has_force_toggle:
+        _set_force_native(bool(req.get("forceNative")))
+    elif raw_mode == "legacy":
+        _set_force_native(False)
     _set_ui_mode(raw_mode)
     if raw_mode == "native":
         os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)
@@ -20377,6 +20483,7 @@ def _desktop_set_ui_mode(req_body=None):
     return 200, {
         "ok": True,
         "mode": raw_mode,
+        "forceNative": _is_force_native(),
         "restarting": will_restart,
         "switching": will_restart,
         "message": msg if want_restart else ("Saved UI mode: %s" % raw_mode),
@@ -20386,13 +20493,15 @@ def _desktop_set_ui_mode(req_body=None):
 
 def _try_launch_native_shell(session_mode=False, backend_url="", session_token=""):
     global _LAST_NATIVE_FALLBACK_REASON, _NATIVE_SHELL_ACTIVE, _NATIVE_SHELL_PROC
+    force_native = _is_force_native()
     native_entry = os.path.join(APP_DIR, "native", "ui", "shell", "main.py")
     if not os.path.isfile(native_entry):
         _LAST_NATIVE_FALLBACK_REASON = "Native shell files are missing from this install."
+        _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
         return None
-    if os.environ.get("BUILDSLATE_FORCE_LEGACY") == "1":
+    if not force_native and os.environ.get("BUILDSLATE_FORCE_LEGACY") == "1":
         return None
-    if _get_ui_mode() == "legacy":
+    if not force_native and _get_ui_mode() == "legacy":
         return None
     pyside_ok, missing_mod = _check_native_pyside_modules()
     if not pyside_ok:
@@ -20400,6 +20509,7 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
             "Missing Python Qt6 module: %s (run System Update to install python3-pyside6)."
             % (missing_mod or "PySide6")
         )
+        _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
         log("Native shell skipped:", _LAST_NATIVE_FALLBACK_REASON)
         return None
 
@@ -20419,49 +20529,72 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         elif env.get("DISPLAY"):
             env["QT_QPA_PLATFORM"] = "xcb"
 
-    _LAST_NATIVE_FALLBACK_REASON = ""
-    _write_last_native_error("")
-    _NATIVE_SHELL_ACTIVE = True
-    _stop_native_overlay_host()
-    log_path = os.path.join(_state_dir(), "native-shell.log")
-    try:
-        os.makedirs(_state_dir(), exist_ok=True)
-    except Exception:
-        pass
-    log("Launching Native BuildSlateOS Qt6/QML shell:", native_entry, "(backend:", backend_url or "offline", ")")
-    started_at = time.monotonic()
-    log_fh = None
-    try:
-        log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
-        proc = subprocess.Popen(
-            [sys.executable, native_entry],
-            env=env,
-            stdout=log_fh,
-            stderr=log_fh,
-            start_new_session=True,
-        )
-        _NATIVE_SHELL_PROC = proc
-        rc = proc.wait()
-    except Exception as e:
-        _LAST_NATIVE_FALLBACK_REASON = "Native shell failed to start: %s" % e
-        _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
-        log("Native shell failed to start (%s) — falling back to legacy web shell." % e)
-        return None
-    finally:
-        _NATIVE_SHELL_PROC = None
-        _NATIVE_SHELL_ACTIVE = False
-        if log_fh is not None:
-            try:
-                log_fh.close()
-            except Exception:
-                pass
-    elapsed = time.monotonic() - started_at
-    if rc == 42:
+    max_attempts = 3 if force_native else 1
+    attempt = 0
+    rc = 0
+    elapsed = 0.0
+    while attempt < max_attempts:
+        attempt += 1
         _LAST_NATIVE_FALLBACK_REASON = ""
         _write_last_native_error("")
-        log("User requested switch back to legacy web shell (v0.7.41 UI).")
-        os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
-        return None
+        _NATIVE_SHELL_ACTIVE = True
+        _stop_native_overlay_host()
+        log_path = os.path.join(_state_dir(), "native-shell.log")
+        try:
+            os.makedirs(_state_dir(), exist_ok=True)
+        except Exception:
+            pass
+        log(
+            "Launching Native BuildSlateOS Qt6/QML shell:",
+            native_entry,
+            "(backend:", backend_url or "offline",
+            ", forceNative=%s, attempt=%d/%d)" % (force_native, attempt, max_attempts),
+        )
+        started_at = time.monotonic()
+        log_fh = None
+        try:
+            log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
+            proc = subprocess.Popen(
+                [sys.executable, native_entry],
+                env=env,
+                stdout=log_fh,
+                stderr=log_fh,
+                start_new_session=True,
+            )
+            _NATIVE_SHELL_PROC = proc
+            rc = proc.wait()
+        except Exception as e:
+            _LAST_NATIVE_FALLBACK_REASON = "Native shell failed to start: %s" % e
+            _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
+            log("Native shell failed to start (%s)" % e)
+            if not force_native:
+                return None
+            rc = 1
+        finally:
+            _NATIVE_SHELL_PROC = None
+            _NATIVE_SHELL_ACTIVE = False
+            if log_fh is not None:
+                try:
+                    log_fh.close()
+                except Exception:
+                    pass
+        elapsed = time.monotonic() - started_at
+        if rc == 42:
+            _LAST_NATIVE_FALLBACK_REASON = ""
+            _write_last_native_error("")
+            _set_force_native(False)
+            log("User requested switch back to legacy web shell (v0.7.41 UI).")
+            os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
+            return None
+        if rc == 0:
+            _write_last_native_error("")
+            return 0
+        if force_native and attempt < max_attempts and elapsed < 15.0:
+            log("Force Native active: native shell exited (rc=%s after %.1fs) — retrying..." % (rc, elapsed))
+            time.sleep(1.0)
+            continue
+        break
+
     if rc != 0 and elapsed < 15.0:
         tail_detail = ""
         try:
@@ -20482,6 +20615,17 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
             else "Native shell crashed on startup (code %s after %.1fs)." % (rc, elapsed)
         )
         _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
+        if force_native:
+            log("Force Native active: refusing silent Web fallback (rc=%s after %.1fs). %s" % (rc, elapsed, tail_detail))
+            choice = _prompt_force_native_failure(_LAST_NATIVE_FALLBACK_REASON, log_path)
+            if choice == "retry":
+                return _try_launch_native_shell(session_mode=session_mode, backend_url=backend_url, session_token=session_token)
+            if choice == "web":
+                _set_force_native(False)
+                _set_ui_mode("legacy")
+                os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
+                return None
+            return int(rc)
         log("Native shell exited early (rc=%s after %.1fs) — safely falling back to legacy web shell. %s" % (rc, elapsed, tail_detail))
         return None
     if rc == 0:
@@ -20501,12 +20645,16 @@ def main():
     ap.add_argument("--uninstall-de", action="store_true", help="remove BuildSlateDE login-screen Desktop Environment")
     ap.add_argument("--session", action="store_true", help="run as the active Native Linux Desktop Environment session shell")
     ap.add_argument("--legacy", action="store_true", help="force the legacy web shell (v0.7.41 UI) for this launch")
+    ap.add_argument("--force-native", action="store_true", help="force Native Qt6/QML shell on boot and never silently fall back to the web shell")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
     VERBOSE, DRY_LAUNCH = args.verbose, args.dry_launch
     if args.session:
         os.environ["COUCH_DE_SESSION"] = "1"
-    if args.legacy:
+    if args.force_native:
+        os.environ["BUILDSLATE_FORCE_NATIVE"] = "1"
+        os.environ.pop("BUILDSLATE_FORCE_LEGACY", None)
+    elif args.legacy and not _is_force_native():
         os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
     mig_receipt = _migrate_legacy_config_dir()
     open_log()
@@ -20593,7 +20741,7 @@ def main():
             return 0
 
     global _SHELL_SWITCH_TARGET, _SHELL_RESTART_REQUESTED
-    force_legacy_once = bool(args.legacy)
+    force_legacy_once = bool(args.legacy and not _is_force_native())
     last_rc = 0
     try:
         while True:

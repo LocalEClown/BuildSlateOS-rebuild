@@ -66,9 +66,9 @@ def _parse_shell_bridge():
 
 
 class NativeShellStartupSafetyTests(unittest.TestCase):
-    def test_versions_synced_at_0915(self):
-        self.assertEqual(launcher.VERSION, "0.9.15")
-        self.assertEqual(NATIVE_VERSION, "0.9.15")
+    def test_versions_synced_at_0916(self):
+        self.assertEqual(launcher.VERSION, "0.9.16")
+        self.assertEqual(NATIVE_VERSION, "0.9.16")
 
     def test_no_string_or_qvariant_in_pyside6_signals(self):
         """PySide6 6.7/6.8+ crashes when Signal(...) uses 'QVariant' string types."""
@@ -104,21 +104,51 @@ class NativeShellStartupSafetyTests(unittest.TestCase):
         main_src = MAIN_PY.read_text(encoding="utf-8")
         self.assertIn('"--check-qml"', main_src)
         self.assertIn("QML check passed: Main.qml loaded cleanly.", main_src)
+        self.assertIn("write_force_native(False)", main_src)
 
         launcher_src = (DE_ROOT / "launcher.py").read_text(encoding="utf-8")
         self.assertIn("last-native-error.txt", launcher_src)
         self.assertIn('env.pop("COUCH_DE_SHELL_ACTIVE", None)', launcher_src)
         self.assertIn("elapsed < 15.0", launcher_src)
         self.assertIn("_read_last_native_error()", launcher_src)
+        self.assertIn('"--force-native"', launcher_src)
+        self.assertIn("force-native", launcher_src)
+        self.assertIn("_prompt_force_native_failure", launcher_src)
 
         desktop_js = (DE_ROOT / "js" / "desktop.js").read_text(encoding="utf-8")
         self.assertIn("Web shell stayed open.", desktop_js)
         self.assertIn("8000", desktop_js)
+        self.assertIn("setForceNative", desktop_js)
+
+        index_html = (DE_ROOT / "index.html").read_text(encoding="utf-8")
+        self.assertIn("guide-force-native-btn", index_html)
 
         release_yml = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("verify-native-qml:", release_yml)
         self.assertIn("python3 buildslate-de/native/ui/shell/main.py --check-qml", release_yml)
-        self.assertIn("needs.verify-native-qml.result == 'success'", release_yml)
+        self.assertIn("needs.verify-native-qml.result == 'failure'", release_yml)
+        self.assertIn("qml-check=${{ needs.verify-native-qml.result }}", release_yml)
+
+    def test_force_native_helper_roundtrip(self):
+        import tempfile
+        from services.ui_mode import read_force_native, should_launch_native, write_force_native
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = pathlib.Path(tmp) / "force-native"
+            self.assertFalse(read_force_native(fp))
+            self.assertTrue(write_force_native(True, fp))
+            self.assertTrue(read_force_native(fp))
+            self.assertTrue(
+                should_launch_native(
+                    native_entry_exists=True,
+                    pyside6_available=True,
+                    mode="legacy",
+                    force_legacy=True,
+                    force_native=True,
+                )
+            )
+            self.assertTrue(write_force_native(False, fp))
+            self.assertFalse(read_force_native(fp))
 
     def test_signal_emit_and_connect_arity(self):
         bridge, signals, _, _, methods = _parse_shell_bridge()

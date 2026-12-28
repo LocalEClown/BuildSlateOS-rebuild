@@ -655,6 +655,31 @@
     return { ok: true, data: r.data };
   }
 
+  async function setForceNative(enabled, switchNow = false) {
+    const flag = Boolean(enabled);
+    const payload = { forceNative: flag };
+    if (switchNow && flag) {
+      payload.mode = "native";
+      payload.restart = true;
+    }
+    const r = await apiPost("/api/desktop/ui-mode", payload);
+    if (!r.ok) {
+      const errMsg = (r.data && r.data.error) || "Could not update Force Native setting.";
+      state.hooks.toast(errMsg);
+      return { ok: false, error: errMsg };
+    }
+    if (!state.uiModeInfo || typeof state.uiModeInfo !== "object") {
+      state.uiModeInfo = {};
+    }
+    state.uiModeInfo.forceNative = Boolean(r.data && r.data.forceNative);
+    notifyUpdateChange();
+    state.hooks.toast(
+      (r.data && r.data.message)
+      || (flag ? "Force Native Shell on Boot enabled." : "Force Native Shell on Boot disabled.")
+    );
+    return { ok: true, data: r.data };
+  }
+
   /* ---------- Unified Settings Folder & Rotating Backups ---------- */
   async function refreshConfigBackups() {
     const j = await apiGet("/api/config/backups");
@@ -2874,6 +2899,7 @@
     getUiMode,
     getUiModeInfo,
     switchUiMode,
+    setForceNative,
     getBackupCardUiState,
     getBackupOptions,
     getSelectedBackup,

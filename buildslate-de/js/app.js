@@ -7814,6 +7814,38 @@
     },
     {
       group: "desktop",
+      label: "Force Native Shell on Boot",
+      desc: "Always boot into the native Qt6/QML shell and retry instead of silently falling back to Web Shell",
+      getDesc: () => {
+        const info = (window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function")
+          ? window.DesktopShell.getUiModeInfo()
+          : null;
+        return (info && info.forceNative)
+          ? "ON — BuildSlateDE will boot straight into Native Shell and show a Retry / Open Web Shell prompt if it crashes."
+          : "OFF — BuildSlateDE will automatically fall back to Web Shell if Native Shell crashes on startup.";
+      },
+      action: true,
+      getActionVariant: () => {
+        const info = (window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function")
+          ? window.DesktopShell.getUiModeInfo()
+          : null;
+        return (info && info.forceNative) ? "ready" : "default";
+      },
+      getActionLabel: () => {
+        const info = (window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function")
+          ? window.DesktopShell.getUiModeInfo()
+          : null;
+        return (info && info.forceNative) ? "On (Tap to Turn Off)" : "Off (Tap to Force)";
+      },
+      run: () => {
+        if (!window.DesktopShell || typeof window.DesktopShell.setForceNative !== "function") return;
+        const info = window.DesktopShell.getUiModeInfo && window.DesktopShell.getUiModeInfo();
+        const nextVal = !(info && info.forceNative);
+        window.DesktopShell.setForceNative(nextVal, false);
+      },
+    },
+    {
+      group: "desktop",
       label: "Settings Folder & Backups",
       desc: "All settings live in ~/.config/buildslate-de/ with rotating automatic backups before saves",
       getDesc: () => getSettingsBackupUi().statusDesc,
@@ -11169,6 +11201,12 @@
         nativeBtn.textContent = "Switch to Native Shell";
         nativeBtn.disabled = false;
       }
+    }
+    const forceBtn = $("#guide-force-native-btn");
+    if (forceBtn) {
+      const forced = Boolean(uiInfo && uiInfo.forceNative);
+      forceBtn.textContent = forced ? "Force Native on Boot: On" : "Force Native on Boot: Off";
+      forceBtn.classList.toggle("primary", forced);
     }
     if (nativeNote) {
       let noteText = "";
@@ -17955,6 +17993,12 @@
     $("#guide-switch-native-btn")?.addEventListener("click", () => {
       if (!window.DesktopShell || typeof window.DesktopShell.switchUiMode !== "function") return;
       window.DesktopShell.switchUiMode("native", true);
+    });
+    $("#guide-force-native-btn")?.addEventListener("click", () => {
+      if (!window.DesktopShell || typeof window.DesktopShell.setForceNative !== "function") return;
+      const info = window.DesktopShell.getUiModeInfo && window.DesktopShell.getUiModeInfo();
+      const nextVal = !(info && info.forceNative);
+      window.DesktopShell.setForceNative(nextVal, false);
     });
     $("#guide-back-btn")?.addEventListener("click", () => setGuideSubView("main"));
     $("#guide-tasks-refresh-btn")?.addEventListener("click", () => refreshGuideTasks().then(() => updateGuideFocusRing()));
