@@ -182,7 +182,7 @@ class TestWatchdog(unittest.TestCase):
 
 class TestOverlayAndPortalRules(unittest.TestCase):
     def test_version_and_portal_prefers_kde(self) -> None:
-        self.assertEqual(VERSION, "0.9.18")
+        self.assertEqual(VERSION, "0.9.19")
         self.assertEqual(PHASE, "N0-B")
         self.assertEqual(LEGACY_BASELINE_VERSION, "0.7.41")
 
@@ -628,7 +628,8 @@ class TestV098VisualParityAndReliability(unittest.TestCase):
         self.assertIn("if _NATIVE_SHELL_ACTIVE:", launcher_src)
         self.assertIn('native_src = os.path.join(APP_DIR, "native")', launcher_src)
         self.assertIn("shutil.copytree(", launcher_src)
-        self.assertIn('env["QT_QPA_PLATFORM"] = "wayland;xcb"', launcher_src)
+        self.assertIn('primary_plat = "wayland;xcb"', launcher_src)
+        self.assertIn("_build_native_shell_launch_profiles(", launcher_src)
 
 
 if __name__ == "__main__":

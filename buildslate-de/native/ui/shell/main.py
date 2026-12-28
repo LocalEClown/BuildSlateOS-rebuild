@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.18).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.19).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -10,6 +10,7 @@ all work immediately with 1:1 visual parity to the Web UI.
 
 from __future__ import annotations
 
+import faulthandler
 import os
 import shutil
 import signal
@@ -24,6 +25,11 @@ from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
+
+try:
+    faulthandler.enable(file=sys.stderr, all_threads=True)
+except Exception:
+    pass
 
 NATIVE_ROOT = Path(__file__).resolve().parent.parent.parent
 APP_ROOT = NATIVE_ROOT.parent

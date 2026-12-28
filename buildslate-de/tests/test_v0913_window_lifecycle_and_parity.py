@@ -36,8 +36,8 @@ from version import VERSION as NATIVE_VERSION  # noqa: E402
 
 class TestV0913WindowLifecycleAndBlackScreenFix(unittest.TestCase):
     def test_versions_aligned_to_0_9_13(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.9.18")
-        self.assertEqual(NATIVE_VERSION, "0.9.18")
+        self.assertEqual(launcher.VERSION, "0.9.19")
+        self.assertEqual(NATIVE_VERSION, "0.9.19")
 
     def test_kwin_layer_script_never_minimizes_when_disallowed(self) -> None:
         script = launcher._build_kwin_launcher_layer_script(

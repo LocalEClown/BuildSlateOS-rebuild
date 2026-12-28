@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.18"
+VERSION = "0.9.19"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -20521,6 +20521,52 @@ def _desktop_set_ui_mode(req_body=None):
     }
 
 
+def _build_native_shell_launch_profiles(base_env):
+    """Return ordered (label, env_patch) launch profiles: default -> xcb -> software."""
+    profiles = []
+    explicit_plat = str(base_env.get("QT_QPA_PLATFORM") or "").strip()
+    has_wayland = bool(base_env.get("WAYLAND_DISPLAY"))
+    has_display = bool(base_env.get("DISPLAY"))
+
+    if explicit_plat:
+        primary_plat = explicit_plat
+        primary_label = explicit_plat
+    elif has_wayland:
+        primary_plat = "wayland;xcb"
+        primary_label = "wayland;xcb"
+    elif has_display:
+        primary_plat = "xcb"
+        primary_label = "xcb"
+    else:
+        primary_plat = ""
+        primary_label = "default"
+
+    primary_patch = {}
+    if primary_plat:
+        primary_patch["QT_QPA_PLATFORM"] = primary_plat
+    profiles.append((primary_label, primary_patch))
+
+    # If Wayland compositor negotiation crashes (or qt6-qtwayland is missing/broken),
+    # try XWayland (xcb) explicitly before giving up.
+    if has_display and primary_plat != "xcb":
+        profiles.append(("xcb", {"QT_QPA_PLATFORM": "xcb"}))
+
+    # Final safety net: Qt Quick software renderer bypasses GPU/Mesa/Vulkan/EGL crashes.
+    sw_plat = "xcb" if has_display else primary_plat
+    sw_patch = {
+        "QT_QUICK_BACKEND": "software",
+        "QSG_RHI_BACKEND": "software",
+        "LIBGL_ALWAYS_SOFTWARE": "1",
+    }
+    if sw_plat:
+        sw_patch["QT_QPA_PLATFORM"] = sw_plat
+    sw_label = "%s+software" % (sw_plat or "default")
+    if base_env.get("QT_QUICK_BACKEND") != "software":
+        profiles.append((sw_label, sw_patch))
+
+    return profiles
+
+
 def _try_launch_native_shell(session_mode=False, backend_url="", session_token=""):
     global _LAST_NATIVE_FALLBACK_REASON, _NATIVE_SHELL_ACTIVE, _NATIVE_SHELL_PROC
     force_native = _is_force_native()
@@ -20543,33 +20589,36 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         log("Native shell skipped:", _LAST_NATIVE_FALLBACK_REASON)
         return None
 
-    env = dict(os.environ)
-    env.pop("COUCH_DE_SHELL_ACTIVE", None)
-    env["BUILDSLATE_DE_HOME"] = APP_DIR
-    env["BUILDSLATE_MANAGED_LAUNCH"] = "1"
+    base_env = dict(os.environ)
+    base_env.pop("COUCH_DE_SHELL_ACTIVE", None)
+    base_env["BUILDSLATE_DE_HOME"] = APP_DIR
+    base_env["BUILDSLATE_MANAGED_LAUNCH"] = "1"
     if backend_url:
-        env["BUILDSLATE_BACKEND_URL"] = str(backend_url).rstrip("/")
+        base_env["BUILDSLATE_BACKEND_URL"] = str(backend_url).rstrip("/")
     if session_token:
-        env["BUILDSLATE_SESSION_TOKEN"] = str(session_token)
+        base_env["BUILDSLATE_SESSION_TOKEN"] = str(session_token)
     if session_mode:
-        env["BUILDSLATE_DE_SESSION"] = "1"
-    if not env.get("QT_QPA_PLATFORM"):
-        if env.get("WAYLAND_DISPLAY"):
-            env["QT_QPA_PLATFORM"] = "wayland;xcb"
-        elif env.get("DISPLAY"):
-            env["QT_QPA_PLATFORM"] = "xcb"
+        base_env["BUILDSLATE_DE_SESSION"] = "1"
 
-    max_attempts = 3 if force_native else 1
+    profiles = _build_native_shell_launch_profiles(base_env)
+    max_attempts = len(profiles)
     attempt = 0
     rc = 0
     elapsed = 0.0
+    last_profile_label = profiles[0][0]
+    tried_labels = []
+    log_path = os.path.join(_state_dir(), "native-shell.log")
     while attempt < max_attempts:
+        profile_label, env_patch = profiles[attempt]
         attempt += 1
+        last_profile_label = profile_label
+        tried_labels.append(profile_label)
+        env = dict(base_env)
+        env.update(env_patch)
         _LAST_NATIVE_FALLBACK_REASON = ""
         _write_last_native_error("")
         _NATIVE_SHELL_ACTIVE = True
         _stop_native_overlay_host()
-        log_path = os.path.join(_state_dir(), "native-shell.log")
         try:
             os.makedirs(_state_dir(), exist_ok=True)
         except Exception:
@@ -20578,7 +20627,7 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
             "Launching Native BuildSlateOS Qt6/QML shell:",
             native_entry,
             "(backend:", backend_url or "offline",
-            ", forceNative=%s, attempt=%d/%d)" % (force_native, attempt, max_attempts),
+            ", profile=%s, forceNative=%s, attempt=%d/%d)" % (profile_label, force_native, attempt, max_attempts),
         )
         started_at = time.monotonic()
         log_fh = None
@@ -20594,11 +20643,9 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
             _NATIVE_SHELL_PROC = proc
             rc = proc.wait()
         except Exception as e:
-            _LAST_NATIVE_FALLBACK_REASON = "Native shell failed to start: %s" % e
+            _LAST_NATIVE_FALLBACK_REASON = "Native shell failed to start (%s): %s" % (profile_label, e)
             _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
-            log("Native shell failed to start (%s)" % e)
-            if not force_native:
-                return None
+            log("Native shell failed to start (%s): %s" % (profile_label, e))
             rc = 1
         finally:
             _NATIVE_SHELL_PROC = None
@@ -20619,9 +20666,12 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
         if rc == 0:
             _write_last_native_error("")
             return 0
-        if force_native and attempt < max_attempts and elapsed < 15.0:
-            log("Force Native active: native shell exited (rc=%s after %.1fs) — retrying..." % (rc, elapsed))
-            time.sleep(1.0)
+        if attempt < max_attempts and elapsed < 15.0:
+            log(
+                "Native shell exited early (profile=%s, rc=%s after %.1fs) — retrying with next fallback profile (%s)..."
+                % (profile_label, rc, elapsed, profiles[attempt][0])
+            )
+            time.sleep(0.6)
             continue
         break
 
@@ -20634,19 +20684,20 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
                     ln for ln in raw_lines
                     if ln.lower() not in ("failed to load main.qml",)
                 ]
-                chosen = meaningful[-3:] if meaningful else raw_lines[-3:]
+                chosen = meaningful[-8:] if meaningful else raw_lines[-8:]
                 if chosen:
-                    tail_detail = " | ".join(chosen)[:340]
+                    tail_detail = " | ".join(chosen)[:600]
         except Exception:
             pass
+        tried_str = " -> ".join(tried_labels) if tried_labels else last_profile_label
         _LAST_NATIVE_FALLBACK_REASON = (
-            "Native shell exited (code %s): %s" % (rc, tail_detail)
+            "Native shell exited (code %s, tried %s): %s" % (rc, tried_str, tail_detail)
             if tail_detail
-            else "Native shell crashed on startup (code %s after %.1fs)." % (rc, elapsed)
+            else "Native shell crashed on startup (code %s after %.1fs, tried %s). Check %s" % (rc, elapsed, tried_str, log_path)
         )
         _write_last_native_error(_LAST_NATIVE_FALLBACK_REASON)
         if force_native:
-            log("Force Native active: refusing silent Web fallback (rc=%s after %.1fs). %s" % (rc, elapsed, tail_detail))
+            log("Force Native active: refusing silent Web fallback (rc=%s after %.1fs, tried=%s). %s" % (rc, elapsed, tried_str, tail_detail))
             choice = _prompt_force_native_failure(_LAST_NATIVE_FALLBACK_REASON, log_path)
             if choice == "retry":
                 return _try_launch_native_shell(session_mode=session_mode, backend_url=backend_url, session_token=session_token)
@@ -20656,7 +20707,7 @@ def _try_launch_native_shell(session_mode=False, backend_url="", session_token="
                 os.environ["BUILDSLATE_FORCE_LEGACY"] = "1"
                 return None
             return int(rc)
-        log("Native shell exited early (rc=%s after %.1fs) — safely falling back to legacy web shell. %s" % (rc, elapsed, tail_detail))
+        log("Native shell exited early (rc=%s after %.1fs, tried=%s) — safely falling back to legacy web shell. %s" % (rc, elapsed, tried_str, tail_detail))
         return None
     if rc == 0:
         _write_last_native_error("")

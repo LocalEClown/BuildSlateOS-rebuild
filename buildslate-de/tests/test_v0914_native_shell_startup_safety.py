@@ -67,8 +67,8 @@ def _parse_shell_bridge():
 
 class NativeShellStartupSafetyTests(unittest.TestCase):
     def test_versions_synced_at_0917(self):
-        self.assertEqual(launcher.VERSION, "0.9.18")
-        self.assertEqual(NATIVE_VERSION, "0.9.18")
+        self.assertEqual(launcher.VERSION, "0.9.19")
+        self.assertEqual(NATIVE_VERSION, "0.9.19")
 
     def test_no_string_or_qvariant_in_pyside6_signals(self):
         """PySide6 6.7/6.8+ crashes when Signal/Property uses 'QVariant' string types."""
@@ -160,6 +160,32 @@ class NativeShellStartupSafetyTests(unittest.TestCase):
             )
             self.assertTrue(write_force_native(False, fp))
             self.assertFalse(read_force_native(fp))
+
+    def test_native_launch_fallback_profiles_and_diagnostics(self):
+        profiles = launcher._build_native_shell_launch_profiles(
+            {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
+        )
+        labels = [p[0] for p in profiles]
+        self.assertEqual(labels, ["wayland;xcb", "xcb", "xcb+software"])
+        self.assertEqual(profiles[1][1]["QT_QPA_PLATFORM"], "xcb")
+        self.assertEqual(profiles[2][1]["QT_QUICK_BACKEND"], "software")
+        self.assertEqual(profiles[2][1]["QSG_RHI_BACKEND"], "software")
+
+        x11_profiles = launcher._build_native_shell_launch_profiles({"DISPLAY": ":0"})
+        self.assertEqual([p[0] for p in x11_profiles], ["xcb", "xcb+software"])
+
+        main_src = MAIN_PY.read_text(encoding="utf-8")
+        self.assertIn("faulthandler.enable(file=sys.stderr, all_threads=True)", main_src)
+
+        install_sh = (DE_ROOT / "install-de.sh").read_text(encoding="utf-8")
+        update_sh = (DE_ROOT / "update-de.sh").read_text(encoding="utf-8")
+        self.assertIn("qt6-qtwayland", install_sh)
+        self.assertIn("qt6-qtwayland", update_sh)
+
+        index_html = (DE_ROOT / "index.html").read_text(encoding="utf-8")
+        app_js = (DE_ROOT / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("guide-native-copy-btn", index_html)
+        self.assertIn("guide-native-copy-btn", app_js)
 
     def test_signal_emit_and_connect_arity(self):
         bridge, signals, _, _, methods = _parse_shell_bridge()

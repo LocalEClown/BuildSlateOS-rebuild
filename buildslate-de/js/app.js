@@ -11208,6 +11208,10 @@
       forceBtn.textContent = forced ? "Force Native on Boot: On" : "Force Native on Boot: Off";
       forceBtn.classList.toggle("primary", forced);
     }
+    const nativeCopyBtn = $("#guide-native-copy-btn");
+    if (nativeCopyBtn) {
+      nativeCopyBtn.classList.toggle("hidden", !(uiInfo && uiInfo.lastError));
+    }
     if (nativeNote) {
       let noteText = "";
       if (uiInfo && uiInfo.lastError) noteText = uiInfo.lastError;
@@ -17999,6 +18003,17 @@
       const info = window.DesktopShell.getUiModeInfo && window.DesktopShell.getUiModeInfo();
       const nextVal = !(info && info.forceNative);
       window.DesktopShell.setForceNative(nextVal, false);
+    });
+    $("#guide-native-copy-btn")?.addEventListener("click", () => {
+      const info = window.DesktopShell && typeof window.DesktopShell.getUiModeInfo === "function"
+        ? window.DesktopShell.getUiModeInfo()
+        : null;
+      const txt = String((info && info.lastError) || "").trim();
+      if (!txt) return;
+      const done = () => { if (typeof showToast === "function") showToast("Copied native shell error."); };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(txt).then(done).catch(() => {});
+      }
     });
     $("#guide-back-btn")?.addEventListener("click", () => setGuideSubView("main"));
     $("#guide-tasks-refresh-btn")?.addEventListener("click", () => refreshGuideTasks().then(() => updateGuideFocusRing()));

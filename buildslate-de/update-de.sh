@@ -495,7 +495,7 @@ if [[ "$HAS_SYS" -eq 1 ]]; then
       echo ""
       echo "[Native] Installing missing Qt6/PySide6/LayerShellQt packages..."
       if command -v dnf >/dev/null 2>&1; then
-        $SUDO_CMD dnf install -y --skip-unavailable python3-pyside6 qt6-qtdeclarative qt6-qtsvg layer-shell-qt xdg-desktop-portal-kde python3-dasbus 2>/dev/null || true
+        $SUDO_CMD dnf install -y --skip-unavailable python3-pyside6 qt6-qtdeclarative qt6-qtsvg qt6-qtwayland layer-shell-qt xdg-desktop-portal-kde python3-dasbus 2>/dev/null || true
       elif command -v pacman >/dev/null 2>&1; then
         $SUDO_CMD pacman -Sy --noconfirm --needed pyside6 qt6-declarative layer-shell-qt xdg-desktop-portal-kde python-dasbus 2>/dev/null || true
       elif command -v apt-get >/dev/null 2>&1; then

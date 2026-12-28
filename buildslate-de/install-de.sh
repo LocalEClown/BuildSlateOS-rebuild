@@ -248,7 +248,7 @@ ensure_native_qt_packages() {
   if [[ "$need_pyside" -eq 1 || "$need_lsqt" -eq 1 ]]; then
     echo "[Native] Installing missing Qt6/PySide6/LayerShellQt packages (pyside_missing=$need_pyside, layershellqt_missing=$need_lsqt)..."
     if command -v dnf >/dev/null 2>&1; then
-      dnf install -y --skip-unavailable python3-pyside6 qt6-qtdeclarative qt6-qtsvg layer-shell-qt xdg-desktop-portal-kde python3-dasbus || true
+      dnf install -y --skip-unavailable python3-pyside6 qt6-qtdeclarative qt6-qtsvg qt6-qtwayland layer-shell-qt xdg-desktop-portal-kde python3-dasbus || true
     elif command -v pacman >/dev/null 2>&1; then
       pacman -Sy --needed --noconfirm pyside6 qt6-declarative layer-shell-qt xdg-desktop-portal-kde python-dasbus || true
     elif command -v apt-get >/dev/null 2>&1; then
