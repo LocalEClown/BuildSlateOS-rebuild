@@ -47,7 +47,7 @@ Item {
     property bool updateBusy: false
     property int updateProgressPct: 0
     property string updateStatusText: ""
-    property string versionText: "0.9.21"
+    property string versionText: "0.9.23"
 
     property bool customizeOpen: false
     property bool perAppAudioExpanded: false
@@ -101,6 +101,7 @@ Item {
         { id: "mute", label: "Mute All", sub: muted ? "Muted" : "Audio On", icon: muted ? "volume_mute" : "volume", active: muted },
         { id: "mic_mute", label: "Mic Mute", sub: micMuted ? "Muted" : "Live", icon: micMuted ? "mic_mute" : "mic", active: micMuted },
         { id: "fps_hud", label: "FPS Overlay", sub: fpsHudEnabled ? "On" : "Off", icon: "hud", active: fpsHudEnabled },
+        { id: "screenshot", label: "Screenshot", sub: "Capture", icon: "camera", active: false },
         { id: "game_mode", label: "Game Mode", sub: gameModeEnabled ? "Active" : "Off", icon: "controller", active: gameModeEnabled },
         { id: "night_light", label: "Night Light", sub: nightLightEnabled ? "Warm" : "Off", icon: "night_light", active: nightLightEnabled },
         { id: "stay_awake", label: "Stay Awake", sub: stayAwakeEnabled ? "Awake" : "Normal", icon: "stay_awake", active: stayAwakeEnabled },
@@ -253,6 +254,7 @@ Item {
         if (tid === "mute") toggleMuteRequested()
         else if (tid === "mic_mute") quickActionRequested("toggle_mic_mute", ({}))
         else if (tid === "fps_hud") toggleFpsHudRequested()
+        else if (tid === "screenshot") { closeRequested(); quickActionRequested("screenshot", { delayMs: 350 }) }
         else if (tid === "game_mode") toggleGameModeRequested()
         else if (tid === "night_light") quickActionRequested("toggle_night_light", ({}))
         else if (tid === "stay_awake") quickActionRequested("toggle_stay_awake", ({}))

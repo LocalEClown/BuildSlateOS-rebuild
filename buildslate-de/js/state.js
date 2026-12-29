@@ -149,7 +149,7 @@
       quickControls: {
         cols: 4,
         enabledIds: [
-          "mute", "mouse_mode", "wifi", "bluetooth",
+          "mute", "mouse_mode", "screenshot", "wifi", "bluetooth",
           "surfshark", "system_monitor", "console", "calculator",
           "dolphin", "pc_settings", "osk", "music",
         ],

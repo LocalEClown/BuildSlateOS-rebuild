@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.21"
+VERSION = "0.9.23"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -7478,18 +7478,33 @@ def _record_playtime_delta(item_id, mins):
         log("Playtime save failed:", e)
 
 
+def _normalize_volume_float(val):
+    raw = float(val)
+    if raw > 1.0:
+        raw = raw / 100.0
+    return max(0.0, min(1.0, raw))
+
+
 def get_system_volume():
     try:
         if shutil.which("wpctl"):
             r = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], capture_output=True, text=True, timeout=2)
-            m = re.search(r"Volume:\s*([0-9.]+)", r.stdout or "")
-            if m:
-                return float(m.group(1))
+            if r.returncode == 0:
+                m = re.search(r"Volume:\s*([0-9.]+)", r.stdout or "")
+                if m:
+                    return round(max(0.0, min(1.0, float(m.group(1)))), 2)
+        if shutil.which("pactl"):
+            r = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=2)
+            if r.returncode == 0:
+                m = re.search(r"([0-9]+)%", r.stdout or "")
+                if m:
+                    return round(max(0.0, min(1.0, float(m.group(1)) / 100.0)), 2)
         if shutil.which("amixer"):
             r = subprocess.run(["amixer", "get", "Master"], capture_output=True, text=True, timeout=2)
-            m = re.search(r"\[([0-9]+)%\]", r.stdout or "")
-            if m:
-                return float(m.group(1)) / 100.0
+            if r.returncode == 0:
+                m = re.search(r"\[([0-9]+)%\]", r.stdout or "")
+                if m:
+                    return round(max(0.0, min(1.0, float(m.group(1)) / 100.0)), 2)
     except Exception:
         pass
     return 0.75
@@ -7497,29 +7512,51 @@ def get_system_volume():
 
 def set_system_volume(val):
     try:
-        v = max(0.0, min(1.0, float(val)))
+        v = _normalize_volume_float(val)
+        pct = int(round(v * 100))
         if shutil.which("wpctl"):
-            subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "%.2f" % v], capture_output=True, timeout=2)
-            return
+            r = subprocess.run(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "%.2f" % v], capture_output=True, timeout=2)
+            if r.returncode == 0:
+                return v
+        if shutil.which("pactl"):
+            r = subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % pct], capture_output=True, timeout=2)
+            if r.returncode == 0:
+                return v
         if shutil.which("amixer"):
-            pct = int(round(v * 100))
-            subprocess.run(["amixer", "set", "Master", "%d%%" % pct], capture_output=True, timeout=2)
-            return
+            r = subprocess.run(["amixer", "set", "Master", "%d%%" % pct], capture_output=True, timeout=2)
+            if r.returncode == 0:
+                return v
     except Exception:
         pass
+    return get_system_volume()
+
+
+def step_system_volume(delta, unmute_on_raise=True):
+    cur = get_system_volume()
+    d = float(delta)
+    if abs(d) > 1.0:
+        d = d / 100.0
+    nxt = round(max(0.0, min(1.0, cur + d)), 2)
+    set_system_volume(nxt)
+    if unmute_on_raise and d > 0 and nxt > 0 and get_system_mute():
+        set_system_mute(False)
+    return get_system_volume(), get_system_mute()
 
 
 def get_system_mute():
     try:
         if shutil.which("wpctl"):
             r = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], capture_output=True, text=True, timeout=2)
-            return "[MUTED]" in (r.stdout or "")
+            if r.returncode == 0:
+                return "[MUTED]" in (r.stdout or "")
         if shutil.which("pactl"):
             r = subprocess.run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=2)
-            return "yes" in (r.stdout or "").lower()
+            if r.returncode == 0:
+                return "yes" in (r.stdout or "").lower()
         if shutil.which("amixer"):
             r = subprocess.run(["amixer", "get", "Master"], capture_output=True, text=True, timeout=2)
-            return "[off]" in (r.stdout or "").lower()
+            if r.returncode == 0:
+                return "[off]" in (r.stdout or "").lower()
     except Exception:
         pass
     return False
@@ -7529,16 +7566,19 @@ def set_system_mute(muted=None):
     try:
         arg = "toggle" if muted is None else ("1" if muted else "0")
         if shutil.which("wpctl"):
-            subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", arg], capture_output=True, timeout=2)
-            return get_system_mute()
+            r = subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", arg], capture_output=True, timeout=2)
+            if r.returncode == 0:
+                return get_system_mute()
         if shutil.which("pactl"):
             p_arg = "toggle" if muted is None else ("1" if muted else "0")
-            subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", p_arg], capture_output=True, timeout=2)
-            return get_system_mute()
+            r = subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", p_arg], capture_output=True, timeout=2)
+            if r.returncode == 0:
+                return get_system_mute()
         if shutil.which("amixer"):
             a_arg = "toggle" if muted is None else ("mute" if muted else "unmute")
-            subprocess.run(["amixer", "set", "Master", a_arg], capture_output=True, timeout=2)
-            return get_system_mute()
+            r = subprocess.run(["amixer", "set", "Master", a_arg], capture_output=True, timeout=2)
+            if r.returncode == 0:
+                return get_system_mute()
     except Exception:
         pass
     return get_system_mute()
@@ -7684,9 +7724,11 @@ def _quick_controls_status():
     cfg = load_config()
     ui_cfg = cfg.get("ui") if isinstance(cfg.get("ui"), dict) else {}
     phud = ui_cfg.get("performanceHud") if isinstance(ui_cfg.get("performanceHud"), dict) else {}
+    vol = get_system_volume()
     return {
         "muted": get_system_mute(),
-        "volume": get_system_volume(),
+        "volume": vol,
+        "volumePct": int(round(vol * 100)),
         "wifiAvailable": wifi["available"],
         "wifiEnabled": wifi["enabled"],
         "bluetoothAvailable": bt["available"],
@@ -7937,7 +7979,49 @@ def _perform_quick_action(action, req=None):
         pct = _adjust_screen_brightness(delta)
         st = _quick_controls_status()
         return True, ("Brightness %d%%" % pct), st
+    if act == "screenshot":
+        delay_ms = 0
+        try:
+            delay_ms = max(0, min(2000, int(req.get("delayMs") or 0)))
+        except (TypeError, ValueError):
+            delay_ms = 0
+        ok, msg, shot_path = _take_screenshot(delay_ms=delay_ms)
+        st = _quick_controls_status()
+        if shot_path:
+            st["screenshotPath"] = shot_path
+        return ok, msg, st
     return False, "Unknown quick action", _quick_controls_status()
+
+
+def _take_screenshot(delay_ms=0):
+    if delay_ms > 0:
+        time.sleep(min(2.0, float(delay_ms) / 1000.0))
+    pics_dir = os.path.join(_xdg_dir("PICTURES", "Pictures"), "Screenshots")
+    try:
+        os.makedirs(pics_dir, exist_ok=True)
+    except OSError as e:
+        return False, "Could not create Screenshots folder: %s" % e, ""
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    out_path = os.path.join(pics_dir, "buildslate-%s.png" % ts)
+    candidates = [
+        ("spectacle", ["spectacle", "-b", "-n", "-f", "-o", out_path]),
+        ("grim", ["grim", out_path]),
+        ("scrot", ["scrot", out_path]),
+        ("import", ["import", "-window", "root", out_path]),
+        ("gnome-screenshot", ["gnome-screenshot", "-f", out_path]),
+    ]
+    for bin_name, argv in candidates:
+        resolved = shutil.which(bin_name)
+        if not resolved:
+            continue
+        cmd = [resolved] + argv[1:]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+            if r.returncode == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                return True, "Screenshot saved: %s" % os.path.basename(out_path), out_path
+        except Exception:
+            continue
+    return False, "No screenshot tool available (install spectacle or grim)", ""
 
 
 _QUICK_TOGGLE_FLAGS = {
@@ -11445,6 +11529,54 @@ def _is_evdev_keyboard_device(fd, ev_path, excluded_devnodes=None):
     if has_super and ("keyboard" in low or "kbd" in low):
         return True
     return False
+
+
+def _is_evdev_media_volume_device(fd, ev_path, excluded_devnodes=None):
+    """Return True for keyboards, remotes, or HID Consumer Control nodes exposing volume/mute keys.
+
+    Read-only watcher only (never EVIOCGRABbed); excludes gamepads and virtual input devices.
+    """
+    if excluded_devnodes:
+        rp = os.path.realpath(ev_path)
+        if ev_path in excluded_devnodes or rp in excluded_devnodes:
+            return False
+    name = ""
+    try:
+        nbuf = bytearray(128)
+        fcntl.ioctl(fd, _EVIOCGNAME_128, nbuf)
+        name = nbuf.split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
+    except OSError:
+        return False
+    low = name.lower()
+    if any(k in low for k in (
+        "buildslate input virtual mouse",
+        "buildslatede input bridge",
+        "ydotool",
+        "gamepad",
+        "controller",
+        "joystick",
+        "xbox",
+        "x-box",
+        "8bitdo",
+        "dualsense",
+        "dualshock",
+        "playstation",
+        "nintendo",
+        "switch pro",
+    )):
+        return False
+    try:
+        kbuf = bytearray(96)
+        fcntl.ioctl(fd, _EVIOCGBIT_KEY_96, kbuf)
+    except OSError:
+        return False
+
+    def _has_bit(code):
+        return bool(kbuf[code // 8] & (1 << (code % 8)))
+
+    if _has_bit(0x130) or _has_bit(0x13C):
+        return False
+    return _has_bit(113) or _has_bit(114) or _has_bit(115)
 
 
 def _collect_gamepad_diagnostics():
@@ -15992,6 +16124,38 @@ _SUPER_KEY_CODES = frozenset({_KEY_LEFTMETA, _KEY_RIGHTMETA})
 _ALT_KEY_CODES = frozenset({56, 100})
 _KEY_G = 34
 _KEY_HOME = 102
+_KEY_MUTE = 113
+_KEY_VOLUMEDOWN = 114
+_KEY_VOLUMEUP = 115
+_MEDIA_VOLUME_KEY_CODES = frozenset({_KEY_MUTE, _KEY_VOLUMEDOWN, _KEY_VOLUMEUP})
+_HW_VOLUME_LOCK = threading.Lock()
+_LAST_HW_VOL_TS = 0.0
+_LAST_HW_MUTE_TS = 0.0
+
+
+def _dispatch_hw_volume_key(ev_code, ev_val):
+    global _LAST_HW_VOL_TS, _LAST_HW_MUTE_TS
+    if ev_code not in _MEDIA_VOLUME_KEY_CODES:
+        return False
+    now = time.monotonic()
+    if ev_code == _KEY_MUTE:
+        if ev_val != 1:
+            return False
+        with _HW_VOLUME_LOCK:
+            if (now - _LAST_HW_MUTE_TS) < 0.25:
+                return False
+            _LAST_HW_MUTE_TS = now
+        threading.Thread(target=lambda: set_system_mute(None), daemon=True, name="hw-mute-key").start()
+        return True
+    if ev_val not in (1, 2):
+        return False
+    with _HW_VOLUME_LOCK:
+        if (now - _LAST_HW_VOL_TS) < 0.04:
+            return False
+        _LAST_HW_VOL_TS = now
+    delta = 0.05 if ev_code == _KEY_VOLUMEUP else -0.05
+    threading.Thread(target=lambda: step_system_volume(delta, unmute_on_raise=True), daemon=True, name="hw-vol-key").start()
+    return True
 
 
 class _KeyboardShortcutTracker:
@@ -16086,6 +16250,7 @@ def _js_select_exit_watcher():
     fds = {}       # js_fd -> path
     ev_fds = {}    # ev_fd -> path (gamepads / controller consumer nodes)
     kbd_fds = {}   # kbd_fd -> path (physical keyboards for global Super tap / Super+G / Alt+Home)
+    media_fds = {} # media_fd -> path (read-only HID Consumer Control / remote volume & mute keys)
     kbd_trackers = {}  # kbd_fd -> _KeyboardShortcutTracker (per-device so multi-HID receivers never interfere)
     ev_meta = {}   # ev_fd -> metadata from _read_evdev_gamepad_meta
     ev_btns = {}   # ev_fd -> {slot: float}
@@ -16318,7 +16483,7 @@ def _js_select_exit_watcher():
                             btn_vals[fd] = {}
                         except OSError:
                             pass
-                existing_ev = set(ev_fds.values()) | set(kbd_fds.values())
+                existing_ev = set(ev_fds.values()) | set(kbd_fds.values()) | set(media_fds.values())
                 for evp in _sort_evdev_paths(glob.glob("/dev/input/event*"), limit=128):
                     if evp in existing_ev:
                         continue
@@ -16338,6 +16503,8 @@ def _js_select_exit_watcher():
                         if _is_evdev_keyboard_device(fd, evp, excluded_devnodes=excluded_nodes):
                             kbd_fds[fd] = evp
                             kbd_trackers[fd] = _KeyboardShortcutTracker()
+                        elif _is_evdev_media_volume_device(fd, evp, excluded_devnodes=excluded_nodes):
+                            media_fds[fd] = evp
                         else:
                             os.close(fd)
                     except OSError:
@@ -16349,7 +16516,11 @@ def _js_select_exit_watcher():
                 if not service_connected:
                     _sync_live_pad_state(bp_mouse_active)
 
-            all_watch_fds = list(kbd_fds.keys()) if service_connected else (list(fds.keys()) + list(ev_fds.keys()) + list(kbd_fds.keys()))
+            all_watch_fds = (
+                list(kbd_fds.keys()) + list(media_fds.keys())
+                if service_connected
+                else (list(fds.keys()) + list(ev_fds.keys()) + list(kbd_fds.keys()) + list(media_fds.keys()))
+            )
             if not all_watch_fds:
                 if not service_connected:
                     _sync_live_pad_state(bp_mouse_active)
@@ -16365,6 +16536,7 @@ def _js_select_exit_watcher():
                 _close_js_fds(fds)
                 _close_js_fds(ev_fds)
                 _close_js_fds(kbd_fds)
+                _close_js_fds(media_fds)
                 kbd_trackers.clear()
                 ev_meta.clear()
                 ev_btns.clear()
@@ -16403,10 +16575,31 @@ def _js_select_exit_watcher():
                             # EV_SYN / SYN_DROPPED: kernel dropped events, clear held key state
                             tracker.reset()
                         elif ev_t == _EV_KEY:
+                            if ev_c in _MEDIA_VOLUME_KEY_CODES:
+                                _dispatch_hw_volume_key(ev_c, ev_v)
                             # Real keyboard shortcuts ONLY (bare Windows/Super tap, Super+G, Alt+Home); never consumer-control Guide
                             act_kbd = tracker.process_key(ev_c, ev_v, now)
                             if act_kbd == "guide_toggle":
                                 _trigger_global_guide_toggle(force_open=None, resume_game=True, debounce_s=0.45, source="evdev")
+                    continue
+                if fd in media_fds:
+                    while True:
+                        try:
+                            chunk = os.read(fd, _INPUT_EVENT.size)
+                        except BlockingIOError:
+                            break
+                        except OSError:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                            media_fds.pop(fd, None)
+                            break
+                        if not chunk or len(chunk) < _INPUT_EVENT.size:
+                            break
+                        _, _, ev_t, ev_c, ev_v = _INPUT_EVENT.unpack(chunk)
+                        if ev_t == _EV_KEY and ev_c in _MEDIA_VOLUME_KEY_CODES:
+                            _dispatch_hw_volume_key(ev_c, ev_v)
                     continue
                 if service_connected:
                     continue
@@ -17347,7 +17540,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "files": _scan_downloads_for_vpn_confs()})
 
         if path == "/api/system/volume":
-            return self._json(200, {"ok": True, "volume": get_system_volume(), "muted": get_system_mute()})
+            cur_v = get_system_volume()
+            return self._json(200, {
+                "ok": True,
+                "volume": cur_v,
+                "volumePct": int(round(cur_v * 100)),
+                "muted": get_system_mute(),
+            })
         if path == "/api/system/app-audio":
             return self._json(200, {"ok": True, "streams": _list_app_audio_streams()})
         if path == "/api/system/performance":
@@ -17920,7 +18119,13 @@ class Handler(BaseHTTPRequestHandler):
             vol = req.get("volume")
             if vol is not None:
                 set_system_volume(vol)
-            return self._json(200, {"ok": True, "volume": get_system_volume(), "muted": get_system_mute()})
+            cur_v = get_system_volume()
+            return self._json(200, {
+                "ok": True,
+                "volume": cur_v,
+                "volumePct": int(round(cur_v * 100)),
+                "muted": get_system_mute(),
+            })
 
         if path == "/api/system/app-audio":
             ok, msg = _set_app_audio_stream(req.get("id"), volume=req.get("volume"), muted=req.get("muted"))

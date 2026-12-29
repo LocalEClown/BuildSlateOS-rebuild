@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.21).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.23).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -67,6 +67,19 @@ from services.ui_mode import (
 from services.updater import check_for_updates, find_updater_script, parse_semver
 from services.watchdog import clear_pending_update, read_pending_update
 from version import LEGACY_BASELINE_VERSION, VERSION
+
+
+def _normalize_volume_pct(raw: Any, fallback: int = 100) -> int:
+    """Convert normalized 0.0..1.0 volume float (or 0..100 percentage) into 0..100 int."""
+    if raw is None:
+        return max(0, min(100, int(fallback)))
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return max(0, min(100, int(fallback)))
+    if 0.0 <= val <= 1.5:
+        return max(0, min(100, int(round(val * 100.0))))
+    return max(0, min(100, int(round(val))))
 
 
 def _find_overlay_binary() -> str | None:
@@ -859,9 +872,12 @@ def main() -> int:
         def _apply_quick_status(self, st: Dict[str, Any]) -> None:
             if not isinstance(st, dict) or st.get("ok") is False:
                 return
-            if "volume" in st:
+            if "volumePct" in st or "volume" in st:
                 try:
-                    self._volume = int(st.get("volume") or 0)
+                    if st.get("volumePct") is not None:
+                        self._volume = max(0, min(100, int(round(float(st.get("volumePct"))))))
+                    else:
+                        self._volume = _normalize_volume_pct(st.get("volume"), self._volume)
                 except (TypeError, ValueError):
                     pass
             if "muted" in st:

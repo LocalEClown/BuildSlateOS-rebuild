@@ -500,6 +500,20 @@ Canvas {
             ctx.arc(14.5, 15, 3.5, -Math.PI / 2, Math.PI / 2, false)
             ctx.lineTo(11, 18.5)
             ctx.stroke()
+        } else if (glyph === "camera" || glyph === "screenshot") {
+            ctx.beginPath()
+            ctx.roundedRect(2.8, 6.8, 18.4, 13.0, 2.4, 2.4)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(8.0, 6.8)
+            ctx.lineTo(9.6, 4.0)
+            ctx.lineTo(14.4, 4.0)
+            ctx.lineTo(16.0, 6.8)
+            ctx.stroke()
+            ctx.strokeStyle = c2
+            ctx.beginPath()
+            ctx.arc(12.0, 13.3, 3.6, 0, Math.PI * 2)
+            ctx.stroke()
         }
         ctx.restore()
     }

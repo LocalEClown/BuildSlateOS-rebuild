@@ -22,3 +22,6 @@ SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="2dc8", ENV{ID_INPUT_KEY
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="28de", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="046d", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="3537", ENV{ID_INPUT_KEYBOARD}!="1", MODE="0660", GROUP="input", TAG+="uaccess"
+
+# HID Consumer Control / media remote nodes (read-only hardware volume/mute keys; never EVIOCGRABbed)
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEY}=="1", ENV{ID_INPUT_KEYBOARD}!="1", ENV{ID_INPUT_JOYSTICK}!="1", MODE="0660", GROUP="input", TAG+="uaccess"

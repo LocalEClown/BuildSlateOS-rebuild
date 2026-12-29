@@ -423,7 +423,8 @@ body.single-row-mode .shelf-head {
   display: flex; flex-direction: column; gap: var(--row-spacing);
 }
 
-.shelf { padding-left: var(--margin-left); padding-right: 48px; }
+.shelf { position: relative; z-index: 1; padding-left: var(--margin-left); padding-right: 48px; }
+.shelf.active-row { z-index: 3; }
 .shelf.drop-target { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: 16px; }
 .shelf-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -547,8 +548,68 @@ body.card-grabbing .tile:not(.grabbed) {
 }
 .tile.drop-target .tile-frame { box-shadow: -4px 0 0 0 var(--accent); }
 
+.tile-frame-wrap {
+  position: relative;
+  width: 100%;
+  border-radius: var(--card-radius);
+}
+.tile.ar-2-3 .card-inward-ripples { --ripple-sx: 1.24; --ripple-sy: 1.16; }
+.tile.ar-16-9 .card-inward-ripples { --ripple-sx: 1.13; --ripple-sy: 1.23; }
+.tile.ar-1-1 .card-inward-ripples { --ripple-sx: 1.19; --ripple-sy: 1.19; }
+
+@keyframes cardInwardRipple {
+  0% {
+    transform: scale(var(--ripple-sx, 1.24), var(--ripple-sy, 1.16));
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.72;
+  }
+  58% {
+    opacity: 0.44;
+  }
+  90% {
+    opacity: 0.14;
+  }
+  100% {
+    transform: scale(1, 1);
+    opacity: 0;
+  }
+}
+
+.card-inward-ripples {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.tile.focus:not(.grabbed) .card-inward-ripples,
+.sf-game-card.sf-focused > .card-inward-ripples,
+.sf-game-card.custom-tab-card.keyfocus > .card-inward-ripples {
+  display: block;
+}
+.card-inward-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 2px solid color-mix(in srgb, var(--accent2) 38%, var(--focus-border-c, var(--accent)));
+  background: color-mix(in srgb, var(--accent2) 9%, color-mix(in srgb, var(--focus-border-c, var(--accent)) 7%, transparent));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent2) 24%, color-mix(in srgb, var(--focus-border-c, var(--accent)) 30%, transparent));
+  will-change: transform, opacity;
+  transform: scale(var(--ripple-sx, 1.24), var(--ripple-sy, 1.16));
+  opacity: 0;
+  animation: cardInwardRipple 2.4s linear infinite;
+}
+.card-inward-ring:nth-child(1) { animation-delay: 0s; }
+.card-inward-ring:nth-child(2) { animation-delay: -0.6s; }
+.card-inward-ring:nth-child(3) { animation-delay: -1.2s; }
+.card-inward-ring:nth-child(4) { animation-delay: -1.8s; }
+
 .tile-frame {
-  position: relative; width: 100%; height: var(--tile-h, 248px);
+  position: relative; z-index: 1; width: 100%; height: var(--tile-h, 248px);
   border-radius: var(--card-radius); overflow: hidden;
   background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 38%, #000));
   transition: box-shadow .2s ease;
@@ -615,7 +676,7 @@ body.edit-mode .tile .star { top: 34px; right: 10px; }
   text-shadow: 0 2px 8px rgba(0,0,0,.7);
 }
 .tile.title-auto.has-art .name { display: none; }
-.tile.title-below .name { margin-top: 8px; padding: 0 2px; color: var(--fg); }
+.tile.title-below .name { position: relative; z-index: 2; margin-top: 8px; padding: 0 2px; color: var(--fg); }
 .tile.title-focus .name {
   position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 12px; color: #fff;
   opacity: 0; transition: opacity .18s ease;
@@ -1191,6 +1252,7 @@ body.edit-mode #ui { padding-right: 392px; }
 .tile { overflow: visible !important; }
 .tile-playtime {
   position: absolute;
+  z-index: 2;
   bottom: -28px;
   left: 0;
   right: 0;
@@ -2327,7 +2389,8 @@ body.launching-mode #dock {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #gd-modal, .gd-sheet, .tile, .row-track, .launch-cover-card, .launch-spinner { transition: none !important; animation: none !important; }
+  #gd-modal, .gd-sheet, .tile, .row-track, .launch-cover-card, .launch-spinner, .card-inward-ring { transition: none !important; animation: none !important; }
+  .card-inward-ripples { display: none !important; }
 }
 
 /* ---------- Guide Drawer & On-Screen Keyboard ---------- */
@@ -4075,22 +4138,38 @@ body:not(.guide-overlay-only) .guide-drawer {
   padding: 6px 2px 10px;
 }
 .sf-game-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
   padding: 0;
   text-align: left;
   border-radius: 14px;
-  overflow: hidden;
   background: var(--glass);
   border: 1px solid var(--glass-b);
   cursor: pointer;
   transition: border-color 0.16s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
 }
+.sf-game-card > .card-inward-ripples {
+  --ripple-sx: 1.18;
+  --ripple-sy: 1.11;
+}
+.sf-card-surface {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  border-radius: calc(14px - 1px);
+  overflow: hidden;
+  background: var(--panel-solid);
+}
 .sf-game-card:hover {
   border-color: var(--accent);
 }
 .sf-game-card.sf-focused {
+  z-index: 4;
   border-color: var(--accent);
   transform: translateY(-4px) scale(1.02);
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 0 2px color-mix(in srgb, var(--accent2) 45%, var(--accent));
@@ -5560,10 +5639,17 @@ body.settings-over-modal #settings2 {
   border-color: color-mix(in srgb, var(--accent2) 65%, var(--accent));
 }
 .sf-game-card.sf-focused {
+  z-index: 4;
   border-color: var(--accent2);
   background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 13%, var(--glass)), color-mix(in srgb, var(--accent2) 20%, var(--glass)));
   transform: translateY(-4px) scale(1.02);
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.48), 0 0 0 2.5px color-mix(in srgb, var(--accent2) 76%, var(--accent)), 0 0 22px color-mix(in srgb, var(--accent2) 34%, transparent);
+}
+.sf-game-card.sf-focused .sf-card-surface {
+  background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 11%, var(--panel-solid)), color-mix(in srgb, var(--accent2) 16%, var(--panel-solid)));
+}
+.sf-game-card.custom-tab-card.keyfocus {
+  z-index: 4;
 }
 .ed-btn.primary,
 .ed-mini.primary {
@@ -7386,7 +7472,8 @@ body.modal-backdrop-open #toast {
 body.modal-backdrop-open .tile.grabbed .tile-frame,
 body.modal-backdrop-open .tile-grab-badge,
 body.modal-backdrop-open .tile.just-installed .tile-frame,
-body.modal-backdrop-open .tile.card-spotlight-pulse .tile-frame {
+body.modal-backdrop-open .tile.card-spotlight-pulse .tile-frame,
+body.modal-backdrop-open .tile .card-inward-ring {
   animation-play-state: paused !important;
 }
 body.modal-backdrop-open #shelves,

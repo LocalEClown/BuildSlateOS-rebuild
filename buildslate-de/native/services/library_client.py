@@ -960,8 +960,9 @@ class BackendClient:
         return bool(ok and data.get("ok", ok)), msg, data
 
     def set_volume(self, volume: int) -> Tuple[bool, Dict[str, Any]]:
-        clamped = max(0, min(150, int(volume)))
-        ok, _, data = self._request_json("POST", "/api/system/volume", {"volume": clamped}, timeout=4.0)
+        clamped = max(0, min(100, int(volume)))
+        normalized = round(clamped / 100.0, 2)
+        ok, _, data = self._request_json("POST", "/api/system/volume", {"volume": normalized}, timeout=4.0)
         return ok, data
 
     def focus_running(self, item_id: str = "", title: str = "", pid: Any = None) -> bool:

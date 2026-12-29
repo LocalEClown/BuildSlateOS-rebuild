@@ -5151,18 +5151,26 @@
           const canHighlight = Boolean(g.installed || isCloudCard);
           return `
             <div class="sf-game-card" data-sf-idx="${idx}">
-              <button type="button" class="sf-card-open-btn" data-sf-open-idx="${idx}">
-                <div class="sf-game-cover">
-                  ${coverHtml}
-                  <span class="sf-game-status ${(g.installed || isCloudCard) ? "installed" : ""}">${badgeTxt}</span>
-                </div>
-                <div class="sf-game-body">
-                  <div class="sf-game-title">${escapeHtml(g.title)}</div>
-                  <div class="sf-game-sub">${escapeHtml(g.source)}${g.playtimeMinutes > 0 ? " · " + formatPlaytimeHours(g.playtimeMinutes) : ""}</div>
-                  ${metaRowHtml}
-                </div>
-              </button>
-              ${canHighlight ? `<div class="sf-card-acts"><button type="button" class="ed-mini sf-highlight-btn" data-sf-highlight-idx="${idx}">Highlight in Home</button></div>` : ""}
+              <div class="card-inward-ripples" aria-hidden="true">
+                <span class="card-inward-ring"></span>
+                <span class="card-inward-ring"></span>
+                <span class="card-inward-ring"></span>
+                <span class="card-inward-ring"></span>
+              </div>
+              <div class="sf-card-surface">
+                <button type="button" class="sf-card-open-btn" data-sf-open-idx="${idx}">
+                  <div class="sf-game-cover">
+                    ${coverHtml}
+                    <span class="sf-game-status ${(g.installed || isCloudCard) ? "installed" : ""}">${badgeTxt}</span>
+                  </div>
+                  <div class="sf-game-body">
+                    <div class="sf-game-title">${escapeHtml(g.title)}</div>
+                    <div class="sf-game-sub">${escapeHtml(g.source)}${g.playtimeMinutes > 0 ? " · " + formatPlaytimeHours(g.playtimeMinutes) : ""}</div>
+                    ${metaRowHtml}
+                  </div>
+                </button>
+                ${canHighlight ? `<div class="sf-card-acts"><button type="button" class="ed-mini sf-highlight-btn" data-sf-highlight-idx="${idx}">Highlight in Home</button></div>` : ""}
+              </div>
             </div>
           `;
         }).join("")
@@ -6254,8 +6262,21 @@
             tile.appendChild(grabBadge);
           }
 
+          const frameWrap = document.createElement("div");
+          frameWrap.className = "tile-frame-wrap";
+
+          const ripples = document.createElement("div");
+          ripples.className = "card-inward-ripples";
+          ripples.setAttribute("aria-hidden", "true");
+          ripples.innerHTML =
+            '<span class="card-inward-ring"></span>' +
+            '<span class="card-inward-ring"></span>' +
+            '<span class="card-inward-ring"></span>' +
+            '<span class="card-inward-ring"></span>';
+
           const frame = document.createElement("div");
           frame.className = "tile-frame";
+          frameWrap.append(ripples, frame);
 
           const ini = document.createElement("div");
           if (it.id === "__add") {
@@ -6336,10 +6357,10 @@
           name.textContent = it.title;
 
           if (ui.cards.titlePlacement === "below") {
-            tile.append(frame, name);
+            tile.append(frameWrap, name);
           } else {
             frame.appendChild(name);
-            tile.append(frame);
+            tile.append(frameWrap);
           }
 
           tile.addEventListener("pointerdown", (e) => {
@@ -9218,13 +9239,21 @@
         : `<div class="sf-game-fallback">${escapeHtml(it.title)}</div>`;
       const srcLabel = it.type === "app" ? "App" : (it.source || "Game");
       btn.innerHTML = `
-        <div class="sf-game-cover">
-          ${coverHtml}
-          <span class="custom-tab-pick-badge">${on ? "✓" : ""}</span>
+        <div class="card-inward-ripples" aria-hidden="true">
+          <span class="card-inward-ring"></span>
+          <span class="card-inward-ring"></span>
+          <span class="card-inward-ring"></span>
+          <span class="card-inward-ring"></span>
         </div>
-        <div class="sf-game-body">
-          <div class="sf-game-title">${escapeHtml(it.title)}</div>
-          <div class="sf-game-sub">${escapeHtml(srcLabel)}</div>
+        <div class="sf-card-surface">
+          <div class="sf-game-cover">
+            ${coverHtml}
+            <span class="custom-tab-pick-badge">${on ? "✓" : ""}</span>
+          </div>
+          <div class="sf-game-body">
+            <div class="sf-game-title">${escapeHtml(it.title)}</div>
+            <div class="sf-game-sub">${escapeHtml(srcLabel)}</div>
+          </div>
         </div>
       `;
       btn.addEventListener("click", () => {
@@ -10558,6 +10587,11 @@
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M6 14l3-4 3 2.5 3.5-5 2.5 3.5"/></svg>',
     },
     {
+      id: "screenshot",
+      label: "Screenshot",
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>',
+    },
+    {
       id: "game_mode",
       label: "Game Mode",
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
@@ -10700,6 +10734,12 @@
         ui.quickControls.v050Seeded = true;
       } else if (!ui.quickControls.customized && !ui.quickControls.enabledIds.includes("mouse_mode")) {
         ui.quickControls.enabledIds.push("mouse_mode");
+      }
+      if (!ui.quickControls.v0923Seeded && !ui.quickControls.enabledIds.includes("screenshot")) {
+        const fpsIdx = ui.quickControls.enabledIds.indexOf("fps_hud");
+        if (fpsIdx >= 0) ui.quickControls.enabledIds.splice(fpsIdx + 1, 0, "screenshot");
+        else ui.quickControls.enabledIds.unshift("screenshot");
+        ui.quickControls.v0923Seeded = true;
       }
     }
     if (!Array.isArray(ui.quickControls.customTiles)) {
@@ -11462,9 +11502,26 @@
       return;
     }
 
+    if (tile.id === "screenshot") {
+      if (guideOpen) closeGuide({ resumeGame: true });
+      try {
+        const r = await fetch("/api/system/quick-action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "screenshot", delayMs: 350 }),
+        });
+        const j = await r.json().catch(() => ({}));
+        toast((j && (j.message || j.error)) || (r.ok ? "Screenshot saved" : "Screenshot failed"));
+      } catch (e) {
+        toast("Screenshot failed");
+      }
+      return;
+    }
+
     const actionMap = {
       mute: { action: "toggle_mute" },
       mic_mute: { action: "toggle_mic_mute" },
+      screenshot: { action: "screenshot", delayMs: 350 },
       game_mode: { action: "toggle_game_mode" },
       night_light: { action: "toggle_night_light" },
       stay_awake: { action: "toggle_stay_awake" },
@@ -11577,6 +11634,8 @@
         const cfg = ensurePerformanceHudConfig();
         active = Boolean(cfg.enabled);
         subLabel = active ? "On" : "Off";
+      } else if (tile.id === "screenshot") {
+        subLabel = "Capture";
       } else if (tile.id === "game_mode") {
         active = Boolean(guideQuickStatus.gameModeEnabled ?? guideQuickStatus.gameModeOn);
         subLabel = active ? "Active" : "Off";
