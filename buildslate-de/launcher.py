@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.24"
+VERSION = "0.9.25"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -13453,10 +13453,16 @@ def _build_kwin_launcher_layer_script(launcher_pids, keep_above=False, focus=Fal
         "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
         "  var rnam = String(w.resourceName || '').toLowerCase();\n"
         "  var blob = cap + ' ' + rcls + ' ' + rnam;\n"
-        "  return blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1 || blob.indexOf('quick guide overlay') !== -1;\n"
+        "  return blob.indexOf('performance hud') !== -1 || blob.indexOf('buildslate-de-overlay') !== -1 || blob.indexOf('org.buildslatede.overlay') !== -1 || blob.indexOf('quick guide overlay') !== -1 || cap.indexOf('buildslateos volume') !== -1;\n"
         "};\n"
+        "var isNativeGuideWin = function(w) {\n"
+        "  var cap = String(w.caption || '').toLowerCase();\n"
+        "  return cap.indexOf('buildslateos quick guide') !== -1;\n"
+        "};\n"
+        "var hasNativeGuideWin = false;\n"
+        "for (var gi = 0; gi < wins.length; gi++) { if (isNativeGuideWin(wins[gi])) { hasNativeGuideWin = true; break; } }\n"
         "var isLauncher = function(w) {\n"
-        "  if (isOverlayHud(w)) return false;\n"
+        "  if (isOverlayHud(w) || isNativeGuideWin(w)) return false;\n"
         "  var cap = String(w.caption || '').toLowerCase();\n"
         "  var rcls = String(w.resourceClass || '').toLowerCase();\n"
         "  var rnam = String(w.resourceName || '').toLowerCase();\n"
@@ -13470,7 +13476,18 @@ def _build_kwin_launcher_layer_script(launcher_pids, keep_above=False, focus=Fal
         "    try { if (!w.keepAbove) w.keepAbove = true; if (!w.onAllDesktops) w.onAllDesktops = true; if (!w.skipTaskbar) w.skipTaskbar = true; } catch (e) {}\n"
         "    continue;\n"
         "  }\n"
+        "  if (isNativeGuideWin(w)) {\n"
+        "    if (ka && !minz) {\n"
+        "      try { if (w.minimized) w.minimized = false; if (!w.onAllDesktops) w.onAllDesktops = true; if (!w.fullScreen) w.fullScreen = true; if (!w.keepAbove) w.keepAbove = true; if (!w.skipTaskbar) w.skipTaskbar = true; if (foc && workspace.activeWindow !== w) workspace.activeWindow = w; } catch (e) {}\n"
+        "    } else {\n"
+        "      try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
+        "    }\n"
+        "    continue;\n"
+        "  }\n"
         "  if (isLauncher(w)) {\n"
+        "    if (ka && foc && !minz && hasNativeGuideWin) {\n"
+        "      continue;\n"
+        "    }\n"
         "    if (minz && allowMin) {\n"
         "      try { if (w.keepAbove) w.keepAbove = false; } catch (e) {}\n"
         "      try { if (w.fullScreen) w.fullScreen = false; } catch (e) {}\n"

@@ -959,6 +959,10 @@ class BackendClient:
         msg = str(data.get("message") or data.get("error") or "")
         return bool(ok and data.get("ok", ok)), msg, data
 
+    def fetch_volume(self) -> Dict[str, Any]:
+        ok, _, data = self._request_json("GET", "/api/system/volume", timeout=1.2)
+        return data if ok and isinstance(data, dict) else {"ok": False}
+
     def set_volume(self, volume: int) -> Tuple[bool, Dict[str, Any]]:
         clamped = max(0, min(100, int(volume)))
         normalized = round(clamped / 100.0, 2)

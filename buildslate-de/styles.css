@@ -601,12 +601,12 @@ body.card-grabbing .tile:not(.grabbed) {
   will-change: transform, opacity;
   transform: scale(var(--ripple-sx, 1.18), var(--ripple-sy, 1.12));
   opacity: 0;
-  animation: cardInwardRipple 4.2s linear infinite;
+  animation: cardInwardRipple 7.2s linear infinite;
 }
 .card-inward-ring:nth-child(1) { animation-delay: 0s; }
-.card-inward-ring:nth-child(2) { animation-delay: -1.05s; }
-.card-inward-ring:nth-child(3) { animation-delay: -2.1s; }
-.card-inward-ring:nth-child(4) { animation-delay: -3.15s; }
+.card-inward-ring:nth-child(2) { animation-delay: -1.8s; }
+.card-inward-ring:nth-child(3) { animation-delay: -3.6s; }
+.card-inward-ring:nth-child(4) { animation-delay: -5.4s; }
 
 .tile-frame {
   position: relative; z-index: 1; width: 100%; height: var(--tile-h, 248px);
@@ -2625,6 +2625,38 @@ body.guide-overlay-only .guide-overlay.side-left .guide-drawer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.guide-qtile.row-collapsed {
+  display: none;
+}
+.guide-quick-more-btn {
+  width: 100%;
+  margin-top: 9px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--glass);
+  border: 1px solid var(--glass-b);
+  color: var(--fg2);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.guide-quick-more-btn:hover {
+  background: color-mix(in srgb, var(--accent2) 10%, var(--glass));
+  border-color: color-mix(in srgb, var(--accent2) 60%, var(--accent));
+  color: var(--fg);
+}
+.guide-quick-more-btn.expanded {
+  border-color: var(--accent2);
+  color: var(--accent2);
+}
+.guide-quick-more-btn.keyfocus {
+  border: 2px solid color-mix(in srgb, var(--accent2) 80%, #ffffff) !important;
+  outline: 2.5px solid var(--accent2) !important;
+  outline-offset: 2px;
+  color: var(--fg);
 }
 .guide-nav-row-btn {
   width: 100%;

@@ -11,15 +11,15 @@ class TestV0924RippleGuideOsd(unittest.TestCase):
     def test_smooth_gpu_card_ripple_native_and_web(self):
         game_card = (ROOT / "native" / "ui" / "shell" / "GameCard.qml").read_text(encoding="utf-8")
         self.assertIn("transform: Scale", game_card)
-        self.assertIn("duration: 4800", game_card)
+        self.assertIn("duration: 7400", game_card)
         self.assertIn("readonly property int ringCount: 4", game_card)
         self.assertNotIn("anchors.margins: -Math.round(spread)", game_card)
 
         css = (ROOT / "styles.css").read_text(encoding="utf-8")
-        self.assertIn("animation: cardInwardRipple 4.2s linear infinite;", css)
-        self.assertIn("animation-delay: -1.05s;", css)
-        self.assertIn("animation-delay: -2.1s;", css)
-        self.assertIn("animation-delay: -3.15s;", css)
+        self.assertIn("animation: cardInwardRipple 7.2s linear infinite;", css)
+        self.assertIn("animation-delay: -1.8s;", css)
+        self.assertIn("animation-delay: -3.6s;", css)
+        self.assertIn("animation-delay: -5.4s;", css)
         m = re.search(r"@keyframes cardInwardRipple\s*\{(.*?)\n\}", css, re.S)
         self.assertIsNotNone(m)
         opacities = [float(x) for x in re.findall(r"opacity:\s*([0-9.]+)", m.group(1))]
@@ -87,9 +87,9 @@ class TestV0924RippleGuideOsd(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "native"))
         import version  # type: ignore
 
-        self.assertEqual(version.VERSION, "0.9.24")
+        self.assertEqual(version.VERSION, "0.9.25")
         pkg = (REPO_ROOT / "package.json").read_text(encoding="utf-8")
-        self.assertIn('"0.9.24"', pkg)
+        self.assertIn('"0.9.25"', pkg)
 
 
 if __name__ == "__main__":

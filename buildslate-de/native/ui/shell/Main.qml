@@ -64,11 +64,26 @@ Window {
             guideBar.focusedIndex = 0
             sfx("confirm")
             if (bridge) bridge.refreshAppAudio()
-        } else if (guideOpen) {
-            sfx("back")
+            guideOpen = true
+            guideHostWin.showFullScreen()
+            guideHostWin.raise()
+            guideHostWin.requestActivate()
+            guideKeyRoot.forceActiveFocus()
+        } else {
+            if (guideOpen) sfx("back")
+            guideOpen = false
+            guideHostWin.hide()
         }
-        guideOpen = next
         if (bridge) bridge.notifyGuideOpen(next)
+    }
+
+    function raiseHomeWindow() {
+        lastRaiseOrSyncMs = Date.now()
+        if (visibility === Window.Minimized) visibility = Window.FullScreen
+        showFullScreen()
+        raise()
+        requestActivate()
+        keyRoot.forceActiveFocus()
     }
 
     function toggleGuideFromKeyboard() {
@@ -161,20 +176,19 @@ Window {
                 win.settingsModalOpen = false
                 win.diagnosticsOpen = false
                 guideBar.focusedIndex = 0
-                if (win.visibility === Window.Minimized) win.visibility = Window.FullScreen
-                win.showFullScreen()
-                win.raise()
-                win.requestActivate()
-                keyRoot.forceActiveFocus()
+                // Float translucent Quick Guide window on top so running games stay visible behind it (no Home Page flash!)
+                guideHostWin.showFullScreen()
+                guideHostWin.raise()
+                guideHostWin.requestActivate()
+                guideKeyRoot.forceActiveFocus()
                 win.sfx("confirm")
                 if (bridge) bridge.refreshAppAudio()
             } else if (openSettingsFlag) {
-                if (win.visibility === Window.Minimized) win.visibility = Window.FullScreen
-                win.showFullScreen()
-                win.raise()
-                win.requestActivate()
+                guideHostWin.hide()
+                win.raiseHomeWindow()
                 win.openSettingsModal()
             } else {
+                guideHostWin.hide()
                 win.sfx("back")
             }
         }
@@ -877,231 +891,287 @@ Window {
             }
         }
 
-        // ==================== LAYER 9: Quick Guide Drawer ====================
-        GuideBar {
-            id: guideBar
-            open: win.guideOpen
-            side: bridge ? bridge.guideSide : "right"
-            drawerWidth: bridge ? bridge.guideWidth : 380
-            uiScale: win.uiScale
-            appRunning: bridge ? bridge.appRunning : false
-            runningTitle: bridge ? bridge.runningTitle : ""
-            runningTasks: bridge ? bridge.runningTasks : []
-            alertsList: bridge ? bridge.alerts : []
-            perfMetrics: bridge ? bridge.perfMetrics : ({})
-            appAudioStreams: bridge ? bridge.appAudioStreams : []
-            volume: bridge ? bridge.volume : 100
-            musicVolume: bridge ? bridge.musicVolume : 35
-            sfxVolume: bridge ? bridge.sfxVolume : 55
-            muted: bridge ? bridge.muted : false
-            micMuted: bridge ? bridge.micMuted : false
-            wifiAvailable: bridge ? bridge.wifiAvailable : true
-            wifiEnabled: bridge ? bridge.wifiEnabled : false
-            bluetoothAvailable: bridge ? bridge.bluetoothAvailable : true
-            bluetoothEnabled: bridge ? bridge.bluetoothEnabled : false
-            surfsharkAvailable: bridge ? bridge.surfsharkAvailable : false
-            surfsharkEnabled: bridge ? bridge.surfsharkEnabled : false
-            touchpadEnabled: bridge ? bridge.touchpadEnabled : true
-            brightnessPct: bridge ? bridge.brightnessPct : 85
-            gameModeEnabled: bridge ? bridge.gameModeEnabled : false
-            nightLightEnabled: bridge ? bridge.nightLightEnabled : false
-            stayAwakeEnabled: bridge ? bridge.stayAwakeEnabled : false
-            airplaneEnabled: bridge ? bridge.airplaneEnabled : false
-            dndEnabled: bridge ? bridge.dndEnabled : false
-            musicEnabled: bridge ? bridge.musicEnabled : true
-            fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
-            mangohudEnabled: bridge ? bridge.mangohudEnabled : false
-            perfHudPosition: bridge ? bridge.perfHudPosition : Theme.perfHudPosition
-            perfHudLevelName: bridge ? bridge.perfHudLevelName : "compact"
-            backPaddleMode: bridge ? bridge.backPaddleMode : "hold"
-            quickGridCols: bridge ? bridge.quickGridCols : 4
-            quickHiddenTiles: bridge ? bridge.quickHiddenTiles : []
-            themeName: Theme.themeName
-            updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
-            updateAvailable: bridge ? bridge.updateAvailable : false
-            updateBusy: bridge ? bridge.updateBusy : false
-            updateProgressPct: bridge ? bridge.updateProgressPct : 0
-            updateStatusText: bridge ? bridge.updateStatusText : ""
-            forceNativeOnBoot: bridge ? bridge.forceNative : false
-            versionText: bridge ? bridge.version : "0.9.24"
+        // ==================== LAYER 9: Floating Quick Guide Bar Window ====================
+        Window {
+            id: guideHostWin
+            title: "BuildSlateOS Quick Guide"
+            transientParent: null
+            color: "transparent"
+            flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+            width: win.width
+            height: win.height
+            x: win.x
+            y: win.y
+            visible: win.guideOpen
 
-            onCloseRequested: win.openGuideLocal(false)
-            onOpenPowerRequested: win.openPowerModal()
-            onOpenSettingsRequested: win.openSettingsModal()
-            onOpenDiagnosticsRequested: {
-                win.openGuideLocal(false)
-                bridge.refreshChecks()
-                win.diagnosticsOpen = true
+            FocusScope {
+                id: guideKeyRoot
+                anchors.fill: parent
+                focus: true
+
+                Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Left) { win.handleAction("left"); event.accepted = true }
+                    else if (event.key === Qt.Key_Right) { win.handleAction("right"); event.accepted = true }
+                    else if (event.key === Qt.Key_Up) { win.handleAction("up"); event.accepted = true }
+                    else if (event.key === Qt.Key_Down) { win.handleAction("down"); event.accepted = true }
+                    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                        win.handleAction("confirm"); event.accepted = true
+                    } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                        win.handleAction("back"); event.accepted = true
+                    } else if (event.key === Qt.Key_Q || event.key === Qt.Key_PageUp) {
+                        win.handleAction("lb"); event.accepted = true
+                    } else if (event.key === Qt.Key_E || event.key === Qt.Key_PageDown) {
+                        win.handleAction("rb"); event.accepted = true
+                    } else if (event.key === Qt.Key_G || event.key === Qt.Key_Tab || event.key === Qt.Key_F1) {
+                        win.openGuideLocal(false); event.accepted = true
+                    }
+                }
+
+                GuideBar {
+                    id: guideBar
+                    open: win.guideOpen
+                    side: bridge ? bridge.guideSide : "right"
+                    drawerWidth: bridge ? bridge.guideWidth : 380
+                    uiScale: win.uiScale
+                    appRunning: bridge ? bridge.appRunning : false
+                    runningTitle: bridge ? bridge.runningTitle : ""
+                    runningTasks: bridge ? bridge.runningTasks : []
+                    alertsList: bridge ? bridge.alerts : []
+                    perfMetrics: bridge ? bridge.perfMetrics : ({})
+                    appAudioStreams: bridge ? bridge.appAudioStreams : []
+                    volume: bridge ? bridge.volume : 100
+                    musicVolume: bridge ? bridge.musicVolume : 35
+                    sfxVolume: bridge ? bridge.sfxVolume : 55
+                    muted: bridge ? bridge.muted : false
+                    micMuted: bridge ? bridge.micMuted : false
+                    wifiAvailable: bridge ? bridge.wifiAvailable : true
+                    wifiEnabled: bridge ? bridge.wifiEnabled : false
+                    bluetoothAvailable: bridge ? bridge.bluetoothAvailable : true
+                    bluetoothEnabled: bridge ? bridge.bluetoothEnabled : false
+                    surfsharkAvailable: bridge ? bridge.surfsharkAvailable : false
+                    surfsharkEnabled: bridge ? bridge.surfsharkEnabled : false
+                    touchpadEnabled: bridge ? bridge.touchpadEnabled : true
+                    brightnessPct: bridge ? bridge.brightnessPct : 85
+                    gameModeEnabled: bridge ? bridge.gameModeEnabled : false
+                    nightLightEnabled: bridge ? bridge.nightLightEnabled : false
+                    stayAwakeEnabled: bridge ? bridge.stayAwakeEnabled : false
+                    airplaneEnabled: bridge ? bridge.airplaneEnabled : false
+                    dndEnabled: bridge ? bridge.dndEnabled : false
+                    musicEnabled: bridge ? bridge.musicEnabled : true
+                    fpsHudEnabled: bridge ? bridge.fpsHudEnabled : false
+                    mangohudEnabled: bridge ? bridge.mangohudEnabled : false
+                    perfHudPosition: bridge ? bridge.perfHudPosition : Theme.perfHudPosition
+                    perfHudLevelName: bridge ? bridge.perfHudLevelName : "compact"
+                    backPaddleMode: bridge ? bridge.backPaddleMode : "hold"
+                    quickGridCols: bridge ? bridge.quickGridCols : 4
+                    quickHiddenTiles: bridge ? bridge.quickHiddenTiles : []
+                    themeName: Theme.themeName
+                    updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check for Updates"
+                    updateAvailable: bridge ? bridge.updateAvailable : false
+                    updateBusy: bridge ? bridge.updateBusy : false
+                    updateProgressPct: bridge ? bridge.updateProgressPct : 0
+                    updateStatusText: bridge ? bridge.updateStatusText : ""
+                    forceNativeOnBoot: bridge ? bridge.forceNative : false
+                    versionText: bridge ? bridge.version : "0.9.25"
+
+                    onCloseRequested: win.openGuideLocal(false)
+                    onOpenPowerRequested: {
+                        win.openGuideLocal(false)
+                        win.raiseHomeWindow()
+                        win.openPowerModal()
+                    }
+                    onOpenSettingsRequested: {
+                        win.openGuideLocal(false)
+                        win.raiseHomeWindow()
+                        win.openSettingsModal()
+                    }
+                    onOpenDiagnosticsRequested: {
+                        win.openGuideLocal(false)
+                        win.raiseHomeWindow()
+                        bridge.refreshChecks()
+                        win.diagnosticsOpen = true
+                    }
+                    onReturnHomeRequested: {
+                        win.openGuideLocal(false)
+                        win.raiseHomeWindow()
+                        win.focusZone = "carousel"
+                    }
+                    onToggleMuteRequested: bridge.toggleMute()
+                    onSetVolumeRequested: function(v) { bridge.setVolume(v) }
+                    onStepVolumeRequested: function(d) { bridge.stepVolume(d) }
+                    onSetMusicVolumeRequested: function(v) { bridge.setMusicVolume(v) }
+                    onSetSfxVolumeRequested: function(v) { bridge.setSfxVolume(v) }
+                    onSetDrawerWidthRequested: function(px) { bridge.setGuideWidthLive(px) }
+                    onQuickActionRequested: function(act, payload) { bridge.runQuickAction(act, payload) }
+                    onToggleWifiRequested: bridge.toggleWifi()
+                    onToggleBluetoothRequested: bridge.toggleBluetooth()
+                    onToggleGameModeRequested: bridge.toggleGameMode()
+                    onToggleFpsHudRequested: bridge.toggleFpsHud()
+                    onSetMangohudRequested: function(en) { bridge.setMangohudEnabled(en) }
+                    onSetPerfHudPositionRequested: function(pos) { bridge.setPerfHudPosition(pos) }
+                    onSetPerfHudLevelRequested: function(lvl) { bridge.setPerfHudLevel(lvl) }
+                    onSetBackPaddleModeRequested: function(m) { bridge.setBackPaddleMode(m) }
+                    onSetQuickGridColsRequested: function(c) { bridge.setQuickGridCols(c) }
+                    onToggleQuickTileHiddenRequested: function(tid) { bridge.toggleQuickTileHidden(tid) }
+                    onToggleMusicRequested: bridge.toggleMusicEnabled()
+                    onCycleHudPosRequested: bridge.cyclePerfHudPosition()
+                    onCycleThemeRequested: bridge.cycleTheme()
+                    onRescanLibraryRequested: bridge.rescanLibrary()
+                    onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
+                    onRecheckUpdatesRequested: bridge.recheckUpdates()
+                    onSwitchLegacyRequested: bridge.switchToLegacy()
+                    onToggleForceNativeRequested: bridge.setForceNative(!bridge.forceNative)
+                    onRefreshAppAudioRequested: bridge.refreshAppAudio()
+                    onSetAppAudioVolumeRequested: function(sid, vol) { bridge.setAppAudioVolume(sid, vol) }
+                    onToggleAppAudioMuteRequested: function(sid, mut) { bridge.toggleAppAudioMute(sid, mut) }
+                    onFocusTaskRequested: function(iid, title, pid) {
+                        bridge.focusTask(iid, title, pid)
+                        win.openGuideLocal(false)
+                    }
+                    onTerminateTaskRequested: function(iid, title, pid) {
+                        bridge.terminateTask(iid, title, pid)
+                    }
+                    onClearAlertsRequested: bridge.clearAlerts()
+                    onTestAlertRequested: bridge.pushTestAlert()
+                    onSfxMove: win.sfx("move")
+                    onSfxConfirm: win.sfx("confirm")
+                }
             }
-            onReturnHomeRequested: {
-                win.openGuideLocal(false)
-                win.focusZone = "carousel"
-            }
-            onToggleMuteRequested: bridge.toggleMute()
-            onSetVolumeRequested: function(v) { bridge.setVolume(v) }
-            onStepVolumeRequested: function(d) { bridge.stepVolume(d) }
-            onSetMusicVolumeRequested: function(v) { bridge.setMusicVolume(v) }
-            onSetSfxVolumeRequested: function(v) { bridge.setSfxVolume(v) }
-            onSetDrawerWidthRequested: function(px) { bridge.setGuideWidthLive(px) }
-            onQuickActionRequested: function(act, payload) { bridge.runQuickAction(act, payload) }
-            onToggleWifiRequested: bridge.toggleWifi()
-            onToggleBluetoothRequested: bridge.toggleBluetooth()
-            onToggleGameModeRequested: bridge.toggleGameMode()
-            onToggleFpsHudRequested: bridge.toggleFpsHud()
-            onSetMangohudRequested: function(en) { bridge.setMangohudEnabled(en) }
-            onSetPerfHudPositionRequested: function(pos) { bridge.setPerfHudPosition(pos) }
-            onSetPerfHudLevelRequested: function(lvl) { bridge.setPerfHudLevel(lvl) }
-            onSetBackPaddleModeRequested: function(m) { bridge.setBackPaddleMode(m) }
-            onSetQuickGridColsRequested: function(c) { bridge.setQuickGridCols(c) }
-            onToggleQuickTileHiddenRequested: function(tid) { bridge.toggleQuickTileHidden(tid) }
-            onToggleMusicRequested: bridge.toggleMusicEnabled()
-            onCycleHudPosRequested: bridge.cyclePerfHudPosition()
-            onCycleThemeRequested: bridge.cycleTheme()
-            onRescanLibraryRequested: bridge.rescanLibrary()
-            onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
-            onRecheckUpdatesRequested: bridge.recheckUpdates()
-            onSwitchLegacyRequested: bridge.switchToLegacy()
-            onToggleForceNativeRequested: bridge.setForceNative(!bridge.forceNative)
-            onRefreshAppAudioRequested: bridge.refreshAppAudio()
-            onSetAppAudioVolumeRequested: function(sid, vol) { bridge.setAppAudioVolume(sid, vol) }
-            onToggleAppAudioMuteRequested: function(sid, mut) { bridge.toggleAppAudioMute(sid, mut) }
-            onFocusTaskRequested: function(iid, title, pid) {
-                bridge.focusTask(iid, title, pid)
-                win.openGuideLocal(false)
-            }
-            onTerminateTaskRequested: function(iid, title, pid) {
-                bridge.terminateTask(iid, title, pid)
-            }
-            onClearAlertsRequested: bridge.clearAlerts()
-            onTestAlertRequested: bridge.pushTestAlert()
-            onSfxMove: win.sfx("move")
-            onSfxConfirm: win.sfx("confirm")
         }
 
-        // ==================== LAYER 9.5: CouchCast-style Floating Volume Bar OSD ====================
-        Item {
-            id: volumeOsd
-            z: 95
-            property bool shown: false
-            property string labelText: "Master Volume"
-            property int volumePct: 75
-            property bool isMutedState: false
+        // ==================== LAYER 9.5: CouchCast-style Floating Volume Bar OSD Window ====================
+        Window {
+            id: volumeOsdWin
+            title: "BuildSlateOS Volume"
+            transientParent: null
+            color: "transparent"
+            flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+            width: Math.round(326 * win.uiScale)
+            height: Math.round(78 * win.uiScale)
+            x: Math.round((Screen.width - width) * 0.5)
+            y: Math.round(Screen.height - height - 118 * win.uiScale)
+            visible: volumeOsd.shown || volumeOsd.opacity > 0.01
 
-            function showVolume(label, pct, mutedFlag) {
-                labelText = String(label || "Master Volume")
-                volumePct = Math.max(0, Math.min(100, Math.round(Number(pct))))
-                isMutedState = Boolean(mutedFlag) || volumePct <= 0
-                shown = true
-                osdHideTimer.restart()
-            }
+            Item {
+                id: volumeOsd
+                anchors.centerIn: parent
+                property bool shown: false
+                property string labelText: "Master Volume"
+                property int volumePct: 75
+                property bool isMutedState: false
 
-            Timer {
-                id: osdHideTimer
-                interval: 1700
-                repeat: false
-                onTriggered: volumeOsd.shown = false
-            }
+                function showVolume(label, pct, mutedFlag) {
+                    labelText = String(label || "Master Volume")
+                    volumePct = Math.max(0, Math.min(100, Math.round(Number(pct))))
+                    isMutedState = Boolean(mutedFlag) || volumePct <= 0
+                    shown = true
+                    if (!volumeOsdWin.visible) volumeOsdWin.show()
+                    osdHideTimer.restart()
+                }
 
-            width: Math.round(310 * win.uiScale)
-            height: Math.round(62 * win.uiScale)
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: Math.round((volumeOsd.shown ? 116 : 102) * win.uiScale)
-            opacity: volumeOsd.shown ? 1.0 : 0.0
-            visible: opacity > 0.01
+                Timer {
+                    id: osdHideTimer
+                    interval: 1650
+                    repeat: false
+                    onTriggered: volumeOsd.shown = false
+                }
 
-            Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-            Behavior on anchors.bottomMargin { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                width: Math.round(310 * win.uiScale)
+                height: Math.round(62 * win.uiScale)
+                opacity: volumeOsd.shown ? 1.0 : 0.0
 
-            // Soft drop shadow
-            Rectangle {
-                anchors.fill: parent
-                anchors.topMargin: Math.round(6 * win.uiScale)
-                anchors.bottomMargin: -Math.round(8 * win.uiScale)
-                anchors.leftMargin: -Math.round(4 * win.uiScale)
-                anchors.rightMargin: -Math.round(4 * win.uiScale)
-                radius: Math.round(18 * win.uiScale)
-                color: Qt.rgba(0, 0, 0, 0.45)
-            }
+                Behavior on opacity { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
-            // Glass body with 2-tone cyan->violet border (red when muted)
-            Rectangle {
-                anchors.fill: parent
-                radius: Math.round(16 * win.uiScale)
-                color: Theme.withAlpha(Theme.panelSolid, 0.94)
-                border.width: 1.5
-                border.color: volumeOsd.isMutedState
-                    ? "#f87171"
-                    : Theme.mixColor(Theme.accent2, Theme.accent, 0.55, 1.0)
-
-                RowLayout {
+                // Soft drop shadow
+                Rectangle {
                     anchors.fill: parent
-                    anchors.leftMargin: Math.round(14 * win.uiScale)
-                    anchors.rightMargin: Math.round(16 * win.uiScale)
-                    spacing: Math.round(12 * win.uiScale)
+                    anchors.topMargin: Math.round(5 * win.uiScale)
+                    anchors.bottomMargin: -Math.round(7 * win.uiScale)
+                    anchors.leftMargin: -Math.round(4 * win.uiScale)
+                    anchors.rightMargin: -Math.round(4 * win.uiScale)
+                    radius: Math.round(18 * win.uiScale)
+                    color: Qt.rgba(0, 0, 0, 0.45)
+                }
 
-                    Rectangle {
-                        Layout.preferredWidth: Math.round(34 * win.uiScale)
-                        Layout.preferredHeight: width
-                        radius: Math.round(10 * win.uiScale)
-                        color: volumeOsd.isMutedState
-                            ? Qt.rgba(239/255, 68/255, 68/255, 0.22)
-                            : Theme.withAlpha(Theme.accent, 0.16)
-                        border.width: 1
-                        border.color: volumeOsd.isMutedState
-                            ? Qt.rgba(248/255, 113/255, 113/255, 0.55)
-                            : Theme.withAlpha(Theme.accent, 0.45)
+                // Glass body with 2-tone cyan->violet border (red when muted)
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Math.round(16 * win.uiScale)
+                    color: Theme.withAlpha(Theme.panelSolid, 0.94)
+                    border.width: 1.5
+                    border.color: volumeOsd.isMutedState
+                        ? "#f87171"
+                        : Theme.mixColor(Theme.accent2, Theme.accent, 0.55, 1.0)
 
-                        VectorIcon {
-                            anchors.centerIn: parent
-                            width: Math.round(18 * win.uiScale)
-                            height: width
-                            iconName: volumeOsd.isMutedState ? "volume_mute" : "volume"
-                            color: volumeOsd.isMutedState ? "#fecaca" : Theme.accent
-                        }
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: Math.round(6 * win.uiScale)
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Text {
-                                Layout.fillWidth: true
-                                text: volumeOsd.labelText
-                                color: Theme.fg
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Math.round(12.5 * win.uiScale)
-                                font.weight: Font.Bold
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                text: volumeOsd.isMutedState ? "Muted" : (volumeOsd.volumePct + "%")
-                                color: volumeOsd.isMutedState ? "#fca5a5" : Theme.accent
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Math.round(12.5 * win.uiScale)
-                                font.weight: Font.Bold
-                            }
-                        }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Math.round(14 * win.uiScale)
+                        anchors.rightMargin: Math.round(16 * win.uiScale)
+                        spacing: Math.round(12 * win.uiScale)
 
                         Rectangle {
+                            Layout.preferredWidth: Math.round(34 * win.uiScale)
+                            Layout.preferredHeight: width
+                            radius: Math.round(10 * win.uiScale)
+                            color: volumeOsd.isMutedState
+                                ? Qt.rgba(239/255, 68/255, 68/255, 0.22)
+                                : Theme.withAlpha(Theme.accent, 0.16)
+                            border.width: 1
+                            border.color: volumeOsd.isMutedState
+                                ? Qt.rgba(248/255, 113/255, 113/255, 0.55)
+                                : Theme.withAlpha(Theme.accent, 0.45)
+
+                            VectorIcon {
+                                anchors.centerIn: parent
+                                width: Math.round(18 * win.uiScale)
+                                height: width
+                                iconName: volumeOsd.isMutedState ? "volume_mute" : "volume"
+                                color: volumeOsd.isMutedState ? "#fecaca" : Theme.accent
+                            }
+                        }
+
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: Math.round(7 * win.uiScale)
-                            radius: height / 2
-                            color: Qt.rgba(1, 1, 1, 0.14)
-                            clip: true
+                            spacing: Math.round(6 * win.uiScale)
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: volumeOsd.labelText
+                                    color: Theme.fg
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12.5 * win.uiScale)
+                                    font.weight: Font.Bold
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: volumeOsd.isMutedState ? "Muted" : (volumeOsd.volumePct + "%")
+                                    color: volumeOsd.isMutedState ? "#fca5a5" : Theme.accent
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12.5 * win.uiScale)
+                                    font.weight: Font.Bold
+                                }
+                            }
 
                             Rectangle {
-                                height: parent.height
-                                width: parent.width * (volumeOsd.isMutedState ? 0.0 : (volumeOsd.volumePct / 100.0))
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.round(7 * win.uiScale)
                                 radius: height / 2
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0.0; color: volumeOsd.isMutedState ? "#ef4444" : Theme.accent }
-                                    GradientStop { position: 1.0; color: volumeOsd.isMutedState ? "#f87171" : Theme.accent2 }
+                                color: Qt.rgba(1, 1, 1, 0.14)
+                                clip: true
+
+                                Rectangle {
+                                    height: parent.height
+                                    width: parent.width * (volumeOsd.isMutedState ? 0.0 : (volumeOsd.volumePct / 100.0))
+                                    radius: height / 2
+                                    gradient: Gradient {
+                                        orientation: Gradient.Horizontal
+                                        GradientStop { position: 0.0; color: volumeOsd.isMutedState ? "#ef4444" : Theme.accent }
+                                        GradientStop { position: 1.0; color: volumeOsd.isMutedState ? "#f87171" : Theme.accent2 }
+                                    }
+                                    Behavior on width { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
                                 }
-                                Behavior on width { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
                             }
                         }
                     }
@@ -1190,7 +1260,7 @@ Window {
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.24"
+            versionText: bridge ? bridge.version : "0.9.25"
             previousVersion: bridge ? bridge.previousVersion : ""
             updateRepo: bridge ? bridge.updateRepo : "LocalEClown/BuildSlateOS-rebuild"
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check Updates"
@@ -1284,7 +1354,7 @@ Window {
             active: win.splashActive
             libraryReady: Boolean(bridge && !bridge.libraryLoading)
             splashStyle: bridge ? bridge.splashStyle : "bloom"
-            versionText: bridge ? bridge.version : "0.9.24"
+            versionText: bridge ? bridge.version : "0.9.25"
             uiScale: win.uiScale
             onSoundRequested: {
                 if (bridge) bridge.playSplashSound("")

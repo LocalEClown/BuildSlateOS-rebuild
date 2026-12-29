@@ -10251,6 +10251,7 @@
   let guideOpen = false;
   let guideFocusIdx = 0;
   let guideSubView = "main"; // "main" | "tasks" | "custom"
+  let guideQuickExpanded = false;
   let guideAnimTimer = null;
   let guideAnimGen = 0;
   let guideQuickStatus = {
@@ -11475,17 +11476,23 @@
     }
   }
 
+  let _hwVolumePollInFlight = false;
+
   function startHardwareVolumeOsdWatcher() {
     if (_hwVolumePollTimer) return;
     _hwVolumePollTimer = setInterval(async () => {
-      if (document.hidden) return;
+      if (document.hidden || _hwVolumePollInFlight) return;
+      _hwVolumePollInFlight = true;
       try {
         const r = await fetch("/api/system/volume");
         if (!r.ok) return;
         const j = await r.json().catch(() => null);
         if (j && j.ok) _syncMasterVolumeUi(j, true);
-      } catch (e) {}
-    }, 650);
+      } catch (e) {
+      } finally {
+        _hwVolumePollInFlight = false;
+      }
+    }, 180);
   }
 
   async function refreshGuideQuickStatus() {
@@ -11664,13 +11671,19 @@
       }
     });
 
+    const moreBtn = $("#guide-quick-more-btn");
+    const collapsedLimit = cols * 2;
+    const hasMoreRows = tiles.length > collapsedLimit;
+    const hiddenCount = Math.max(0, tiles.length - collapsedLimit);
+
     grid.innerHTML = "";
     if (!tiles.length) {
       grid.innerHTML = '<div class="guide-task-empty" style="grid-column:1/-1">All quick tiles hidden — click Customize to enable tiles.</div>';
+      if (moreBtn) moreBtn.classList.add("hidden");
       return;
     }
 
-    tiles.forEach((tile) => {
+    tiles.forEach((tile, idx) => {
       let active = false;
       let unavailable = false;
       let subLabel = "";
@@ -11742,9 +11755,11 @@
 
       const btn = document.createElement("button");
       btn.type = "button";
+      const rowCollapsed = hasMoreRows && !guideQuickExpanded && idx >= collapsedLimit;
       btn.className = "guide-qtile"
         + (active ? " active" : "")
-        + (unavailable ? " unavailable" : "");
+        + (unavailable ? " unavailable" : "")
+        + (rowCollapsed ? " row-collapsed" : "");
       btn.innerHTML = `
         <span class="guide-qtile-ico">${tile.icon}</span>
         <span class="guide-qtile-lbl">${escapeHtml(tile.label)}</span>
@@ -11753,6 +11768,15 @@
       btn.addEventListener("click", () => runGuideTileAction(tile));
       grid.appendChild(btn);
     });
+
+    if (moreBtn) {
+      moreBtn.classList.toggle("hidden", !hasMoreRows);
+      moreBtn.classList.toggle("expanded", hasMoreRows && guideQuickExpanded);
+      moreBtn.setAttribute("aria-expanded", String(hasMoreRows && guideQuickExpanded));
+      moreBtn.textContent = guideQuickExpanded
+        ? "Show Fewer Controls  ▴"
+        : `More Quick Controls (+${hiddenCount})  ▾`;
+    }
   }
 
   function renderGuideCustomView() {
@@ -12106,7 +12130,7 @@
 
     const quickGrid = $("#guide-quick-grid");
     if (quickGrid && quickGrid.contains(cur) && (a === "left" || a === "right" || a === "up" || a === "down")) {
-      const tiles = [...quickGrid.querySelectorAll(".guide-qtile:not(:disabled)")];
+      const tiles = [...quickGrid.querySelectorAll(".guide-qtile:not(:disabled):not(.row-collapsed)")];
       const tIdx = tiles.indexOf(cur);
       const qc = ensureQuickControlsConfig();
       const cols = qc.cols === 5 ? 5 : 4;
@@ -18133,6 +18157,12 @@
     $("#guide-back-btn")?.addEventListener("click", () => setGuideSubView("main"));
     $("#guide-tasks-refresh-btn")?.addEventListener("click", () => refreshGuideTasks().then(() => updateGuideFocusRing()));
     $("#guide-grid-edit-btn")?.addEventListener("click", () => setGuideSubView("custom"));
+    $("#guide-quick-more-btn")?.addEventListener("click", () => {
+      guideQuickExpanded = !guideQuickExpanded;
+      window.LauncherAudio.playSfx("confirm", ui.audio);
+      renderGuideQuickGrid();
+      updateGuideFocusRing();
+    });
     $("#guide-grid-cols-btn")?.addEventListener("click", () => {
       const qc = ensureQuickControlsConfig();
       qc.cols = qc.cols === 5 ? 4 : 5;

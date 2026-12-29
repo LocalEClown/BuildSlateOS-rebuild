@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.24).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.25).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -453,6 +453,7 @@ def main() -> int:
 
             # SSE stop handle
             self._stop_event = threading.Event()
+            self._volume_poll_inflight = False
 
             if not self._offline_check:
                 self._clock_timer = QTimer(self)
@@ -463,6 +464,11 @@ def main() -> int:
                 self._poll_timer.timeout.connect(self._poll_system_async)
                 self._poll_timer.start(3000)
 
+                # Fast lightweight volume watcher so hardware/remote volume presses show the OSD immediately
+                self._volume_poll_timer = QTimer(self)
+                self._volume_poll_timer.timeout.connect(self._poll_volume_async)
+                self._volume_poll_timer.start(180)
+
                 self.refreshLibrary()
                 if client.configured:
                     self._poll_system_async()
@@ -470,6 +476,8 @@ def main() -> int:
 
         def shutdown(self) -> None:
             self._stop_event.set()
+            if hasattr(self, "_volume_poll_timer"):
+                self._volume_poll_timer.stop()
 
         # ---------------- Properties ----------------
         @Property(str, constant=True)
@@ -1043,8 +1051,9 @@ def main() -> int:
             self.updateStateChanged.emit()
 
         def syncGuideStateFromBackend(self) -> None:
-            """Fast loopback check on SIGUSR1 so raising the shell ALWAYS opens Quick Guide if backend says guideOpen=True."""
+            """Fast loopback check on SIGUSR1 so raising the shell opens Quick Guide directly instead of flashing Home."""
             if not client.configured:
+                self.windowRaiseRequested.emit()
                 return
 
             def _worker() -> None:
@@ -1059,8 +1068,27 @@ def main() -> int:
                             self._last_guide_seq = gseq
                         self._last_guide_sync_ts = time.monotonic()
                         self._guideSyncFromThread.emit(gopen, False)
+                    elif not gopen:
+                        self.windowRaiseRequested.emit()
+                else:
+                    self.windowRaiseRequested.emit()
 
             threading.Thread(target=_worker, daemon=True, name="native-sigusr1-guide-sync").start()
+
+        def _poll_volume_async(self) -> None:
+            if not client.configured or self._volume_poll_inflight:
+                return
+            self._volume_poll_inflight = True
+
+            def _worker() -> None:
+                try:
+                    vst = client.fetch_volume()
+                    if isinstance(vst, dict) and vst.get("ok") is not False:
+                        self._quickStatusFromThread.emit(vst)
+                finally:
+                    self._volume_poll_inflight = False
+
+            threading.Thread(target=_worker, daemon=True, name="native-volume-poll").start()
 
         def _poll_system_async(self) -> None:
             if not client.configured:
@@ -2365,7 +2393,6 @@ def main() -> int:
                         break
                     for b in chunk:
                         if b == ord("R"):
-                            bridge.windowRaiseRequested.emit()
                             bridge.syncGuideStateFromBackend()
                         elif b == ord("M"):
                             bridge.windowMinimizeRequested.emit()

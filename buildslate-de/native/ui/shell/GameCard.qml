@@ -73,7 +73,7 @@ Item {
                 running: card.focused && card.visible
                 from: 0.0
                 to: 1.0
-                duration: 4800
+                duration: 7400
                 loops: Animation.Infinite
             }
 

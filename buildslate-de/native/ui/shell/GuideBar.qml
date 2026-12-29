@@ -54,11 +54,13 @@ Item {
     property int updateProgressPct: 0
     property string updateStatusText: ""
     property bool forceNativeOnBoot: false
-    property string versionText: "0.9.24"
+    property string versionText: "0.9.25"
 
     property bool customizeOpen: false
+    property bool quickGridExpanded: false
     property bool perAppAudioExpanded: false
     property bool mouseModeToggle: false
+    property var localOverrides: ({})
 
     signal closeRequested()
     signal openPowerRequested()
@@ -108,31 +110,70 @@ Item {
     readonly property color sectionTitleColor: Theme.mixColor(Theme.accent2, Theme.accent, 0.52, 1.0)
     readonly property color inactiveTileIconColor: Theme.mixColor(Theme.accent2, Theme.accent, 0.42, 1.0)
 
+    function effBool(key, backendVal) {
+        if (localOverrides && localOverrides.hasOwnProperty(key)) return Boolean(localOverrides[key])
+        return Boolean(backendVal)
+    }
+
+    function setLocalOverride(key, val) {
+        var next = ({})
+        if (localOverrides) {
+            for (var k in localOverrides) {
+                if (localOverrides.hasOwnProperty(k)) next[k] = localOverrides[k]
+            }
+        }
+        next[key] = Boolean(val)
+        localOverrides = next
+    }
+
+    function clearLocalOverride(key) {
+        if (!localOverrides || !localOverrides.hasOwnProperty(key)) return
+        var next = ({})
+        for (var k in localOverrides) {
+            if (localOverrides.hasOwnProperty(k) && k !== key) next[k] = localOverrides[k]
+        }
+        localOverrides = next
+    }
+
+    onMutedChanged: clearLocalOverride("mute")
+    onMicMutedChanged: clearLocalOverride("mic_mute")
+    onFpsHudEnabledChanged: clearLocalOverride("fps_hud")
+    onGameModeEnabledChanged: clearLocalOverride("game_mode")
+    onNightLightEnabledChanged: clearLocalOverride("night_light")
+    onStayAwakeEnabledChanged: clearLocalOverride("stay_awake")
+    onWifiEnabledChanged: clearLocalOverride("wifi")
+    onBluetoothEnabledChanged: clearLocalOverride("bluetooth")
+    onAirplaneEnabledChanged: clearLocalOverride("airplane_mode")
+    onDndEnabledChanged: clearLocalOverride("dnd")
+    onTouchpadEnabledChanged: clearLocalOverride("touchpad")
+    onSurfsharkEnabledChanged: clearLocalOverride("surfshark")
+    onMusicEnabledChanged: clearLocalOverride("music")
+
     // Exact 1:1 order, labels, icons, subtitles, and unavailable states matching web GUIDE_BUILT_IN_TILES
     readonly property var allQuickTiles: [
-        { id: "mute", label: "Mute All", sub: muted ? "Muted" : "Audio On", icon: muted ? "volume_mute" : "volume", active: muted, unavailable: false },
-        { id: "mic_mute", label: "Mic Mute", sub: micMuted ? "Muted" : "Live", icon: micMuted ? "mic_mute" : "mic", active: micMuted, unavailable: false },
-        { id: "fps_hud", label: "FPS Overlay", sub: fpsHudEnabled ? "On" : "Off", icon: "hud", active: fpsHudEnabled, unavailable: false },
+        { id: "mute", label: "Mute All", sub: effBool("mute", muted) ? "Muted" : "Audio On", icon: effBool("mute", muted) ? "volume_mute" : "volume", active: effBool("mute", muted), unavailable: false },
+        { id: "mic_mute", label: "Mic Mute", sub: effBool("mic_mute", micMuted) ? "Muted" : "Live", icon: effBool("mic_mute", micMuted) ? "mic_mute" : "mic", active: effBool("mic_mute", micMuted), unavailable: false },
+        { id: "fps_hud", label: "FPS Overlay", sub: effBool("fps_hud", fpsHudEnabled) ? "On" : "Off", icon: "hud", active: effBool("fps_hud", fpsHudEnabled), unavailable: false },
         { id: "screenshot", label: "Screenshot", sub: "Capture", icon: "camera", active: false, unavailable: false },
-        { id: "game_mode", label: "Game Mode", sub: gameModeEnabled ? "Active" : "Off", icon: "controller", active: gameModeEnabled, unavailable: false },
-        { id: "night_light", label: "Night Light", sub: nightLightEnabled ? "Warm" : "Off", icon: "night_light", active: nightLightEnabled, unavailable: false },
-        { id: "stay_awake", label: "Stay Awake", sub: stayAwakeEnabled ? "Awake" : "Normal", icon: "stay_awake", active: stayAwakeEnabled, unavailable: false },
-        { id: "wifi", label: "Wi-Fi", sub: wifiAvailable ? (wifiEnabled ? "On" : "Off") : "No HW", icon: "wifi", active: wifiAvailable && wifiEnabled, unavailable: !wifiAvailable },
-        { id: "bluetooth", label: "Bluetooth", sub: bluetoothAvailable ? (bluetoothEnabled ? "On" : "Off") : "No HW", icon: "bluetooth", active: bluetoothAvailable && bluetoothEnabled, unavailable: !bluetoothAvailable },
-        { id: "airplane_mode", label: "Airplane", sub: airplaneEnabled ? "On" : "Off", icon: "airplane", active: airplaneEnabled, unavailable: false },
-        { id: "dnd", label: "Do Not Disturb", sub: dndEnabled ? "Silenced" : "Off", icon: "dnd", active: dndEnabled, unavailable: false },
-        { id: "touchpad", label: "Touchpad", sub: touchpadEnabled ? "Enabled" : "Disabled", icon: "touchpad", active: touchpadEnabled, unavailable: false },
+        { id: "game_mode", label: "Game Mode", sub: effBool("game_mode", gameModeEnabled) ? "Active" : "Off", icon: "controller", active: effBool("game_mode", gameModeEnabled), unavailable: false },
+        { id: "night_light", label: "Night Light", sub: effBool("night_light", nightLightEnabled) ? "Warm" : "Off", icon: "night_light", active: effBool("night_light", nightLightEnabled), unavailable: false },
+        { id: "stay_awake", label: "Stay Awake", sub: effBool("stay_awake", stayAwakeEnabled) ? "Awake" : "Normal", icon: "stay_awake", active: effBool("stay_awake", stayAwakeEnabled), unavailable: false },
+        { id: "wifi", label: "Wi-Fi", sub: wifiAvailable ? (effBool("wifi", wifiEnabled) ? "On" : "Off") : "No HW", icon: "wifi", active: wifiAvailable && effBool("wifi", wifiEnabled), unavailable: !wifiAvailable },
+        { id: "bluetooth", label: "Bluetooth", sub: bluetoothAvailable ? (effBool("bluetooth", bluetoothEnabled) ? "On" : "Off") : "No HW", icon: "bluetooth", active: bluetoothAvailable && effBool("bluetooth", bluetoothEnabled), unavailable: !bluetoothAvailable },
+        { id: "airplane_mode", label: "Airplane", sub: effBool("airplane_mode", airplaneEnabled) ? "On" : "Off", icon: "airplane", active: effBool("airplane_mode", airplaneEnabled), unavailable: false },
+        { id: "dnd", label: "Do Not Disturb", sub: effBool("dnd", dndEnabled) ? "Silenced" : "Off", icon: "dnd", active: effBool("dnd", dndEnabled), unavailable: false },
+        { id: "touchpad", label: "Touchpad", sub: effBool("touchpad", touchpadEnabled) ? "Enabled" : "Disabled", icon: "touchpad", active: effBool("touchpad", touchpadEnabled), unavailable: false },
         { id: "brightness_down", label: "Bright -", sub: (brightnessPct > 0 ? (brightnessPct + "%") : "-10%"), icon: "brightness_down", active: false, unavailable: false },
         { id: "brightness_up", label: "Bright +", sub: (brightnessPct > 0 ? (brightnessPct + "%") : "+10%"), icon: "brightness_up", active: false, unavailable: false },
         { id: "mouse_mode", label: "Mouse Mode", sub: mouseModeToggle ? "On" : "Off", icon: "mouse", active: mouseModeToggle, unavailable: false },
-        { id: "surfshark", label: "Surfshark", sub: surfsharkAvailable ? (surfsharkEnabled ? "Connected" : "Off") : "Setup", icon: "shield", active: surfsharkAvailable && surfsharkEnabled, unavailable: false },
+        { id: "surfshark", label: "Surfshark", sub: surfsharkAvailable ? (effBool("surfshark", surfsharkEnabled) ? "Connected" : "Off") : "Setup", icon: "shield", active: surfsharkAvailable && effBool("surfshark", surfsharkEnabled), unavailable: false },
         { id: "system_monitor", label: "Sys Monitor", sub: "", icon: "sysmon", active: false, unavailable: false },
         { id: "console", label: "Console", sub: "", icon: "terminal", active: false, unavailable: false },
         { id: "calculator", label: "Calculator", sub: "", icon: "calculator", active: false, unavailable: false },
         { id: "dolphin", label: "Dolphin", sub: "Files", icon: "folder", active: false, unavailable: false },
         { id: "pc_settings", label: "PC Settings", sub: "", icon: "settings", active: false, unavailable: false },
         { id: "osk", label: "Keyboard", sub: "", icon: "keyboard", active: false, unavailable: false },
-        { id: "music", label: "Theme Music", sub: musicEnabled ? "On" : "Off", icon: "music", active: musicEnabled, unavailable: false }
+        { id: "music", label: "Theme Music", sub: effBool("music", musicEnabled) ? "On" : "Off", icon: "music", active: effBool("music", musicEnabled), unavailable: false }
     ]
 
     function isTileHidden(tid) {
@@ -150,9 +191,17 @@ Item {
         }
         return out.length > 0 ? out : allQuickTiles
     }
+    readonly property int collapsedTileCount: effectiveGridCols * 2
+    readonly property bool hasMoreQuickTiles: quickTiles.length > collapsedTileCount
+    readonly property int hiddenRowTileCount: Math.max(0, quickTiles.length - collapsedTileCount)
+    readonly property var visibleQuickTiles: (quickGridExpanded || !hasMoreQuickTiles)
+        ? quickTiles
+        : quickTiles.slice(0, collapsedTileCount)
+    readonly property int extraOffsetStart: visibleQuickTiles.length + (hasMoreQuickTiles ? 1 : 0)
 
     function currentTabItemCount() {
-        if (activeTab === 0) return quickTiles.length + 5 // visible tiles + 3 audio sliders + Settings + Return Home
+        if (customizeOpen) return 2 + allQuickTiles.length
+        if (activeTab === 0) return extraOffsetStart + 5 // visible tiles + optional dropdown + 3 audio sliders + Settings + Return Home
         if (activeTab === 1) return 6 // Guide Width, Floating HUD, MangoHud, HUD Pos, Updates, Switch Web
         if (activeTab === 2) return Math.max(1, (runningTasks ? runningTasks.length : 0) * 2)
         return 2
@@ -174,30 +223,38 @@ Item {
     }
 
     function adjustHorizontal(delta) {
-        if (activeTab === 0 && !customizeOpen) {
-            if (focusedIndex < quickTiles.length) {
+        if (customizeOpen) {
+            if (focusedIndex <= 1) {
+                setQuickGridColsRequested(effectiveGridCols === 5 ? 4 : 5)
+                sfxMove()
+            }
+            return
+        }
+        if (activeTab === 0) {
+            if (focusedIndex < visibleQuickTiles.length) {
                 var cols = effectiveGridCols
                 var col = focusedIndex % cols
                 var row = Math.floor(focusedIndex / cols)
                 var nextCol = Math.max(0, Math.min(cols - 1, col + delta))
                 var cand = row * cols + nextCol
-                if (cand < quickTiles.length) {
+                if (cand < visibleQuickTiles.length) {
                     focusedIndex = cand
                     sfxMove()
                 }
                 return
             }
-            if (focusedIndex === quickTiles.length) {
+            var extraH = focusedIndex - extraOffsetStart
+            if (extraH === 0) {
                 stepVolumeRequested(delta * 5)
                 sfxMove()
                 return
             }
-            if (focusedIndex === quickTiles.length + 1) {
+            if (extraH === 1) {
                 setMusicVolumeRequested(Math.max(0, Math.min(100, musicVolume + delta * 5)))
                 sfxMove()
                 return
             }
-            if (focusedIndex === quickTiles.length + 2) {
+            if (extraH === 2) {
                 setSfxVolumeRequested(Math.max(0, Math.min(100, sfxVolume + delta * 5)))
                 sfxMove()
                 return
@@ -222,6 +279,7 @@ Item {
     function handleBack() {
         if (customizeOpen) {
             customizeOpen = false
+            focusedIndex = 0
             sfxMove()
             return
         }
@@ -230,12 +288,27 @@ Item {
 
     function triggerFocused() {
         sfxConfirm()
-        if (activeTab === 0 && !customizeOpen) {
-            if (focusedIndex < quickTiles.length) {
-                triggerQuickTile(quickTiles[focusedIndex].id)
+        if (customizeOpen) {
+            if (focusedIndex === 0) setQuickGridColsRequested(4)
+            else if (focusedIndex === 1) setQuickGridColsRequested(5)
+            else {
+                var cidx = focusedIndex - 2
+                if (cidx >= 0 && cidx < allQuickTiles.length) {
+                    toggleQuickTileHiddenRequested(String(allQuickTiles[cidx].id))
+                }
+            }
+            return
+        }
+        if (activeTab === 0) {
+            if (focusedIndex < visibleQuickTiles.length) {
+                triggerQuickTile(visibleQuickTiles[focusedIndex].id)
                 return
             }
-            var extra = focusedIndex - quickTiles.length
+            if (hasMoreQuickTiles && focusedIndex === visibleQuickTiles.length) {
+                quickGridExpanded = !quickGridExpanded
+                return
+            }
+            var extra = focusedIndex - extraOffsetStart
             if (extra === 0) toggleMuteRequested()
             else if (extra === 1) toggleMusicRequested()
             else if (extra === 2) setSfxVolumeRequested(sfxVolume > 0 ? 0 : 55)
@@ -269,29 +342,29 @@ Item {
     }
 
     function triggerQuickTile(tid) {
-        if (tid === "mute") toggleMuteRequested()
-        else if (tid === "mic_mute") quickActionRequested("mic_mute", ({}))
-        else if (tid === "fps_hud") toggleFpsHudRequested()
+        if (tid === "mute") { setLocalOverride("mute", !effBool("mute", muted)); toggleMuteRequested() }
+        else if (tid === "mic_mute") { setLocalOverride("mic_mute", !effBool("mic_mute", micMuted)); quickActionRequested("mic_mute", ({})) }
+        else if (tid === "fps_hud") { setLocalOverride("fps_hud", !effBool("fps_hud", fpsHudEnabled)); toggleFpsHudRequested() }
         else if (tid === "screenshot") { closeRequested(); quickActionRequested("screenshot", { delayMs: 350 }) }
-        else if (tid === "game_mode") toggleGameModeRequested()
-        else if (tid === "night_light") quickActionRequested("night_light", ({}))
-        else if (tid === "stay_awake") quickActionRequested("stay_awake", ({}))
-        else if (tid === "wifi") toggleWifiRequested()
-        else if (tid === "bluetooth") toggleBluetoothRequested()
-        else if (tid === "airplane_mode" || tid === "airplane") quickActionRequested("airplane_mode", ({}))
-        else if (tid === "dnd") quickActionRequested("dnd", ({}))
-        else if (tid === "touchpad") quickActionRequested("touchpad", ({}))
+        else if (tid === "game_mode") { setLocalOverride("game_mode", !effBool("game_mode", gameModeEnabled)); toggleGameModeRequested() }
+        else if (tid === "night_light") { setLocalOverride("night_light", !effBool("night_light", nightLightEnabled)); quickActionRequested("night_light", ({})) }
+        else if (tid === "stay_awake") { setLocalOverride("stay_awake", !effBool("stay_awake", stayAwakeEnabled)); quickActionRequested("stay_awake", ({})) }
+        else if (tid === "wifi") { if (wifiAvailable) setLocalOverride("wifi", !effBool("wifi", wifiEnabled)); toggleWifiRequested() }
+        else if (tid === "bluetooth") { if (bluetoothAvailable) setLocalOverride("bluetooth", !effBool("bluetooth", bluetoothEnabled)); toggleBluetoothRequested() }
+        else if (tid === "airplane_mode" || tid === "airplane") { setLocalOverride("airplane_mode", !effBool("airplane_mode", airplaneEnabled)); quickActionRequested("airplane_mode", ({})) }
+        else if (tid === "dnd") { setLocalOverride("dnd", !effBool("dnd", dndEnabled)); quickActionRequested("dnd", ({})) }
+        else if (tid === "touchpad") { setLocalOverride("touchpad", !effBool("touchpad", touchpadEnabled)); quickActionRequested("touchpad", ({})) }
         else if (tid === "brightness_down" || tid === "bright_down") quickActionRequested("brightness_down", ({}))
         else if (tid === "brightness_up" || tid === "bright_up") quickActionRequested("brightness_up", ({}))
         else if (tid === "mouse_mode") mouseModeToggle = !mouseModeToggle
-        else if (tid === "surfshark") quickActionRequested("surfshark", ({}))
+        else if (tid === "surfshark") { if (surfsharkAvailable) setLocalOverride("surfshark", !effBool("surfshark", surfsharkEnabled)); quickActionRequested("surfshark", ({})) }
         else if (tid === "system_monitor" || tid === "sysmon") { quickActionRequested("sysmon", ({})); closeRequested() }
         else if (tid === "console" || tid === "terminal") { quickActionRequested("console", ({})); closeRequested() }
         else if (tid === "calculator") { quickActionRequested("calculator", ({})); closeRequested() }
         else if (tid === "dolphin" || tid === "files") { quickActionRequested("dolphin", ({})); closeRequested() }
         else if (tid === "pc_settings") { quickActionRequested("pc-settings", ({})); closeRequested() }
         else if (tid === "osk") { closeRequested(); quickActionRequested("osk", ({})) }
-        else if (tid === "music") toggleMusicRequested()
+        else if (tid === "music") { setLocalOverride("music", !effBool("music", musicEnabled)); toggleMusicRequested() }
     }
 
     onOpenChanged: {
@@ -641,13 +714,15 @@ Item {
                                 ]
                                 delegate: Rectangle {
                                     required property var modelData
+                                    required property int index
                                     readonly property bool isSel: drawerRoot.effectiveGridCols === modelData.cols
+                                    readonly property bool isDensFoc: drawerRoot.customizeOpen && drawerRoot.focusedIndex === index
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: Math.round(40 * drawerRoot.uiScale)
                                     radius: Math.round(10 * drawerRoot.uiScale)
                                     color: isSel ? Theme.withAlpha(Theme.accent, 0.22) : Theme.glass
-                                    border.width: isSel ? 2 : 1
-                                    border.color: isSel ? Theme.accent : Theme.glassBorder
+                                    border.width: (isSel || isDensFoc) ? 2 : 1
+                                    border.color: isDensFoc ? Theme.focusKeyRing : (isSel ? Theme.accent : Theme.glassBorder)
                                     Text {
                                         anchors.centerIn: parent
                                         text: modelData.label
@@ -678,13 +753,15 @@ Item {
                             model: drawerRoot.allQuickTiles
                             delegate: Rectangle {
                                 required property var modelData
+                                required property int index
                                 readonly property bool isShown: !drawerRoot.isTileHidden(modelData.id)
+                                readonly property bool isRowFoc: drawerRoot.customizeOpen && drawerRoot.focusedIndex === (2 + index)
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: Math.round(44 * drawerRoot.uiScale)
                                 radius: Math.round(10 * drawerRoot.uiScale)
                                 color: isShown ? Theme.mixColor(Theme.accent, Theme.glass, 0.16, 0.92) : Theme.glass
-                                border.width: 1
-                                border.color: isShown ? Theme.mixColor(Theme.accent2, Theme.accent, 0.66, 1.0) : Theme.glassBorder
+                                border.width: isRowFoc ? 2 : 1
+                                border.color: isRowFoc ? Theme.focusKeyRing : (isShown ? Theme.mixColor(Theme.accent2, Theme.accent, 0.66, 1.0) : Theme.glassBorder)
                                 gradient: isShown ? checkedRowGrad : null
 
                                 Gradient {
@@ -826,12 +903,12 @@ Item {
                             rowSpacing: Math.round((drawerRoot.effectiveGridCols === 5 ? 8 : 9) * drawerRoot.uiScale)
 
                             Repeater {
-                                model: drawerRoot.quickTiles
+                                model: drawerRoot.visibleQuickTiles
                                 delegate: Item {
                                     id: tileWrap
                                     required property var modelData
                                     required property int index
-                                    readonly property bool isTileFocused: drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === index
+                                    readonly property bool isTileFocused: !drawerRoot.customizeOpen && drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === index
                                     readonly property bool isTileActive: Boolean(modelData.active)
                                     readonly property bool isUnavailable: Boolean(modelData.unavailable)
                                     readonly property string subTxt: String(modelData.sub || "")
@@ -913,6 +990,19 @@ Item {
                                             }
                                         }
 
+                                        // Subtle selected dot in top-right corner when toggle tile is active
+                                        Rectangle {
+                                            visible: tileWrap.isTileActive
+                                            width: Math.round(7 * drawerRoot.uiScale)
+                                            height: width
+                                            radius: width / 2
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.topMargin: Math.round(7 * drawerRoot.uiScale)
+                                            anchors.rightMargin: Math.round(7 * drawerRoot.uiScale)
+                                            color: Theme.accent
+                                        }
+
                                         MouseArea {
                                             id: tileMa
                                             anchors.fill: parent
@@ -925,6 +1015,41 @@ Item {
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        // Dropdown button to reveal/collapse rows beyond the first 2 rows
+                        Rectangle {
+                            id: moreTilesBtn
+                            visible: drawerRoot.hasMoreQuickTiles
+                            readonly property bool isMoreFocused: !drawerRoot.customizeOpen && drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === drawerRoot.visibleQuickTiles.length
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(34 * drawerRoot.uiScale)
+                            radius: Math.round(10 * drawerRoot.uiScale)
+                            color: moreMa.containsMouse ? Theme.glassHover : Theme.glass
+                            border.width: isMoreFocused ? 2 : 1
+                            border.color: isMoreFocused ? Theme.focusKeyRing : (drawerRoot.quickGridExpanded ? Theme.accent2 : Theme.glassBorder)
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: drawerRoot.quickGridExpanded
+                                    ? "Show Fewer Controls  \u25b4"
+                                    : ("More Quick Controls (+" + drawerRoot.hiddenRowTileCount + ")  \u25be")
+                                color: drawerRoot.quickGridExpanded ? Theme.accent2 : Theme.fg2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(11.5 * drawerRoot.uiScale)
+                                font.weight: Font.Bold
+                            }
+
+                            MouseArea {
+                                id: moreMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    drawerRoot.quickGridExpanded = !drawerRoot.quickGridExpanded
+                                    drawerRoot.sfxConfirm()
                                 }
                             }
                         }
@@ -948,7 +1073,7 @@ Item {
                             delegate: Rectangle {
                                 id: sliderCard
                                 required property var modelData
-                                readonly property bool isFoc: drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === (drawerRoot.quickTiles.length + modelData.idx)
+                                readonly property bool isFoc: !drawerRoot.customizeOpen && drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === (drawerRoot.extraOffsetStart + modelData.idx)
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: Math.round(38 * drawerRoot.uiScale)
                                 radius: Math.round(10 * drawerRoot.uiScale)
@@ -956,7 +1081,7 @@ Item {
                                 border.width: isFoc ? 1.5 : 0
                                 border.color: Theme.focusKeyRing
 
-                                // Exact web .guide-row horizontal layout: Label | Range Slider | %
+                                // Exact web .guide-row horizontal layout matching Chromium range input with accent-color: var(--accent2)
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.leftMargin: isFoc ? Math.round(8 * drawerRoot.uiScale) : 0
@@ -975,40 +1100,38 @@ Item {
 
                                     Item {
                                         id: sliderTrackWrap
-                                        Layout.preferredWidth: Math.round(142 * drawerRoot.uiScale)
+                                        Layout.preferredWidth: Math.round(152 * drawerRoot.uiScale)
                                         Layout.preferredHeight: Math.round(22 * drawerRoot.uiScale)
 
                                         readonly property real pct01: Math.max(0, Math.min(100, sliderCard.modelData.val)) / 100.0
 
+                                        // Bright unfilled track matching native web range slider
                                         Rectangle {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: parent.width
                                             height: Math.round(6 * drawerRoot.uiScale)
                                             radius: height / 2
-                                            color: Qt.rgba(1, 1, 1, 0.16)
+                                            color: "#e2e8f0"
 
+                                            // Solid violet/accent2 filled left portion matching accent-color: var(--accent2)
                                             Rectangle {
                                                 width: parent.width * sliderTrackWrap.pct01
                                                 height: parent.height
                                                 radius: height / 2
-                                                gradient: Gradient {
-                                                    orientation: Gradient.Horizontal
-                                                    GradientStop { position: 0.0; color: Theme.accent }
-                                                    GradientStop { position: 1.0; color: Theme.accent2 }
-                                                }
+                                                color: Theme.accent2
                                             }
                                         }
 
-                                        // Circular thumb knob matching native range slider feel
+                                        // Solid accent2 circular thumb matching web range input
                                         Rectangle {
                                             anchors.verticalCenter: parent.verticalCenter
-                                            width: Math.round(14 * drawerRoot.uiScale)
+                                            width: Math.round((sliderCard.isFoc ? 17 : 15) * drawerRoot.uiScale)
                                             height: width
                                             radius: width / 2
                                             x: Math.max(0, Math.min(parent.width - width, (parent.width - width) * sliderTrackWrap.pct01))
-                                            color: "#ffffff"
-                                            border.width: 2
-                                            border.color: Theme.accent2
+                                            color: Theme.accent2
+                                            border.width: sliderCard.isFoc ? 2 : 0
+                                            border.color: "#ffffff"
                                         }
 
                                         MouseArea {
@@ -1243,7 +1366,7 @@ Item {
                         }
 
                         Rectangle {
-                            readonly property bool isBtnFocused: drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === drawerRoot.quickTiles.length + 3
+                            readonly property bool isBtnFocused: !drawerRoot.customizeOpen && drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === drawerRoot.extraOffsetStart + 3
                             Layout.fillWidth: true
                             Layout.preferredHeight: Math.round(44 * drawerRoot.uiScale)
                             radius: Math.round(12 * drawerRoot.uiScale)
@@ -1268,7 +1391,7 @@ Item {
                         }
 
                         Rectangle {
-                            readonly property bool isBtnFocused: drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === drawerRoot.quickTiles.length + 4
+                            readonly property bool isBtnFocused: !drawerRoot.customizeOpen && drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === drawerRoot.extraOffsetStart + 4
                             Layout.fillWidth: true
                             Layout.preferredHeight: Math.round(44 * drawerRoot.uiScale)
                             radius: Math.round(12 * drawerRoot.uiScale)
