@@ -8,7 +8,7 @@ Item {
     property var tabs: []
     property int activeTabIndex: 0
     property bool focusActive: false
-    property int focusedIndex: 0 // 0..tabs.length-1 = tabs, tabs.length = Settings, tabs.length+1 = Power
+    property int focusedIndex: 0 // 0..tabs.length-1 = tabs, tabs.length = Quick Guide, tabs.length+1 = Settings, tabs.length+2 = Power
     property string clockText: ""
     property string dateText: ""
     property bool gamepadConnected: false
@@ -17,6 +17,7 @@ Item {
     property real uiScale: 1.0
 
     signal tabActivated(int index)
+    signal guideClicked()
     signal settingsClicked()
     signal powerClicked()
 
@@ -224,13 +225,69 @@ Item {
                 }
             }
 
+            // #guide-btn (46x46 radius 12, Quick Guide Bar button next to Settings & Power)
+            Item {
+                id: guideBtnWrap
+                anchors.verticalCenter: parent.verticalCenter
+                width: root.actionBtnSize
+                height: root.actionBtnSize
+                readonly property bool isFocused: root.focusActive && root.focusedIndex === root.tabs.length
+
+                Rectangle {
+                    visible: guideBtnWrap.isFocused
+                    anchors.fill: parent
+                    anchors.margins: -Math.round(11 * root.uiScale)
+                    radius: Math.round(22 * root.uiScale)
+                    color: Theme.withAlpha(Theme.accent2, 0.22)
+                }
+                Rectangle {
+                    visible: guideBtnWrap.isFocused
+                    anchors.fill: parent
+                    anchors.margins: -Math.round(6 * root.uiScale)
+                    radius: Math.round(17 * root.uiScale)
+                    color: Theme.focusKeyRing
+                }
+                Rectangle {
+                    visible: guideBtnWrap.isFocused
+                    anchors.fill: parent
+                    anchors.margins: -Math.round(3 * root.uiScale)
+                    radius: Math.round(14 * root.uiScale)
+                    color: Theme.focusGapRing
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Math.round(12 * root.uiScale)
+                    color: Theme.topBtnBg
+                    border.width: 1
+                    border.color: guideHover.containsMouse ? Theme.accent : Theme.chipBorder
+
+                    VectorIcon {
+                        anchors.centerIn: parent
+                        width: Math.round(20 * root.uiScale)
+                        height: Math.round(20 * root.uiScale)
+                        iconName: "quick_guide"
+                        color: Theme.fg
+                        accentColor: guideHover.containsMouse ? Theme.accent : Theme.accent2
+                    }
+
+                    MouseArea {
+                        id: guideHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.guideClicked()
+                    }
+                }
+            }
+
             // #settings-btn (46x46 radius 12, full keyfocus ring + glow)
             Item {
                 id: settingsBtnWrap
                 anchors.verticalCenter: parent.verticalCenter
                 width: root.actionBtnSize
                 height: root.actionBtnSize
-                readonly property bool isFocused: root.focusActive && root.focusedIndex === root.tabs.length
+                readonly property bool isFocused: root.focusActive && root.focusedIndex === root.tabs.length + 1
 
                 Rectangle {
                     visible: settingsBtnWrap.isFocused
@@ -285,7 +342,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: root.actionBtnSize
                 height: root.actionBtnSize
-                readonly property bool isFocused: root.focusActive && root.focusedIndex === root.tabs.length + 1
+                readonly property bool isFocused: root.focusActive && root.focusedIndex === root.tabs.length + 2
 
                 Rectangle {
                     visible: powerBtnWrap.isFocused

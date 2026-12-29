@@ -26,8 +26,14 @@ Item {
     property int sfxVolume: 55
     property bool muted: false
     property bool micMuted: false
+    property bool wifiAvailable: true
     property bool wifiEnabled: false
+    property bool bluetoothAvailable: true
     property bool bluetoothEnabled: false
+    property bool surfsharkAvailable: false
+    property bool surfsharkEnabled: false
+    property bool touchpadEnabled: true
+    property int brightnessPct: 85
     property bool gameModeEnabled: false
     property bool nightLightEnabled: false
     property bool stayAwakeEnabled: false
@@ -47,10 +53,12 @@ Item {
     property bool updateBusy: false
     property int updateProgressPct: 0
     property string updateStatusText: ""
-    property string versionText: "0.9.23"
+    property bool forceNativeOnBoot: false
+    property string versionText: "0.9.24"
 
     property bool customizeOpen: false
     property bool perAppAudioExpanded: false
+    property bool mouseModeToggle: false
 
     signal closeRequested()
     signal openPowerRequested()
@@ -81,6 +89,7 @@ Item {
     signal checkOrInstallUpdateRequested()
     signal recheckUpdatesRequested()
     signal switchLegacyRequested()
+    signal toggleForceNativeRequested()
     signal refreshAppAudioRequested()
     signal setAppAudioVolumeRequested(string streamId, int vol)
     signal toggleAppAudioMuteRequested(string streamId, bool muted)
@@ -92,29 +101,38 @@ Item {
     signal sfxConfirm()
 
     readonly property int clampedDrawerW: Math.max(240, Math.min(760, drawerWidth > 0 ? drawerWidth : 380))
-    readonly property int panelW: Math.max(320, Math.min(Math.round((parent ? parent.width : 1920) * 0.58), Math.round(clampedDrawerW * uiScale)))
+    // Match web drawer comfort width so 4x/5x Quick Control tiles match web proportions cleanly
+    readonly property int panelW: Math.max(380, Math.min(Math.round((parent ? parent.width : 1920) * 0.58), Math.round(Math.max(clampedDrawerW, 430) * uiScale)))
     readonly property int effectiveGridCols: quickGridCols === 5 ? 5 : 4
     readonly property var tabLabels: ["Controls", "System", "Tasks", "Alerts"]
     readonly property color sectionTitleColor: Theme.mixColor(Theme.accent2, Theme.accent, 0.52, 1.0)
+    readonly property color inactiveTileIconColor: Theme.mixColor(Theme.accent2, Theme.accent, 0.42, 1.0)
 
+    // Exact 1:1 order, labels, icons, subtitles, and unavailable states matching web GUIDE_BUILT_IN_TILES
     readonly property var allQuickTiles: [
-        { id: "mute", label: "Mute All", sub: muted ? "Muted" : "Audio On", icon: muted ? "volume_mute" : "volume", active: muted },
-        { id: "mic_mute", label: "Mic Mute", sub: micMuted ? "Muted" : "Live", icon: micMuted ? "mic_mute" : "mic", active: micMuted },
-        { id: "fps_hud", label: "FPS Overlay", sub: fpsHudEnabled ? "On" : "Off", icon: "hud", active: fpsHudEnabled },
-        { id: "screenshot", label: "Screenshot", sub: "Capture", icon: "camera", active: false },
-        { id: "game_mode", label: "Game Mode", sub: gameModeEnabled ? "Active" : "Off", icon: "controller", active: gameModeEnabled },
-        { id: "night_light", label: "Night Light", sub: nightLightEnabled ? "Warm" : "Off", icon: "night_light", active: nightLightEnabled },
-        { id: "stay_awake", label: "Stay Awake", sub: stayAwakeEnabled ? "Awake" : "Normal", icon: "stay_awake", active: stayAwakeEnabled },
-        { id: "wifi", label: "Wi-Fi", sub: wifiEnabled ? "On" : "Off", icon: "wifi", active: wifiEnabled },
-        { id: "bluetooth", label: "Bluetooth", sub: bluetoothEnabled ? "On" : "Off", icon: "bluetooth", active: bluetoothEnabled },
-        { id: "airplane", label: "Airplane", sub: airplaneEnabled ? "On" : "Off", icon: "airplane", active: airplaneEnabled },
-        { id: "dnd", label: "Do Not Disturb", sub: dndEnabled ? "Silenced" : "Off", icon: "dnd", active: dndEnabled },
-        { id: "bright_down", label: "Bright -", sub: "-10%", icon: "brightness_down", active: false },
-        { id: "bright_up", label: "Bright +", sub: "+10%", icon: "brightness_up", active: false },
-        { id: "music", label: "Theme Music", sub: musicEnabled ? "On" : "Off", icon: "music", active: musicEnabled },
-        { id: "sysmon", label: "Sys Monitor", sub: "Tool", icon: "sysmon", active: false },
-        { id: "terminal", label: "Console", sub: "Tool", icon: "terminal", active: false },
-        { id: "files", label: "Files", sub: "Dolphin", icon: "folder", active: false }
+        { id: "mute", label: "Mute All", sub: muted ? "Muted" : "Audio On", icon: muted ? "volume_mute" : "volume", active: muted, unavailable: false },
+        { id: "mic_mute", label: "Mic Mute", sub: micMuted ? "Muted" : "Live", icon: micMuted ? "mic_mute" : "mic", active: micMuted, unavailable: false },
+        { id: "fps_hud", label: "FPS Overlay", sub: fpsHudEnabled ? "On" : "Off", icon: "hud", active: fpsHudEnabled, unavailable: false },
+        { id: "screenshot", label: "Screenshot", sub: "Capture", icon: "camera", active: false, unavailable: false },
+        { id: "game_mode", label: "Game Mode", sub: gameModeEnabled ? "Active" : "Off", icon: "controller", active: gameModeEnabled, unavailable: false },
+        { id: "night_light", label: "Night Light", sub: nightLightEnabled ? "Warm" : "Off", icon: "night_light", active: nightLightEnabled, unavailable: false },
+        { id: "stay_awake", label: "Stay Awake", sub: stayAwakeEnabled ? "Awake" : "Normal", icon: "stay_awake", active: stayAwakeEnabled, unavailable: false },
+        { id: "wifi", label: "Wi-Fi", sub: wifiAvailable ? (wifiEnabled ? "On" : "Off") : "No HW", icon: "wifi", active: wifiAvailable && wifiEnabled, unavailable: !wifiAvailable },
+        { id: "bluetooth", label: "Bluetooth", sub: bluetoothAvailable ? (bluetoothEnabled ? "On" : "Off") : "No HW", icon: "bluetooth", active: bluetoothAvailable && bluetoothEnabled, unavailable: !bluetoothAvailable },
+        { id: "airplane_mode", label: "Airplane", sub: airplaneEnabled ? "On" : "Off", icon: "airplane", active: airplaneEnabled, unavailable: false },
+        { id: "dnd", label: "Do Not Disturb", sub: dndEnabled ? "Silenced" : "Off", icon: "dnd", active: dndEnabled, unavailable: false },
+        { id: "touchpad", label: "Touchpad", sub: touchpadEnabled ? "Enabled" : "Disabled", icon: "touchpad", active: touchpadEnabled, unavailable: false },
+        { id: "brightness_down", label: "Bright -", sub: (brightnessPct > 0 ? (brightnessPct + "%") : "-10%"), icon: "brightness_down", active: false, unavailable: false },
+        { id: "brightness_up", label: "Bright +", sub: (brightnessPct > 0 ? (brightnessPct + "%") : "+10%"), icon: "brightness_up", active: false, unavailable: false },
+        { id: "mouse_mode", label: "Mouse Mode", sub: mouseModeToggle ? "On" : "Off", icon: "mouse", active: mouseModeToggle, unavailable: false },
+        { id: "surfshark", label: "Surfshark", sub: surfsharkAvailable ? (surfsharkEnabled ? "Connected" : "Off") : "Setup", icon: "shield", active: surfsharkAvailable && surfsharkEnabled, unavailable: false },
+        { id: "system_monitor", label: "Sys Monitor", sub: "", icon: "sysmon", active: false, unavailable: false },
+        { id: "console", label: "Console", sub: "", icon: "terminal", active: false, unavailable: false },
+        { id: "calculator", label: "Calculator", sub: "", icon: "calculator", active: false, unavailable: false },
+        { id: "dolphin", label: "Dolphin", sub: "Files", icon: "folder", active: false, unavailable: false },
+        { id: "pc_settings", label: "PC Settings", sub: "", icon: "settings", active: false, unavailable: false },
+        { id: "osk", label: "Keyboard", sub: "", icon: "keyboard", active: false, unavailable: false },
+        { id: "music", label: "Theme Music", sub: musicEnabled ? "On" : "Off", icon: "music", active: musicEnabled, unavailable: false }
     ]
 
     function isTileHidden(tid) {
@@ -252,22 +270,28 @@ Item {
 
     function triggerQuickTile(tid) {
         if (tid === "mute") toggleMuteRequested()
-        else if (tid === "mic_mute") quickActionRequested("toggle_mic_mute", ({}))
+        else if (tid === "mic_mute") quickActionRequested("mic_mute", ({}))
         else if (tid === "fps_hud") toggleFpsHudRequested()
         else if (tid === "screenshot") { closeRequested(); quickActionRequested("screenshot", { delayMs: 350 }) }
         else if (tid === "game_mode") toggleGameModeRequested()
-        else if (tid === "night_light") quickActionRequested("toggle_night_light", ({}))
-        else if (tid === "stay_awake") quickActionRequested("toggle_stay_awake", ({}))
+        else if (tid === "night_light") quickActionRequested("night_light", ({}))
+        else if (tid === "stay_awake") quickActionRequested("stay_awake", ({}))
         else if (tid === "wifi") toggleWifiRequested()
         else if (tid === "bluetooth") toggleBluetoothRequested()
-        else if (tid === "airplane") quickActionRequested("toggle_airplane_mode", ({}))
-        else if (tid === "dnd") quickActionRequested("toggle_dnd", ({}))
-        else if (tid === "bright_down") quickActionRequested("brightness_down", ({}))
-        else if (tid === "bright_up") quickActionRequested("brightness_up", ({}))
+        else if (tid === "airplane_mode" || tid === "airplane") quickActionRequested("airplane_mode", ({}))
+        else if (tid === "dnd") quickActionRequested("dnd", ({}))
+        else if (tid === "touchpad") quickActionRequested("touchpad", ({}))
+        else if (tid === "brightness_down" || tid === "bright_down") quickActionRequested("brightness_down", ({}))
+        else if (tid === "brightness_up" || tid === "bright_up") quickActionRequested("brightness_up", ({}))
+        else if (tid === "mouse_mode") mouseModeToggle = !mouseModeToggle
+        else if (tid === "surfshark") quickActionRequested("surfshark", ({}))
+        else if (tid === "system_monitor" || tid === "sysmon") { quickActionRequested("sysmon", ({})); closeRequested() }
+        else if (tid === "console" || tid === "terminal") { quickActionRequested("console", ({})); closeRequested() }
+        else if (tid === "calculator") { quickActionRequested("calculator", ({})); closeRequested() }
+        else if (tid === "dolphin" || tid === "files") { quickActionRequested("dolphin", ({})); closeRequested() }
+        else if (tid === "pc_settings") { quickActionRequested("pc-settings", ({})); closeRequested() }
+        else if (tid === "osk") { closeRequested(); quickActionRequested("osk", ({})) }
         else if (tid === "music") toggleMusicRequested()
-        else if (tid === "sysmon") { quickActionRequested("launch_tool", { tool: "sysmon" }); closeRequested() }
-        else if (tid === "terminal") { quickActionRequested("launch_tool", { tool: "terminal" }); closeRequested() }
-        else if (tid === "files") { quickActionRequested("launch_tool", { tool: "dolphin" }); closeRequested() }
     }
 
     onOpenChanged: {
@@ -280,10 +304,10 @@ Item {
     visible: open || panel.opacity > 0.01
     z: 80
 
-    // Dim backdrop
+    // Dim backdrop matching .guide-overlay rgba(5,7,12,0.76)
     Rectangle {
         anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, drawerRoot.open ? 0.48 : 0.0)
+        color: Qt.rgba(5/255, 7/255, 12/255, drawerRoot.open ? 0.62 : 0.0)
         Behavior on color { ColorAnimation { duration: 220 } }
 
         MouseArea {
@@ -315,26 +339,39 @@ Item {
             width: 2
             height: parent.height
             x: drawerRoot.side === "left" ? (parent.width - 2) : 0
-            color: Theme.guideEdgeColor
+            color: Theme.mixColor(Theme.accent2, Theme.accent, 0.60, 1.0)
             z: 20
+        }
+
+        // Subtle inner edge ambient glow matching inset 2px 0 24px
+        Rectangle {
+            width: Math.round(24 * drawerRoot.uiScale)
+            height: parent.height
+            x: drawerRoot.side === "left" ? (parent.width - width) : 0
+            z: 19
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: drawerRoot.side === "left" ? "transparent" : Theme.withAlpha(Theme.accent2, 0.14) }
+                GradientStop { position: 1.0; color: drawerRoot.side === "left" ? Theme.withAlpha(Theme.accent2, 0.14) : "transparent" }
+            }
         }
 
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
 
-            // Header (.guide-head)
+            // Header (.guide-head) — exact 1:1 layout with web Quick Guide Bar
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.round(90 * drawerRoot.uiScale)
+                Layout.preferredHeight: Math.round(88 * drawerRoot.uiScale)
                 color: Theme.panelSolid
 
                 Rectangle {
                     anchors.fill: parent
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: Theme.withAlpha(Theme.accent, 0.14) }
-                        GradientStop { position: 1.0; color: Theme.withAlpha(Theme.accent2, 0.20) }
+                        GradientStop { position: 0.0; color: Theme.withAlpha(Theme.accent, 0.12) }
+                        GradientStop { position: 1.0; color: Theme.withAlpha(Theme.accent2, 0.18) }
                     }
                 }
 
@@ -342,19 +379,19 @@ Item {
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    height: 1
-                    color: Theme.mixColor(Theme.accent2, Theme.glassBorder, 0.30, 0.8)
+                    height: 1.5
+                    color: Theme.mixColor(Theme.accent2, Theme.glassBorder, 0.45, 0.9)
                 }
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: Math.round(16 * drawerRoot.uiScale)
-                    anchors.rightMargin: Math.round(16 * drawerRoot.uiScale)
-                    anchors.topMargin: Math.round(12 * drawerRoot.uiScale)
-                    anchors.bottomMargin: Math.round(10 * drawerRoot.uiScale)
-                    spacing: Math.round(10 * drawerRoot.uiScale)
+                    anchors.leftMargin: Math.round(20 * drawerRoot.uiScale)
+                    anchors.rightMargin: Math.round(20 * drawerRoot.uiScale)
+                    anchors.topMargin: Math.round(16 * drawerRoot.uiScale)
+                    anchors.bottomMargin: Math.round(14 * drawerRoot.uiScale)
+                    spacing: Math.round(12 * drawerRoot.uiScale)
 
-                    // Either Back button (in Customize subview) or BuildSlateOS brand icon
+                    // Optional ← Back button in Customize subview
                     Rectangle {
                         visible: drawerRoot.customizeOpen
                         Layout.preferredWidth: Math.round(68 * drawerRoot.uiScale)
@@ -378,8 +415,8 @@ Item {
 
                     Image {
                         visible: !drawerRoot.customizeOpen
-                        Layout.preferredWidth: Math.round(28 * drawerRoot.uiScale)
-                        Layout.preferredHeight: Math.round(28 * drawerRoot.uiScale)
+                        Layout.preferredWidth: Math.round(22 * drawerRoot.uiScale)
+                        Layout.preferredHeight: Math.round(22 * drawerRoot.uiScale)
                         source: "../assets/icon.svg"
                         fillMode: Image.PreserveAspectFit
                         smooth: true
@@ -387,14 +424,14 @@ Item {
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: Math.round(2 * drawerRoot.uiScale)
+                        spacing: Math.round(3 * drawerRoot.uiScale)
 
                         Text {
                             Layout.fillWidth: true
                             text: drawerRoot.customizeOpen ? "Customize Quick Controls" : "Quick Guide Bar"
                             color: Theme.fg
                             font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(18 * drawerRoot.uiScale)
+                            font.pixelSize: Math.round(20 * drawerRoot.uiScale)
                             font.weight: Font.Bold
                             elide: Text.ElideRight
                         }
@@ -406,19 +443,19 @@ Item {
                                   : "Quick toggles, audio mixer, system, and running tasks"
                             color: Theme.fg2
                             font.family: Theme.fontFamily
-                            font.pixelSize: Math.round(11 * drawerRoot.uiScale)
+                            font.pixelSize: Math.round(12 * drawerRoot.uiScale)
                             elide: Text.ElideRight
                         }
                     }
 
-                    // Power button with power icon + "Power" matching Web Shell .guide-power-btn
+                    // Power button matching .guide-power-btn
                     Rectangle {
                         Layout.preferredWidth: Math.round(78 * drawerRoot.uiScale)
                         Layout.preferredHeight: Math.round(34 * drawerRoot.uiScale)
-                        radius: Math.round(10 * drawerRoot.uiScale)
-                        color: pwrMa.containsMouse ? Qt.rgba(239/255, 68/255, 68/255, 0.28) : Qt.rgba(239/255, 68/255, 68/255, 0.14)
+                        radius: Math.round(9 * drawerRoot.uiScale)
+                        color: pwrMa.containsMouse ? Qt.rgba(239/255, 68/255, 68/255, 0.24) : Qt.rgba(239/255, 68/255, 68/255, 0.12)
                         border.width: 1
-                        border.color: Qt.rgba(248/255, 113/255, 113/255, 0.45)
+                        border.color: pwrMa.containsMouse ? "#f87171" : Qt.rgba(248/255, 113/255, 113/255, 0.45)
 
                         Row {
                             anchors.centerIn: parent
@@ -451,11 +488,11 @@ Item {
                         }
                     }
 
-                    // Close (B) button
+                    // Close (B) button matching .ed-mini
                     Rectangle {
-                        Layout.preferredWidth: Math.round(72 * drawerRoot.uiScale)
+                        Layout.preferredWidth: Math.round(74 * drawerRoot.uiScale)
                         Layout.preferredHeight: Math.round(34 * drawerRoot.uiScale)
-                        radius: Math.round(10 * drawerRoot.uiScale)
+                        radius: Math.round(9 * drawerRoot.uiScale)
                         color: closeMa.containsMouse ? Theme.glassHover : Theme.glass
                         border.width: 1
                         border.color: Theme.glassBorder
@@ -480,58 +517,81 @@ Item {
                 }
             }
 
-            // 4-Tab Bar (Controls | System | Tasks | Alerts)
-            Item {
+            // 4-Tab Bar (.guide-tabs) matching web border, padding, background, and gradient active tab
+            Rectangle {
                 visible: !drawerRoot.customizeOpen
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.round(54 * drawerRoot.uiScale)
+                Layout.preferredHeight: Math.round(56 * drawerRoot.uiScale)
+                color: Qt.rgba(1, 1, 1, Theme.isLight ? 0.03 : 0.02)
+
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 1
+                    color: Theme.glassBorder
+                }
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: Math.round(16 * drawerRoot.uiScale)
-                    anchors.rightMargin: Math.round(16 * drawerRoot.uiScale)
+                    anchors.leftMargin: Math.round(20 * drawerRoot.uiScale)
+                    anchors.rightMargin: Math.round(20 * drawerRoot.uiScale)
                     anchors.topMargin: Math.round(10 * drawerRoot.uiScale)
                     anchors.bottomMargin: Math.round(10 * drawerRoot.uiScale)
                     spacing: Math.round(6 * drawerRoot.uiScale)
 
                     Repeater {
                         model: drawerRoot.tabLabels
-                        delegate: Rectangle {
+                        delegate: Item {
                             required property string modelData
                             required property int index
                             readonly property bool isTabActive: drawerRoot.activeTab === index
 
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: Math.round(10 * drawerRoot.uiScale)
-                            color: isTabActive ? Theme.accent : Qt.rgba(1, 1, 1, Theme.isLight ? 0.06 : 0.05)
-                            border.width: isTabActive ? 0 : 1
-                            border.color: Theme.glassBorder
-                            gradient: isTabActive ? activeTabGrad : null
 
-                            Gradient {
-                                id: activeTabGrad
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: "#8be7ff" }
-                                GradientStop { position: 1.0; color: Theme.accent2 }
-                            }
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: modelData
-                                color: isTabActive ? "#090c12" : Theme.fg2
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Math.round(13 * drawerRoot.uiScale)
-                                font.weight: isTabActive ? Font.Bold : Font.DemiBold
-                            }
-
-                            MouseArea {
+                            // Active glow underneath matching 0 4px 14px accent2 34%
+                            Rectangle {
+                                visible: isTabActive
                                 anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    drawerRoot.activeTab = index
-                                    drawerRoot.focusedIndex = 0
-                                    drawerRoot.sfxMove()
+                                anchors.topMargin: 2
+                                anchors.bottomMargin: -3
+                                radius: Math.round(10 * drawerRoot.uiScale)
+                                color: Theme.withAlpha(Theme.accent2, 0.28)
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Math.round(10 * drawerRoot.uiScale)
+                                color: isTabActive ? Theme.accent : Qt.rgba(1, 1, 1, Theme.isLight ? 0.07 : 0.05)
+                                border.width: isTabActive ? 0 : 1
+                                border.color: Theme.glassBorder
+                                gradient: isTabActive ? activeTabGrad : null
+
+                                Gradient {
+                                    id: activeTabGrad
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: Theme.accent }
+                                    GradientStop { position: 1.0; color: Theme.accent2 }
+                                }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData
+                                    color: isTabActive ? "#090c12" : Theme.fg2
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(12.5 * drawerRoot.uiScale)
+                                    font.weight: Font.Bold
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        drawerRoot.activeTab = index
+                                        drawerRoot.focusedIndex = 0
+                                        drawerRoot.sfxMove()
+                                    }
                                 }
                             }
                         }
@@ -539,21 +599,21 @@ Item {
                 }
             }
 
-            // Tab Body Scrollable Container
+            // Tab Body Scrollable Container (.guide-body)
             Flickable {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentWidth: width
-                contentHeight: bodyColumn.implicitHeight + Math.round(28 * drawerRoot.uiScale)
+                contentHeight: bodyColumn.implicitHeight + Math.round(30 * drawerRoot.uiScale)
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 
                 ColumnLayout {
                     id: bodyColumn
-                    width: parent.width - Math.round(32 * drawerRoot.uiScale)
-                    x: Math.round(16 * drawerRoot.uiScale)
-                    y: Math.round(6 * drawerRoot.uiScale)
-                    spacing: Math.round(14 * drawerRoot.uiScale)
+                    width: parent.width - Math.round(40 * drawerRoot.uiScale)
+                    x: Math.round(20 * drawerRoot.uiScale)
+                    y: Math.round(16 * drawerRoot.uiScale)
+                    spacing: Math.round(18 * drawerRoot.uiScale)
 
                     // ================= CUSTOMIZE QUICK CONTROLS SUBVIEW =================
                     ColumnLayout {
@@ -622,9 +682,17 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: Math.round(44 * drawerRoot.uiScale)
                                 radius: Math.round(10 * drawerRoot.uiScale)
-                                color: Theme.glass
+                                color: isShown ? Theme.mixColor(Theme.accent, Theme.glass, 0.16, 0.92) : Theme.glass
                                 border.width: 1
-                                border.color: isShown ? Theme.withAlpha(Theme.accent, 0.35) : Theme.glassBorder
+                                border.color: isShown ? Theme.mixColor(Theme.accent2, Theme.accent, 0.66, 1.0) : Theme.glassBorder
+                                gradient: isShown ? checkedRowGrad : null
+
+                                Gradient {
+                                    id: checkedRowGrad
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: Theme.mixColor(Theme.accent, Theme.glass, 0.16, 0.92) }
+                                    GradientStop { position: 1.0; color: Theme.mixColor(Theme.accent2, Theme.glass, 0.22, 0.92) }
+                                }
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -632,11 +700,29 @@ Item {
                                     anchors.rightMargin: Math.round(12 * drawerRoot.uiScale)
                                     spacing: Math.round(10 * drawerRoot.uiScale)
 
+                                    Rectangle {
+                                        Layout.preferredWidth: Math.round(18 * drawerRoot.uiScale)
+                                        Layout.preferredHeight: width
+                                        radius: Math.round(5 * drawerRoot.uiScale)
+                                        color: isShown ? Theme.accent : "transparent"
+                                        border.width: isShown ? 0 : 1.5
+                                        border.color: Theme.glassBorder
+                                        Text {
+                                            visible: isShown
+                                            anchors.centerIn: parent
+                                            text: "\u2713"
+                                            color: "#090c12"
+                                            font.pixelSize: Math.round(11 * drawerRoot.uiScale)
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
                                     VectorIcon {
                                         Layout.preferredWidth: Math.round(17 * drawerRoot.uiScale)
                                         Layout.preferredHeight: width
                                         iconName: String(modelData.icon || "settings")
-                                        color: isShown ? Theme.accent : Theme.fg2
+                                        color: isShown ? drawerRoot.inactiveTileIconColor : Theme.fg2
+                                        accentColor: isShown ? Theme.accent2 : Theme.fg2
                                     }
 
                                     Text {
@@ -644,7 +730,7 @@ Item {
                                         text: String(modelData.label || "")
                                         color: isShown ? Theme.fg : Theme.fg2
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: Math.round(12.5 * drawerRoot.uiScale)
+                                        font.pixelSize: Math.round(13 * drawerRoot.uiScale)
                                         font.weight: Font.DemiBold
                                     }
 
@@ -652,7 +738,7 @@ Item {
                                         text: isShown ? "Shown" : "Hidden"
                                         color: isShown ? Theme.accent : Theme.fg2
                                         font.family: Theme.fontFamily
-                                        font.pixelSize: Math.round(11.5 * drawerRoot.uiScale)
+                                        font.pixelSize: Math.round(11 * drawerRoot.uiScale)
                                         font.weight: Font.Bold
                                     }
                                 }
@@ -732,12 +818,12 @@ Item {
                             }
                         }
 
-                        // Quick Controls Grid (.guide-quick-grid) — Web Shell translucent tinted active gradient
+                        // Quick Controls Grid (.guide-quick-grid) — exact 1:1 web .guide-qtile look
                         GridLayout {
                             Layout.fillWidth: true
                             columns: drawerRoot.effectiveGridCols
-                            columnSpacing: Math.round(7 * drawerRoot.uiScale)
-                            rowSpacing: Math.round(7 * drawerRoot.uiScale)
+                            columnSpacing: Math.round((drawerRoot.effectiveGridCols === 5 ? 8 : 9) * drawerRoot.uiScale)
+                            rowSpacing: Math.round((drawerRoot.effectiveGridCols === 5 ? 8 : 9) * drawerRoot.uiScale)
 
                             Repeater {
                                 model: drawerRoot.quickTiles
@@ -747,24 +833,39 @@ Item {
                                     required property int index
                                     readonly property bool isTileFocused: drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === index
                                     readonly property bool isTileActive: Boolean(modelData.active)
+                                    readonly property bool isUnavailable: Boolean(modelData.unavailable)
+                                    readonly property string subTxt: String(modelData.sub || "")
 
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: Math.round(72 * drawerRoot.uiScale)
+                                    Layout.preferredHeight: Math.round(76 * drawerRoot.uiScale)
+                                    z: isTileFocused ? 4 : 1
                                     scale: isTileFocused ? 1.045 : 1.0
+                                    opacity: (!isTileFocused && isUnavailable) ? 0.45 : 1.0
                                     Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+
+                                    // Soft outer focus halo matching .guide-qtile.keyfocus
+                                    Rectangle {
+                                        visible: tileWrap.isTileFocused
+                                        anchors.fill: parent
+                                        anchors.margins: -Math.round(5 * drawerRoot.uiScale)
+                                        radius: Math.round(16 * drawerRoot.uiScale)
+                                        color: Theme.withAlpha(Theme.accent2, 0.30)
+                                    }
 
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: Math.round(12 * drawerRoot.uiScale)
                                         color: tileWrap.isTileActive
                                                ? Theme.mixColor(Theme.accent, Theme.glass, 0.26, 0.92)
-                                               : Qt.rgba(1, 1, 1, Theme.isLight ? 0.08 : 0.055)
+                                               : (tileMa.containsMouse ? Theme.glassHover : Theme.glass)
                                         border.width: tileWrap.isTileFocused ? 2 : 1
                                         border.color: tileWrap.isTileFocused
-                                                      ? Theme.focusKeyRing
+                                                      ? (tileWrap.isTileActive ? "#ffffff" : Theme.mixColor(Theme.accent2, "#ffffff", 0.80, 1.0))
                                                       : (tileWrap.isTileActive
                                                          ? Theme.mixColor(Theme.accent2, Theme.accent, 0.72, 1.0)
-                                                         : Theme.glassBorder)
+                                                         : (tileMa.containsMouse
+                                                            ? Theme.mixColor(Theme.accent2, Theme.accent, 0.65, 1.0)
+                                                            : Theme.glassBorder))
                                         gradient: tileWrap.isTileActive ? activeTileGlassGrad : null
 
                                         Gradient {
@@ -776,16 +877,16 @@ Item {
 
                                         Column {
                                             anchors.centerIn: parent
-                                            width: parent.width - Math.round(8 * drawerRoot.uiScale)
-                                            spacing: Math.round(3 * drawerRoot.uiScale)
+                                            width: parent.width - Math.round(10 * drawerRoot.uiScale)
+                                            spacing: Math.round(4 * drawerRoot.uiScale)
 
                                             VectorIcon {
                                                 anchors.horizontalCenter: parent.horizontalCenter
                                                 width: Math.round(19 * drawerRoot.uiScale)
                                                 height: width
                                                 iconName: String(tileWrap.modelData.icon || "settings")
-                                                color: tileWrap.isTileActive ? Theme.accent : Theme.fg
-                                                accentColor: tileWrap.isTileActive ? Theme.accent2 : Theme.fg2
+                                                color: tileWrap.isTileActive ? Theme.accent2 : drawerRoot.inactiveTileIconColor
+                                                accentColor: tileWrap.isTileActive ? Theme.accent : Theme.accent2
                                             }
 
                                             Text {
@@ -794,25 +895,28 @@ Item {
                                                 text: String(tileWrap.modelData.label || "")
                                                 color: Theme.fg
                                                 font.family: Theme.fontFamily
-                                                font.pixelSize: Math.round((drawerRoot.effectiveGridCols === 5 ? 9.2 : 10) * drawerRoot.uiScale)
-                                                font.weight: tileWrap.isTileActive ? Font.Bold : Font.DemiBold
+                                                font.pixelSize: Math.round((drawerRoot.effectiveGridCols === 5 ? 9.6 : 10.8) * drawerRoot.uiScale)
+                                                font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
 
                                             Text {
+                                                visible: tileWrap.subTxt.length > 0
                                                 width: parent.width
                                                 horizontalAlignment: Text.AlignHCenter
-                                                text: String(tileWrap.modelData.sub || "")
+                                                text: tileWrap.subTxt
                                                 color: tileWrap.isTileActive ? Theme.accent : Theme.fg2
                                                 font.family: Theme.fontFamily
-                                                font.pixelSize: Math.round(9 * drawerRoot.uiScale)
-                                                font.weight: Font.Medium
+                                                font.pixelSize: Math.round(9.5 * drawerRoot.uiScale)
+                                                font.weight: Font.DemiBold
                                                 elide: Text.ElideRight
                                             }
                                         }
 
                                         MouseArea {
+                                            id: tileMa
                                             anchors.fill: parent
+                                            hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 drawerRoot.focusedIndex = tileWrap.index
@@ -846,62 +950,65 @@ Item {
                                 required property var modelData
                                 readonly property bool isFoc: drawerRoot.activeTab === 0 && drawerRoot.focusedIndex === (drawerRoot.quickTiles.length + modelData.idx)
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Math.round(56 * drawerRoot.uiScale)
-                                radius: Math.round(12 * drawerRoot.uiScale)
-                                color: Qt.rgba(1, 1, 1, Theme.isLight ? 0.06 : 0.045)
-                                border.width: isFoc ? 2 : 1
-                                border.color: isFoc ? Theme.focusKeyRing : Theme.glassBorder
+                                Layout.preferredHeight: Math.round(38 * drawerRoot.uiScale)
+                                radius: Math.round(10 * drawerRoot.uiScale)
+                                color: isFoc ? Theme.withAlpha(Theme.accent2, 0.12) : "transparent"
+                                border.width: isFoc ? 1.5 : 0
+                                border.color: Theme.focusKeyRing
 
-                                ColumnLayout {
+                                // Exact web .guide-row horizontal layout: Label | Range Slider | %
+                                RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: Math.round(12 * drawerRoot.uiScale)
-                                    anchors.rightMargin: Math.round(12 * drawerRoot.uiScale)
-                                    anchors.topMargin: Math.round(7 * drawerRoot.uiScale)
-                                    anchors.bottomMargin: Math.round(7 * drawerRoot.uiScale)
-                                    spacing: Math.round(5 * drawerRoot.uiScale)
+                                    anchors.leftMargin: isFoc ? Math.round(8 * drawerRoot.uiScale) : 0
+                                    anchors.rightMargin: isFoc ? Math.round(8 * drawerRoot.uiScale) : 0
+                                    spacing: Math.round(12 * drawerRoot.uiScale)
 
-                                    RowLayout {
+                                    Text {
                                         Layout.fillWidth: true
-                                        Text {
-                                            text: sliderCard.modelData.title
-                                            color: Theme.fg
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Math.round(12 * drawerRoot.uiScale)
-                                            font.weight: Font.DemiBold
-                                        }
-                                        Item { Layout.fillWidth: true }
-                                        Text {
-                                            text: sliderCard.modelData.val + "%"
-                                            color: Theme.accent
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Math.round(12 * drawerRoot.uiScale)
-                                            font.weight: Font.Bold
-                                        }
+                                        text: sliderCard.modelData.title
+                                        color: Theme.fg
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(13.5 * drawerRoot.uiScale)
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideRight
                                     }
 
                                     Item {
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: Math.round(16 * drawerRoot.uiScale)
+                                        id: sliderTrackWrap
+                                        Layout.preferredWidth: Math.round(142 * drawerRoot.uiScale)
+                                        Layout.preferredHeight: Math.round(22 * drawerRoot.uiScale)
+
+                                        readonly property real pct01: Math.max(0, Math.min(100, sliderCard.modelData.val)) / 100.0
 
                                         Rectangle {
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: parent.width
                                             height: Math.round(6 * drawerRoot.uiScale)
                                             radius: height / 2
-                                            color: Qt.rgba(0, 0, 0, 0.35)
-                                            border.width: 1
-                                            border.color: Theme.glassBorder
+                                            color: Qt.rgba(1, 1, 1, 0.16)
 
                                             Rectangle {
-                                                width: Math.max(height, parent.width * Math.max(0, Math.min(100, sliderCard.modelData.val)) / 100.0)
+                                                width: parent.width * sliderTrackWrap.pct01
                                                 height: parent.height
                                                 radius: height / 2
                                                 gradient: Gradient {
                                                     orientation: Gradient.Horizontal
-                                                    GradientStop { position: 0.0; color: "#8be7ff" }
+                                                    GradientStop { position: 0.0; color: Theme.accent }
                                                     GradientStop { position: 1.0; color: Theme.accent2 }
                                                 }
                                             }
+                                        }
+
+                                        // Circular thumb knob matching native range slider feel
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: Math.round(14 * drawerRoot.uiScale)
+                                            height: width
+                                            radius: width / 2
+                                            x: Math.max(0, Math.min(parent.width - width, (parent.width - width) * sliderTrackWrap.pct01))
+                                            color: "#ffffff"
+                                            border.width: 2
+                                            border.color: Theme.accent2
                                         }
 
                                         MouseArea {
@@ -916,6 +1023,16 @@ Item {
                                             onPressed: function(mouse) { applyX(mouse.x) }
                                             onPositionChanged: function(mouse) { if (pressed) applyX(mouse.x) }
                                         }
+                                    }
+
+                                    Text {
+                                        Layout.preferredWidth: Math.round(42 * drawerRoot.uiScale)
+                                        horizontalAlignment: Text.AlignRight
+                                        text: sliderCard.modelData.val + "%"
+                                        color: Theme.fg
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Math.round(13.5 * drawerRoot.uiScale)
+                                        font.weight: Font.DemiBold
                                     }
                                 }
                             }
@@ -1609,26 +1726,44 @@ Item {
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Math.round(40 * drawerRoot.uiScale)
+                                Layout.preferredHeight: Math.round(38 * drawerRoot.uiScale)
+                                radius: Math.round(10 * drawerRoot.uiScale)
+                                color: drawerRoot.forceNativeOnBoot ? Theme.withAlpha(Theme.accent, 0.18) : Theme.glass
+                                border.width: 1
+                                border.color: drawerRoot.forceNativeOnBoot ? Theme.accent : Theme.glassBorder
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Force Native on Boot: " + (drawerRoot.forceNativeOnBoot ? "On" : "Off")
+                                    color: drawerRoot.forceNativeOnBoot ? Theme.accent : Theme.fg
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Math.round(11.5 * drawerRoot.uiScale)
+                                    font.weight: Font.DemiBold
+                                }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: drawerRoot.toggleForceNativeRequested() }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: Math.round(112 * drawerRoot.uiScale)
+                                Layout.preferredHeight: Math.round(38 * drawerRoot.uiScale)
                                 radius: Math.round(10 * drawerRoot.uiScale)
                                 color: Theme.glass
                                 border.width: 1
                                 border.color: Theme.glassBorder
-                                Text { anchors.centerIn: parent; text: "Diagnostics"; color: Theme.fg; font.family: Theme.fontFamily; font.pixelSize: Math.round(12 * drawerRoot.uiScale); font.weight: Font.DemiBold }
+                                Text { anchors.centerIn: parent; text: "Diagnostics"; color: Theme.fg; font.family: Theme.fontFamily; font.pixelSize: Math.round(11.5 * drawerRoot.uiScale); font.weight: Font.DemiBold }
                                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: drawerRoot.openDiagnosticsRequested() }
                             }
+                        }
 
-                            Rectangle {
-                                readonly property bool isWebFoc: drawerRoot.activeTab === 1 && drawerRoot.focusedIndex === 5
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: Math.round(40 * drawerRoot.uiScale)
-                                radius: Math.round(10 * drawerRoot.uiScale)
-                                color: Theme.glass
-                                border.width: isWebFoc ? 2 : 1
-                                border.color: isWebFoc ? Theme.focusKeyRing : Theme.glassBorder
-                                Text { anchors.centerIn: parent; text: "Switch Back to Old Version"; color: Theme.fg2; font.family: Theme.fontFamily; font.pixelSize: Math.round(11.5 * drawerRoot.uiScale); font.weight: Font.DemiBold }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: drawerRoot.switchLegacyRequested() }
-                            }
+                        Rectangle {
+                            readonly property bool isWebFoc: drawerRoot.activeTab === 1 && drawerRoot.focusedIndex === 5
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(38 * drawerRoot.uiScale)
+                            radius: Math.round(10 * drawerRoot.uiScale)
+                            color: Theme.glass
+                            border.width: isWebFoc ? 2 : 1
+                            border.color: isWebFoc ? Theme.focusKeyRing : Theme.glassBorder
+                            Text { anchors.centerIn: parent; text: "Switch Back to Old Version"; color: Theme.fg2; font.family: Theme.fontFamily; font.pixelSize: Math.round(11.5 * drawerRoot.uiScale); font.weight: Font.DemiBold }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: drawerRoot.switchLegacyRequested() }
                         }
                     }
 

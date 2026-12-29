@@ -205,6 +205,10 @@ Window {
         function onInputAction(act) {
             win.handleAction(act)
         }
+
+        function onVolumeOsdRequested(label, volPct, isMuted) {
+            volumeOsd.showVolume(String(label || "Master Volume"), Number(volPct), Boolean(isMuted))
+        }
     }
 
     onCurrentAccentBgChanged: scrimCanvas.requestPaint()
@@ -224,8 +228,10 @@ Window {
             focusedCardIndex = 0
             focusZone = "carousel"
         } else if (topBarFocusIndex === tabCount) {
-            openSettingsModal()
+            openGuideLocal(!guideOpen)
         } else if (topBarFocusIndex === tabCount + 1) {
+            openSettingsModal()
+        } else if (topBarFocusIndex === tabCount + 2) {
             openPowerModal()
         }
     }
@@ -349,7 +355,7 @@ Window {
                 openGuideLocal(true)
             }
         } else if (focusZone === "topbar") {
-            var topMax = (bridge ? bridge.tabs.length : 0) + 1 // + Settings + Power
+            var topMax = (bridge ? bridge.tabs.length : 0) + 2 // + Quick Guide + Settings + Power
             if (act === "left") { topBarFocusIndex = Math.max(0, topBarFocusIndex - 1); sfx("move") }
             else if (act === "right") { topBarFocusIndex = Math.min(topMax, topBarFocusIndex + 1); sfx("move") }
             else if (act === "down" || act === "back" || act === "cancel") { focusZone = "carousel"; sfx("back") }
@@ -734,6 +740,7 @@ Window {
                 win.topBarFocusIndex = idx
                 win.focusZone = "carousel"
             }
+            onGuideClicked: win.openGuideLocal(!win.guideOpen)
             onSettingsClicked: win.openSettingsModal()
             onPowerClicked: win.openPowerModal()
         }
@@ -888,8 +895,14 @@ Window {
             sfxVolume: bridge ? bridge.sfxVolume : 55
             muted: bridge ? bridge.muted : false
             micMuted: bridge ? bridge.micMuted : false
+            wifiAvailable: bridge ? bridge.wifiAvailable : true
             wifiEnabled: bridge ? bridge.wifiEnabled : false
+            bluetoothAvailable: bridge ? bridge.bluetoothAvailable : true
             bluetoothEnabled: bridge ? bridge.bluetoothEnabled : false
+            surfsharkAvailable: bridge ? bridge.surfsharkAvailable : false
+            surfsharkEnabled: bridge ? bridge.surfsharkEnabled : false
+            touchpadEnabled: bridge ? bridge.touchpadEnabled : true
+            brightnessPct: bridge ? bridge.brightnessPct : 85
             gameModeEnabled: bridge ? bridge.gameModeEnabled : false
             nightLightEnabled: bridge ? bridge.nightLightEnabled : false
             stayAwakeEnabled: bridge ? bridge.stayAwakeEnabled : false
@@ -909,7 +922,8 @@ Window {
             updateBusy: bridge ? bridge.updateBusy : false
             updateProgressPct: bridge ? bridge.updateProgressPct : 0
             updateStatusText: bridge ? bridge.updateStatusText : ""
-            versionText: bridge ? bridge.version : "0.9.23"
+            forceNativeOnBoot: bridge ? bridge.forceNative : false
+            versionText: bridge ? bridge.version : "0.9.24"
 
             onCloseRequested: win.openGuideLocal(false)
             onOpenPowerRequested: win.openPowerModal()
@@ -947,6 +961,7 @@ Window {
             onCheckOrInstallUpdateRequested: bridge.checkOrInstallUpdate()
             onRecheckUpdatesRequested: bridge.recheckUpdates()
             onSwitchLegacyRequested: bridge.switchToLegacy()
+            onToggleForceNativeRequested: bridge.setForceNative(!bridge.forceNative)
             onRefreshAppAudioRequested: bridge.refreshAppAudio()
             onSetAppAudioVolumeRequested: function(sid, vol) { bridge.setAppAudioVolume(sid, vol) }
             onToggleAppAudioMuteRequested: function(sid, mut) { bridge.toggleAppAudioMute(sid, mut) }
@@ -961,6 +976,137 @@ Window {
             onTestAlertRequested: bridge.pushTestAlert()
             onSfxMove: win.sfx("move")
             onSfxConfirm: win.sfx("confirm")
+        }
+
+        // ==================== LAYER 9.5: CouchCast-style Floating Volume Bar OSD ====================
+        Item {
+            id: volumeOsd
+            z: 95
+            property bool shown: false
+            property string labelText: "Master Volume"
+            property int volumePct: 75
+            property bool isMutedState: false
+
+            function showVolume(label, pct, mutedFlag) {
+                labelText = String(label || "Master Volume")
+                volumePct = Math.max(0, Math.min(100, Math.round(Number(pct))))
+                isMutedState = Boolean(mutedFlag) || volumePct <= 0
+                shown = true
+                osdHideTimer.restart()
+            }
+
+            Timer {
+                id: osdHideTimer
+                interval: 1700
+                repeat: false
+                onTriggered: volumeOsd.shown = false
+            }
+
+            width: Math.round(310 * win.uiScale)
+            height: Math.round(62 * win.uiScale)
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Math.round((volumeOsd.shown ? 116 : 102) * win.uiScale)
+            opacity: volumeOsd.shown ? 1.0 : 0.0
+            visible: opacity > 0.01
+
+            Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+            Behavior on anchors.bottomMargin { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+
+            // Soft drop shadow
+            Rectangle {
+                anchors.fill: parent
+                anchors.topMargin: Math.round(6 * win.uiScale)
+                anchors.bottomMargin: -Math.round(8 * win.uiScale)
+                anchors.leftMargin: -Math.round(4 * win.uiScale)
+                anchors.rightMargin: -Math.round(4 * win.uiScale)
+                radius: Math.round(18 * win.uiScale)
+                color: Qt.rgba(0, 0, 0, 0.45)
+            }
+
+            // Glass body with 2-tone cyan->violet border (red when muted)
+            Rectangle {
+                anchors.fill: parent
+                radius: Math.round(16 * win.uiScale)
+                color: Theme.withAlpha(Theme.panelSolid, 0.94)
+                border.width: 1.5
+                border.color: volumeOsd.isMutedState
+                    ? "#f87171"
+                    : Theme.mixColor(Theme.accent2, Theme.accent, 0.55, 1.0)
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(14 * win.uiScale)
+                    anchors.rightMargin: Math.round(16 * win.uiScale)
+                    spacing: Math.round(12 * win.uiScale)
+
+                    Rectangle {
+                        Layout.preferredWidth: Math.round(34 * win.uiScale)
+                        Layout.preferredHeight: width
+                        radius: Math.round(10 * win.uiScale)
+                        color: volumeOsd.isMutedState
+                            ? Qt.rgba(239/255, 68/255, 68/255, 0.22)
+                            : Theme.withAlpha(Theme.accent, 0.16)
+                        border.width: 1
+                        border.color: volumeOsd.isMutedState
+                            ? Qt.rgba(248/255, 113/255, 113/255, 0.55)
+                            : Theme.withAlpha(Theme.accent, 0.45)
+
+                        VectorIcon {
+                            anchors.centerIn: parent
+                            width: Math.round(18 * win.uiScale)
+                            height: width
+                            iconName: volumeOsd.isMutedState ? "volume_mute" : "volume"
+                            color: volumeOsd.isMutedState ? "#fecaca" : Theme.accent
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Math.round(6 * win.uiScale)
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: volumeOsd.labelText
+                                color: Theme.fg
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(12.5 * win.uiScale)
+                                font.weight: Font.Bold
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: volumeOsd.isMutedState ? "Muted" : (volumeOsd.volumePct + "%")
+                                color: volumeOsd.isMutedState ? "#fca5a5" : Theme.accent
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Math.round(12.5 * win.uiScale)
+                                font.weight: Font.Bold
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(7 * win.uiScale)
+                            radius: height / 2
+                            color: Qt.rgba(1, 1, 1, 0.14)
+                            clip: true
+
+                            Rectangle {
+                                height: parent.height
+                                width: parent.width * (volumeOsd.isMutedState ? 0.0 : (volumeOsd.volumePct / 100.0))
+                                radius: height / 2
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: volumeOsd.isMutedState ? "#ef4444" : Theme.accent }
+                                    GradientStop { position: 1.0; color: volumeOsd.isMutedState ? "#f87171" : Theme.accent2 }
+                                }
+                                Behavior on width { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // ==================== LAYER 10: Native Modals (Game Details, Settings, Power, Diagnostics) ====================
@@ -1044,7 +1190,7 @@ Window {
         SettingsModal {
             id: settingsModal
             open: win.settingsModalOpen
-            versionText: bridge ? bridge.version : "0.9.23"
+            versionText: bridge ? bridge.version : "0.9.24"
             previousVersion: bridge ? bridge.previousVersion : ""
             updateRepo: bridge ? bridge.updateRepo : "LocalEClown/BuildSlateOS-rebuild"
             updateButtonLabel: bridge ? bridge.updateButtonLabel : "Check Updates"
@@ -1138,7 +1284,7 @@ Window {
             active: win.splashActive
             libraryReady: Boolean(bridge && !bridge.libraryLoading)
             splashStyle: bridge ? bridge.splashStyle : "bloom"
-            versionText: bridge ? bridge.version : "0.9.23"
+            versionText: bridge ? bridge.version : "0.9.24"
             uiScale: win.uiScale
             onSoundRequested: {
                 if (bridge) bridge.playSplashSound("")

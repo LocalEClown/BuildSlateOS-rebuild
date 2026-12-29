@@ -1496,11 +1496,19 @@
     const lbl = document.getElementById("osd-sound-label");
     const val = document.getElementById("osd-sound-val");
     const fill = document.getElementById("osd-sound-fill");
+    const ico = document.getElementById("osd-sound-ico");
     const hasBar = typeof level01 === "number" && Number.isFinite(level01);
     const barWrap = document.getElementById("osd-sound-bar-wrap");
+    const isMutedState = /muted|off/i.test(String(valueText || "")) || (hasBar && level01 <= 0.001);
     if (el && lbl && val) {
       lbl.textContent = String(label || "Audio");
       val.textContent = String(valueText || "");
+      el.classList.toggle("is-muted", isMutedState);
+      if (ico) {
+        ico.innerHTML = isMutedState
+          ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>';
+      }
       if (barWrap && fill) {
         barWrap.hidden = !hasBar;
         if (hasBar) {
@@ -1515,7 +1523,7 @@
         setTimeout(() => {
           if (!el.classList.contains("visible")) el.hidden = true;
         }, 200);
-      }, 1600);
+      }, 1700);
     }
     if (playCue) triggerOsdCue(hasBar ? level01 : 0.65, audioCfg);
   }

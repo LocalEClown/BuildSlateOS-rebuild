@@ -514,6 +514,82 @@ Canvas {
             ctx.beginPath()
             ctx.arc(12.0, 13.3, 3.6, 0, Math.PI * 2)
             ctx.stroke()
+        } else if (glyph === "quick_guide" || glyph === "sliders") {
+            ctx.strokeStyle = c1
+            ctx.beginPath()
+            ctx.moveTo(4.0, 7.0); ctx.lineTo(20.0, 7.0)
+            ctx.moveTo(4.0, 12.0); ctx.lineTo(20.0, 12.0)
+            ctx.moveTo(4.0, 17.0); ctx.lineTo(20.0, 17.0)
+            ctx.stroke()
+            ctx.fillStyle = c2
+            ctx.beginPath(); ctx.arc(9.0, 7.0, 2.2, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(15.5, 12.0, 2.2, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(10.5, 17.0, 2.2, 0, Math.PI * 2); ctx.fill()
+        } else if (glyph === "touchpad") {
+            ctx.beginPath()
+            ctx.roundedRect(3.0, 4.2, 18.0, 15.6, 2.2, 2.2)
+            ctx.stroke()
+            ctx.strokeStyle = c2
+            ctx.beginPath()
+            ctx.moveTo(3.0, 14.8); ctx.lineTo(21.0, 14.8)
+            ctx.moveTo(12.0, 14.8); ctx.lineTo(12.0, 19.8)
+            ctx.stroke()
+        } else if (glyph === "mouse" || glyph === "mouse_mode") {
+            ctx.beginPath()
+            ctx.roundedRect(6.4, 2.8, 11.2, 18.4, 5.6, 5.6)
+            ctx.stroke()
+            ctx.strokeStyle = c2
+            ctx.beginPath()
+            ctx.moveTo(12.0, 6.4); ctx.lineTo(12.0, 10.2)
+            ctx.stroke()
+        } else if (glyph === "shield" || glyph === "surfshark" || glyph === "vpn") {
+            ctx.beginPath()
+            ctx.moveTo(12.0, 2.8)
+            ctx.lineTo(19.6, 6.0)
+            ctx.lineTo(19.6, 11.6)
+            ctx.lineTo(16.2, 17.6)
+            ctx.lineTo(12.0, 21.0)
+            ctx.lineTo(7.8, 17.6)
+            ctx.lineTo(4.4, 11.6)
+            ctx.lineTo(4.4, 6.0)
+            ctx.closePath()
+            ctx.stroke()
+            ctx.strokeStyle = c2
+            ctx.beginPath()
+            ctx.moveTo(8.8, 12.2)
+            ctx.lineTo(11.1, 14.6)
+            ctx.lineTo(15.6, 9.6)
+            ctx.stroke()
+        } else if (glyph === "calculator") {
+            ctx.beginPath()
+            ctx.roundedRect(4.5, 2.6, 15.0, 18.8, 2.4, 2.4)
+            ctx.stroke()
+            ctx.strokeStyle = c2
+            ctx.beginPath()
+            ctx.moveTo(8.2, 6.8); ctx.lineTo(15.8, 6.8)
+            ctx.stroke()
+            ctx.fillStyle = c2
+            ctx.beginPath(); ctx.arc(9.0, 11.8, 1.0, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(12.0, 11.8, 1.0, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(15.0, 11.8, 1.0, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(9.0, 15.2, 1.0, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(12.0, 15.2, 1.0, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(15.0, 15.2, 1.0, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(9.0, 18.2, 1.0, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(15.0, 18.2, 1.0, 0, Math.PI * 2); ctx.fill()
+        } else if (glyph === "keyboard" || glyph === "osk") {
+            ctx.beginPath()
+            ctx.roundedRect(2.6, 5.2, 18.8, 13.6, 2.2, 2.2)
+            ctx.stroke()
+            ctx.strokeStyle = c2
+            ctx.beginPath()
+            ctx.moveTo(6.4, 9.6); ctx.lineTo(8.2, 9.6)
+            ctx.moveTo(10.8, 9.6); ctx.lineTo(13.2, 9.6)
+            ctx.moveTo(15.8, 9.6); ctx.lineTo(17.6, 9.6)
+            ctx.moveTo(6.4, 13.0); ctx.lineTo(9.0, 13.0)
+            ctx.moveTo(11.4, 13.0); ctx.lineTo(17.6, 13.0)
+            ctx.moveTo(8.2, 16.0); ctx.lineTo(15.8, 16.0)
+            ctx.stroke()
         }
         ctx.restore()
     }

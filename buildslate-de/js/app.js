@@ -6133,10 +6133,12 @@
       });
       nav.appendChild(btn);
     });
+    const guideBtn = $("#guide-btn");
+    if (guideBtn) guideBtn.classList.toggle("keyfocus", zone === "top" && topBtnIdx === visibleTabs.length);
     const gearBtn = $("#settings-btn");
-    if (gearBtn) gearBtn.classList.toggle("keyfocus", zone === "top" && topBtnIdx === visibleTabs.length);
+    if (gearBtn) gearBtn.classList.toggle("keyfocus", zone === "top" && topBtnIdx === visibleTabs.length + 1);
     const powerBtn = $("#power-btn");
-    if (powerBtn) powerBtn.classList.toggle("keyfocus", zone === "top" && topBtnIdx === visibleTabs.length + 1);
+    if (powerBtn) powerBtn.classList.toggle("keyfocus", zone === "top" && topBtnIdx === visibleTabs.length + 2);
   }
 
   function computeAspectStyle(rowObj) {
@@ -11431,6 +11433,61 @@
     }
   }
 
+  let _lastSeenVolumeSeq = -1;
+  let _hwVolumePollTimer = null;
+
+  function _resolveVolumePct(j) {
+    if (!j || typeof j !== "object") return null;
+    if (typeof j.volumePct === "number" && Number.isFinite(j.volumePct)) {
+      return Math.max(0, Math.min(100, Math.round(j.volumePct)));
+    }
+    if (typeof j.volume === "number" && Number.isFinite(j.volume)) {
+      return Math.max(0, Math.min(100, Math.round(j.volume > 1 ? j.volume : j.volume * 100)));
+    }
+    return null;
+  }
+
+  function _syncMasterVolumeUi(j, showOsdOnSeqChange) {
+    const pct = _resolveVolumePct(j);
+    if (pct !== null) {
+      const masterEl = $("#guide-master-vol");
+      const masterLbl = $("#guide-master-vol-lbl");
+      if (masterEl) masterEl.value = pct;
+      if (masterLbl) masterLbl.textContent = pct + "%";
+    }
+    if (typeof j.volumeSeq === "number" && Number.isFinite(j.volumeSeq)) {
+      if (_lastSeenVolumeSeq < 0) {
+        _lastSeenVolumeSeq = j.volumeSeq;
+      } else if (j.volumeSeq > _lastSeenVolumeSeq) {
+        _lastSeenVolumeSeq = j.volumeSeq;
+        if (showOsdOnSeqChange && window.LauncherAudio && typeof window.LauncherAudio.showAudioOsd === "function") {
+          const isMuted = Boolean(j.muted);
+          const vPct = pct !== null ? pct : 75;
+          window.LauncherAudio.showAudioOsd(
+            isMuted ? "Master Volume (Muted)" : "Master Volume",
+            isMuted ? "Muted" : (vPct + "%"),
+            isMuted ? 0 : (vPct / 100),
+            ui.audio,
+            false
+          );
+        }
+      }
+    }
+  }
+
+  function startHardwareVolumeOsdWatcher() {
+    if (_hwVolumePollTimer) return;
+    _hwVolumePollTimer = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const r = await fetch("/api/system/volume");
+        if (!r.ok) return;
+        const j = await r.json().catch(() => null);
+        if (j && j.ok) _syncMasterVolumeUi(j, true);
+      } catch (e) {}
+    }, 650);
+  }
+
   async function refreshGuideQuickStatus() {
     try {
       const r = await fetch("/api/system/quick-status");
@@ -11438,13 +11495,7 @@
         const j = await r.json().catch(() => null);
         if (j && j.ok) {
           guideQuickStatus = Object.assign({}, guideQuickStatus, j);
-          if (typeof j.volume === "number") {
-            const masterEl = $("#guide-master-vol");
-            const masterLbl = $("#guide-master-vol-lbl");
-            const pct = Math.round(j.volume * 100);
-            if (masterEl) masterEl.value = pct;
-            if (masterLbl) masterLbl.textContent = pct + "%";
-          }
+          _syncMasterVolumeUi(j, false);
         }
       }
     } catch (e) {}
@@ -14526,7 +14577,7 @@
 
     if (zone === "top") {
       const visibleTabs = getVisibleTopTabs();
-      const totalTop = visibleTabs.length + 2; // Visible Filters + Settings + Power
+      const totalTop = visibleTabs.length + 3; // Visible Filters + Quick Guide + Settings + Power
       if (a === "prevTab" || a === "nextTab") {
         const dir = a === "nextTab" ? 1 : -1;
         const nextIdx = (topTabIdx + dir + visibleTabs.length) % visibleTabs.length;
@@ -14561,6 +14612,9 @@
           updateFocusVisuals();
           return;
         } else if (topBtnIdx === visibleTabs.length) {
+          toggleGuide();
+          return;
+        } else if (topBtnIdx === visibleTabs.length + 1) {
           openSettings();
           return;
         } else {
@@ -17374,8 +17428,10 @@
   });
 
   function bindStaticButtons() {
+    $("#guide-btn")?.addEventListener("click", () => toggleGuide());
     $("#settings-btn")?.addEventListener("click", openSettings);
     $("#power-btn")?.addEventListener("click", openPowerModal);
+    startHardwareVolumeOsdWatcher();
     $("#power-close-btn")?.addEventListener("click", closePowerModal);
     $("#power-modal")?.addEventListener("click", (e) => {
       if (e.target && e.target.id === "power-modal") closePowerModal();
@@ -18168,11 +18224,15 @@
         if (masterLbl) masterLbl.textContent = masterVol.value + "%";
         window.LauncherAudio.showAudioOsd("Master Volume", masterVol.value + "%", val, ui.audio, true);
         try {
-          await fetch("/api/system/volume", {
+          const vr = await fetch("/api/system/volume", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ volume: val }),
           });
+          if (vr.ok) {
+            const vj = await vr.json().catch(() => null);
+            if (vj && typeof vj.volumeSeq === "number") _lastSeenVolumeSeq = vj.volumeSeq;
+          }
         } catch (e) {}
       });
     }

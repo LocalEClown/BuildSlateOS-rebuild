@@ -319,7 +319,7 @@ body.filter-peek:not(.menu-open):not(.edit-mode):not(.top-hover) #top {
   backdrop-filter: var(--glass-filter, none);
   color: var(--fg); font-size: 14px; font-weight: 600; transition: border-color .18s ease, background-color .18s ease, color .18s ease;
 }
-#settings-btn, #power-btn {
+#guide-btn, #settings-btn, #power-btn {
   width: 46px;
   height: 46px;
   padding: 0;
@@ -553,23 +553,23 @@ body.card-grabbing .tile:not(.grabbed) {
   width: 100%;
   border-radius: var(--card-radius);
 }
-.tile.ar-2-3 .card-inward-ripples { --ripple-sx: 1.24; --ripple-sy: 1.16; }
-.tile.ar-16-9 .card-inward-ripples { --ripple-sx: 1.13; --ripple-sy: 1.23; }
-.tile.ar-1-1 .card-inward-ripples { --ripple-sx: 1.19; --ripple-sy: 1.19; }
+.tile.ar-2-3 .card-inward-ripples { --ripple-sx: 1.18; --ripple-sy: 1.12; }
+.tile.ar-16-9 .card-inward-ripples { --ripple-sx: 1.10; --ripple-sy: 1.17; }
+.tile.ar-1-1 .card-inward-ripples { --ripple-sx: 1.14; --ripple-sy: 1.14; }
 
 @keyframes cardInwardRipple {
   0% {
-    transform: scale(var(--ripple-sx, 1.24), var(--ripple-sy, 1.16));
+    transform: scale(var(--ripple-sx, 1.18), var(--ripple-sy, 1.12));
     opacity: 0;
   }
-  15% {
-    opacity: 0.72;
+  20% {
+    opacity: 0.34;
   }
   58% {
-    opacity: 0.44;
+    opacity: 0.20;
   }
-  90% {
-    opacity: 0.14;
+  88% {
+    opacity: 0.06;
   }
   100% {
     transform: scale(1, 1);
@@ -595,18 +595,18 @@ body.card-grabbing .tile:not(.grabbed) {
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  border: 2px solid color-mix(in srgb, var(--accent2) 38%, var(--focus-border-c, var(--accent)));
-  background: color-mix(in srgb, var(--accent2) 9%, color-mix(in srgb, var(--focus-border-c, var(--accent)) 7%, transparent));
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent2) 24%, color-mix(in srgb, var(--focus-border-c, var(--accent)) 30%, transparent));
+  border: 1.5px solid color-mix(in srgb, var(--accent2) 38%, var(--focus-border-c, var(--accent)));
+  background: color-mix(in srgb, var(--accent2) 4%, color-mix(in srgb, var(--focus-border-c, var(--accent)) 3%, transparent));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent2) 14%, color-mix(in srgb, var(--focus-border-c, var(--accent)) 18%, transparent));
   will-change: transform, opacity;
-  transform: scale(var(--ripple-sx, 1.24), var(--ripple-sy, 1.16));
+  transform: scale(var(--ripple-sx, 1.18), var(--ripple-sy, 1.12));
   opacity: 0;
-  animation: cardInwardRipple 2.4s linear infinite;
+  animation: cardInwardRipple 4.2s linear infinite;
 }
 .card-inward-ring:nth-child(1) { animation-delay: 0s; }
-.card-inward-ring:nth-child(2) { animation-delay: -0.6s; }
-.card-inward-ring:nth-child(3) { animation-delay: -1.2s; }
-.card-inward-ring:nth-child(4) { animation-delay: -1.8s; }
+.card-inward-ring:nth-child(2) { animation-delay: -1.05s; }
+.card-inward-ring:nth-child(3) { animation-delay: -2.1s; }
+.card-inward-ring:nth-child(4) { animation-delay: -3.15s; }
 
 .tile-frame {
   position: relative; z-index: 1; width: 100%; height: var(--tile-h, 248px);
@@ -2422,7 +2422,7 @@ body.guide-overlay-only {
   background-color: var(--panel) !important;
   overflow: hidden !important;
 }
-body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#osk-modal):not(#power-modal):not(#confirm-action-modal):not(#toast) {
+body.guide-overlay-only > *:not(#guide-overlay):not(#osk-overlay):not(#osk-modal):not(#power-modal):not(#confirm-action-modal):not(#toast):not(#osd-sound-popup) {
   display: none !important;
 }
 body.guide-overlay-only .guide-overlay,
@@ -3330,27 +3330,62 @@ body:not(.guide-overlay-only) .guide-drawer {
   color: var(--fg2);
 }
 
-/* OSD Sound Engine Popup */
+/* CouchCast-style OSD Sound Engine / Volume Bar Popup */
 .osd-sound-popup {
   position: fixed;
-  top: 24px;
+  bottom: 132px;
   left: 50%;
-  transform: translateX(-50%) translateY(-10px);
-  z-index: 9500;
-  min-width: 260px;
+  transform: translateX(-50%) translateY(12px) scale(0.97);
+  z-index: 10090;
+  min-width: 280px;
   max-width: 380px;
-  padding: 12px 18px;
-  border-radius: 14px;
-  background: var(--panel-solid);
-  border: 1px solid var(--accent);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  padding: 13px 18px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel-solid) 92%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1.5px solid color-mix(in srgb, var(--accent2) 55%, var(--accent));
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.68), 0 0 22px color-mix(in srgb, var(--accent2) 22%, transparent);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .osd-sound-popup.visible {
   opacity: 1;
-  transform: translateX(-50%) translateY(0);
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+.osd-sound-popup.is-muted {
+  border-color: rgba(248, 113, 113, 0.72);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.68), 0 0 20px rgba(239, 68, 68, 0.22);
+}
+.osd-sound-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.osd-sound-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in srgb, var(--accent) 16%, rgba(255, 255, 255, 0.05));
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+.osd-sound-popup.is-muted .osd-sound-ico {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+.osd-sound-ico svg {
+  width: 17px;
+  height: 17px;
+}
+.osd-sound-body {
+  flex: 1;
+  min-width: 0;
 }
 .osd-sound-head {
   display: flex;
@@ -3363,10 +3398,14 @@ body:not(.guide-overlay-only) .guide-drawer {
 }
 .osd-sound-val {
   color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.osd-sound-popup.is-muted .osd-sound-val {
+  color: #fca5a5;
 }
 .osd-sound-bar {
-  margin-top: 8px;
-  height: 6px;
+  margin-top: 7px;
+  height: 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.14);
   overflow: hidden;
@@ -3376,7 +3415,10 @@ body:not(.guide-overlay-only) .guide-drawer {
   width: 0%;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: width 0.08s ease;
+  transition: width 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.osd-sound-popup.is-muted .osd-sound-fill {
+  background: linear-gradient(90deg, #ef4444, #f87171);
 }
 
 /* Hold-B to Close Sub-Menu HUD */

@@ -67,8 +67,8 @@ def _parse_shell_bridge():
 
 class NativeShellStartupSafetyTests(unittest.TestCase):
     def test_versions_synced_at_0917(self):
-        self.assertEqual(launcher.VERSION, "0.9.23")
-        self.assertEqual(NATIVE_VERSION, "0.9.23")
+        self.assertEqual(launcher.VERSION, "0.9.24")
+        self.assertEqual(NATIVE_VERSION, "0.9.24")
 
     def test_no_string_or_qvariant_in_pyside6_signals(self):
         """PySide6 6.7/6.8+ crashes when Signal/Property uses 'QVariant' string types."""

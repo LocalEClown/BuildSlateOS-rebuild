@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.23"
+VERSION = "0.9.24"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -7510,6 +7510,22 @@ def get_system_volume():
     return 0.75
 
 
+_VOLUME_EVENT_LOCK = threading.Lock()
+_VOLUME_EVENT_SEQ = 0
+
+
+def _bump_volume_seq():
+    global _VOLUME_EVENT_SEQ
+    with _VOLUME_EVENT_LOCK:
+        _VOLUME_EVENT_SEQ += 1
+        return _VOLUME_EVENT_SEQ
+
+
+def get_volume_event_seq():
+    with _VOLUME_EVENT_LOCK:
+        return _VOLUME_EVENT_SEQ
+
+
 def set_system_volume(val):
     try:
         v = _normalize_volume_float(val)
@@ -7517,14 +7533,17 @@ def set_system_volume(val):
         if shutil.which("wpctl"):
             r = subprocess.run(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "%.2f" % v], capture_output=True, timeout=2)
             if r.returncode == 0:
+                _bump_volume_seq()
                 return v
         if shutil.which("pactl"):
             r = subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % pct], capture_output=True, timeout=2)
             if r.returncode == 0:
+                _bump_volume_seq()
                 return v
         if shutil.which("amixer"):
             r = subprocess.run(["amixer", "set", "Master", "%d%%" % pct], capture_output=True, timeout=2)
             if r.returncode == 0:
+                _bump_volume_seq()
                 return v
     except Exception:
         pass
@@ -7568,16 +7587,19 @@ def set_system_mute(muted=None):
         if shutil.which("wpctl"):
             r = subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", arg], capture_output=True, timeout=2)
             if r.returncode == 0:
+                _bump_volume_seq()
                 return get_system_mute()
         if shutil.which("pactl"):
             p_arg = "toggle" if muted is None else ("1" if muted else "0")
             r = subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", p_arg], capture_output=True, timeout=2)
             if r.returncode == 0:
+                _bump_volume_seq()
                 return get_system_mute()
         if shutil.which("amixer"):
             a_arg = "toggle" if muted is None else ("mute" if muted else "unmute")
             r = subprocess.run(["amixer", "set", "Master", a_arg], capture_output=True, timeout=2)
             if r.returncode == 0:
+                _bump_volume_seq()
                 return get_system_mute()
     except Exception:
         pass
@@ -7729,6 +7751,7 @@ def _quick_controls_status():
         "muted": get_system_mute(),
         "volume": vol,
         "volumePct": int(round(vol * 100)),
+        "volumeSeq": get_volume_event_seq(),
         "wifiAvailable": wifi["available"],
         "wifiEnabled": wifi["enabled"],
         "bluetoothAvailable": bt["available"],
@@ -17545,6 +17568,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "volume": cur_v,
                 "volumePct": int(round(cur_v * 100)),
+                "volumeSeq": get_volume_event_seq(),
                 "muted": get_system_mute(),
             })
         if path == "/api/system/app-audio":
@@ -18124,6 +18148,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "volume": cur_v,
                 "volumePct": int(round(cur_v * 100)),
+                "volumeSeq": get_volume_event_seq(),
                 "muted": get_system_mute(),
             })
 

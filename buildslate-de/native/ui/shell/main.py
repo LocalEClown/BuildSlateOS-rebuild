@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.23).
+"""PySide6 QML host for BuildSlateOS Native Home Shell (v0.9.24).
 
 Connects directly to the launcher.py loopback HTTP backend (via
 BUILDSLATE_BACKEND_URL + BUILDSLATE_SESSION_TOKEN) so the user's real games,
@@ -315,6 +315,7 @@ def main() -> int:
         windowRaiseRequested = Signal()
         windowMinimizeRequested = Signal()
         inputAction = Signal(str)
+        volumeOsdRequested = Signal(str, int, bool)
 
         _statusFromThread = Signal(str)
         _libraryFromThread = Signal(dict)
@@ -376,10 +377,16 @@ def main() -> int:
             self._volume = 100
             self._muted = False
             self._mic_muted = False
+            self._volume_osd_ready = False
+            self._last_volume_seq = -1
             self._wifi_available = False
             self._wifi_enabled = False
             self._bt_available = False
             self._bt_enabled = False
+            self._surfshark_available = False
+            self._surfshark_enabled = False
+            self._touchpad_enabled = True
+            self._brightness_pct = 85
             self._game_mode_enabled = False
             self._night_light_enabled = False
             self._stay_awake_enabled = False
@@ -649,6 +656,22 @@ def main() -> int:
         def dndEnabled(self) -> bool:
             return self._dnd_enabled
 
+        @Property(bool, notify=quickStatusChanged)
+        def surfsharkAvailable(self) -> bool:
+            return self._surfshark_available
+
+        @Property(bool, notify=quickStatusChanged)
+        def surfsharkEnabled(self) -> bool:
+            return self._surfshark_enabled
+
+        @Property(bool, notify=quickStatusChanged)
+        def touchpadEnabled(self) -> bool:
+            return self._touchpad_enabled
+
+        @Property(int, notify=quickStatusChanged)
+        def brightnessPct(self) -> int:
+            return self._brightness_pct
+
         @Property(dict, notify=detailsInfoChanged)
         def detailsInfo(self) -> Dict[str, Any]:
             return self._details_info
@@ -872,6 +895,8 @@ def main() -> int:
         def _apply_quick_status(self, st: Dict[str, Any]) -> None:
             if not isinstance(st, dict) or st.get("ok") is False:
                 return
+            prev_vol = self._volume
+            prev_muted = self._muted
             if "volumePct" in st or "volume" in st:
                 try:
                     if st.get("volumePct") is not None:
@@ -882,6 +907,20 @@ def main() -> int:
                     pass
             if "muted" in st:
                 self._muted = bool(st.get("muted"))
+            seq_changed = False
+            if "volumeSeq" in st:
+                try:
+                    vseq = int(st.get("volumeSeq"))
+                    if self._last_volume_seq >= 0 and vseq > self._last_volume_seq:
+                        seq_changed = True
+                    self._last_volume_seq = max(self._last_volume_seq, vseq)
+                except (TypeError, ValueError):
+                    pass
+            if self._volume_osd_ready and (seq_changed or self._volume != prev_vol or self._muted != prev_muted):
+                lbl = "Master Volume (Muted)" if self._muted else "Master Volume"
+                self.volumeOsdRequested.emit(lbl, self._volume, self._muted)
+            if "volumePct" in st or "volume" in st or "muted" in st:
+                self._volume_osd_ready = True
             if "micMuted" in st:
                 self._mic_muted = bool(st.get("micMuted"))
             if "wifiAvailable" in st:
@@ -892,6 +931,17 @@ def main() -> int:
                 self._bt_available = bool(st.get("bluetoothAvailable"))
             if "bluetoothEnabled" in st or "bluetoothOn" in st:
                 self._bt_enabled = bool(st.get("bluetoothOn", st.get("bluetoothEnabled")))
+            if "surfsharkAvailable" in st or "surfsharkInstalled" in st:
+                self._surfshark_available = bool(st.get("surfsharkAvailable", st.get("surfsharkInstalled")))
+            if "surfsharkEnabled" in st or "surfsharkOn" in st:
+                self._surfshark_enabled = bool(st.get("surfsharkOn", st.get("surfsharkEnabled")))
+            if "touchpadEnabled" in st:
+                self._touchpad_enabled = bool(st.get("touchpadEnabled"))
+            if "brightness" in st:
+                try:
+                    self._brightness_pct = max(0, min(100, int(round(float(st.get("brightness"))))))
+                except (TypeError, ValueError):
+                    pass
             if "gameModeEnabled" in st or "gameModeOn" in st:
                 self._game_mode_enabled = bool(st.get("gameModeOn", st.get("gameModeEnabled")))
             if "nightLightEnabled" in st or "nightLightOn" in st:
@@ -1302,11 +1352,13 @@ def main() -> int:
         def setMusicVolume(self, pct: int) -> None:
             clamped = max(0, min(100, int(pct)))
             self.updateUiSetting("audio.musicVolume", round(clamped / 100.0, 2))
+            self.volumeOsdRequested.emit("Music Volume", clamped, clamped == 0)
 
         @Slot(int)
         def setSfxVolume(self, pct: int) -> None:
             clamped = max(0, min(100, int(pct)))
             self.updateUiSetting("audio.sfxVolume", round(clamped / 100.0, 2))
+            self.volumeOsdRequested.emit("SFX Volume", clamped, clamped == 0)
 
         @Slot(str)
         def uninstallItem(self, item_id: str) -> None:
@@ -1780,6 +1832,11 @@ def main() -> int:
 
         @Slot()
         def toggleMute(self) -> None:
+            next_muted = not self._muted
+            self._muted = next_muted
+            self.quickStatusChanged.emit()
+            self.volumeOsdRequested.emit("Master Volume (Muted)" if next_muted else "Master Volume", self._volume, next_muted)
+
             def _worker() -> None:
                 _, _, st = client.quick_action("mute")
                 self._quickStatusFromThread.emit(st)
@@ -1790,7 +1847,9 @@ def main() -> int:
         def setVolume(self, volume: int) -> None:
             target = max(0, min(100, int(volume)))
             self._volume = target
+            self._volume_osd_ready = True
             self.quickStatusChanged.emit()
+            self.volumeOsdRequested.emit("Master Volume (Muted)" if self._muted else "Master Volume", target, self._muted)
 
             def _worker() -> None:
                 ok, st = client.set_volume(target)

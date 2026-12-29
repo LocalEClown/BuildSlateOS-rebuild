@@ -56,22 +56,24 @@ Item {
         Behavior on scale { NumberAnimation { duration: 230; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 210; easing.type: Easing.OutCubic } }
 
-        // Seamless multi-layer inward Droste / ripple glow halo around the selected card.
-        // 5 concentric rounded shapes cycle continuously from outer purple edge into the inner cyan border.
+        // Smooth GPU-composited inward ripple halo around the selected card.
+        // Uses pure floating-point Scale + opacity (no integer rounding, no relayout) so it stays silky on integrated graphics.
         Item {
             id: haloStack
             anchors.fill: parent
             visible: card.focused
 
             property real phase: 0.0
-            readonly property int ringCount: 5
-            readonly property real maxSpread: Math.max(22, card.glowSpread * 1.12)
+            readonly property int ringCount: 4
+            readonly property real maxSpreadPx: Math.max(18.0, card.glowSpread * 0.92)
+            readonly property real maxScaleX: 1.0 + (2.0 * maxSpreadPx) / Math.max(1.0, width)
+            readonly property real maxScaleY: 1.0 + (2.0 * maxSpreadPx) / Math.max(1.0, height)
 
             NumberAnimation on phase {
                 running: card.focused && card.visible
                 from: 0.0
                 to: 1.0
-                duration: 3800
+                duration: 4800
                 loops: Animation.Infinite
             }
 
@@ -79,51 +81,57 @@ Item {
                 if (!visible) phase = 0.0
             }
 
-            // Soft static ambient wash so the aura never blinks dark between ripple waves
+            // Soft static ambient wash so the aura never blinks dark between waves
             Rectangle {
                 visible: card.glowSpread > 0
                 anchors.fill: parent
-                anchors.margins: -Math.round(card.glowSpread * 0.72)
-                radius: card.cornerR + Math.round(card.glowSpread * 0.56)
-                color: Theme.withAlpha(Theme.accent2, 0.09)
+                anchors.margins: -(card.glowSpread * 0.45)
+                radius: card.cornerR + (card.glowSpread * 0.36)
+                color: Theme.withAlpha(Theme.accent2, 0.055)
             }
 
-            // Deep grounded drop shadow underneath the glowing card
+            // Grounded soft drop shadow underneath the selected card
             Rectangle {
                 anchors.fill: parent
-                anchors.topMargin: Math.round(16 * card.uiScale)
-                anchors.bottomMargin: -Math.round(22 * card.uiScale)
-                anchors.leftMargin: -Math.round(6 * card.uiScale)
-                anchors.rightMargin: -Math.round(6 * card.uiScale)
-                radius: card.cornerR + Math.round(8 * card.uiScale)
-                color: Qt.rgba(0, 0, 0, 0.48)
+                anchors.topMargin: Math.round(14 * card.uiScale)
+                anchors.bottomMargin: -Math.round(18 * card.uiScale)
+                anchors.leftMargin: -Math.round(4 * card.uiScale)
+                anchors.rightMargin: -Math.round(4 * card.uiScale)
+                radius: card.cornerR + Math.round(6 * card.uiScale)
+                color: Qt.rgba(0, 0, 0, 0.42)
             }
 
-            // 5 independent nested shapes seamlessly zooming inward into each other (Droste ripple)
+            // 4 concentric rounded rings gently contracting inward using pure GPU transforms
             Repeater {
                 model: haloStack.ringCount
                 delegate: Rectangle {
+                    id: rippleRing
                     required property int index
-                    // Staggered continuous inward progress: 0 = outermost spawn, 1 = melts into card border
                     readonly property real t: (haloStack.phase + index / haloStack.ringCount) % 1.0
-                    // Slightly accelerated inward pull gives realistic tunnel/Droste perspective
-                    readonly property real easedT: Math.pow(t, 0.85)
-                    readonly property real spread: haloStack.maxSpread * (1.0 - easedT)
-                    // Smooth fade in at outer edge (0 -> 1) and clean dissolve into border (1 -> 0)
-                    readonly property real envelope: Math.sin(t * Math.PI)
-                    readonly property real innerBoost: 0.72 + 0.28 * easedT
-                    // Morph color seamlessly from outer accent2 (purple) -> cardGlowColor -> inner focusBorderColor (cyan)
+                    // Smooth sinusoidal bell curve squared softly at ends — zero harsh pops or flashes
+                    readonly property real envRaw: Math.sin(t * Math.PI)
+                    readonly property real envelope: envRaw * Math.sqrt(Math.max(0.0, envRaw))
+                    readonly property real sx: haloStack.maxScaleX + (1.0 - haloStack.maxScaleX) * t
+                    readonly property real sy: haloStack.maxScaleY + (1.0 - haloStack.maxScaleY) * t
                     readonly property color layerColor: t < 0.5
                         ? Theme.mixColor(Theme.cardGlowColor, Theme.accent2, t * 2.0, 1.0)
                         : Theme.mixColor(Theme.focusBorderColor, Theme.cardGlowColor, (t - 0.5) * 2.0, 1.0)
 
                     visible: card.glowSpread > 0
                     anchors.fill: parent
-                    anchors.margins: -Math.round(spread)
-                    radius: card.cornerR + Math.round(spread * 0.78)
-                    color: Theme.withAlpha(layerColor, 0.13 * envelope * innerBoost)
-                    border.width: Math.max(1, Math.round((1.2 + 1.1 * easedT) * card.uiScale))
-                    border.color: Theme.withAlpha(layerColor, 0.58 * envelope * innerBoost)
+                    radius: card.cornerR
+                    antialiasing: true
+                    color: Theme.withAlpha(layerColor, 0.045 * envelope)
+                    border.width: 1.5
+                    border.color: Theme.withAlpha(layerColor, 0.28 * envelope)
+                    opacity: envelope
+
+                    transform: Scale {
+                        origin.x: rippleRing.width * 0.5
+                        origin.y: rippleRing.height * 0.5
+                        xScale: rippleRing.sx
+                        yScale: rippleRing.sy
+                    }
                 }
             }
         }

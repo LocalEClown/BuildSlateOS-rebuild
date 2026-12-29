@@ -1,4 +1,4 @@
-"""Tests for v0.9.23: volume unit normalization, wpctl/pactl/amixer fallbacks,
+"""Tests for v0.9.24: volume unit normalization, wpctl/pactl/amixer fallbacks,
 hardware keyboard/remote volume & mute keys, and Quick Guide Screenshot action.
 """
 
@@ -27,7 +27,7 @@ from ui.shell import main as native_main  # noqa: E402
 
 class VolumeNormalizationAndFallbackTests(unittest.TestCase):
     def test_version_is_0923(self) -> None:
-        self.assertEqual(launcher.VERSION, "0.9.23")
+        self.assertEqual(launcher.VERSION, "0.9.24")
 
     def test_normalize_volume_float_accepts_unit_and_percent(self) -> None:
         self.assertAlmostEqual(launcher._normalize_volume_float(0.0), 0.0)
