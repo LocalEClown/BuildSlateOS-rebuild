@@ -51,7 +51,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.25"
+VERSION = "0.9.27"
 GUIDE_DEFAULT_WIDTH_PX = 380
 GUIDE_MIN_WIDTH_PX = 240
 GUIDE_MAX_WIDTH_PX = 760
@@ -14290,10 +14290,154 @@ def _is_protected_system_pid(pid, extra_protected=None):
     return False
 
 
+_KNOWN_FLATPAK_NAMES = {
+    "tv.plex.plexhtpc": "Plex",
+    "tv.plex.plexdesktop": "Plex",
+    "com.spotify.client": "Spotify",
+    "com.discordapp.discord": "Discord",
+    "dev.vencord.vesktop": "Vesktop",
+    "com.valvesoftware.steam": "Steam",
+    "org.mozilla.firefox": "Firefox",
+    "com.google.chrome": "Chrome",
+    "org.chromium.chromium": "Chromium",
+    "com.brave.browser": "Brave",
+    "net.lutris.lutris": "Lutris",
+    "com.heroicgameslauncher.hgl": "Heroic",
+    "com.obsproject.studio": "OBS Studio",
+    "org.videolan.vlc": "VLC",
+    "io.mpv.mpv": "mpv",
+    "org.kde.dolphin": "Dolphin",
+    "org.kde.konsole": "Konsole",
+    "org.kde.plasma-systemmonitor": "System Monitor",
+    "org.kde.kcalc": "Calculator",
+    "com.moonlight_stream.moonlight": "Moonlight",
+    "com.usebottles.bottles": "Bottles",
+    "org.retroarch.retroarch": "RetroArch",
+    "net.pcsx2.pcsx2": "PCSX2",
+    "org.dolphinemu.dolphinemulator": "Dolphin Emulator",
+    "com.bitwarden.desktop": "Bitwarden",
+    "org.gimp.gimp": "GIMP",
+    "org.libreoffice.libreoffice": "LibreOffice",
+    "org.telegram.desktop": "Telegram",
+    "com.slack.slack": "Slack",
+    "org.signal.signal": "Signal",
+    "org.prismlauncher.prismlauncher": "Prism Launcher",
+    "com.github.tchx84.flatseal": "Flatseal",
+    "tv.kodi.kodi": "Kodi",
+    "io.emudeck.es-de": "ES-DE",
+}
+_FLATPAK_SKIP_PREFIXES = (
+    "org.freedesktop.portal",
+    "org.freedesktop.platform",
+    "org.freedesktop.runtime",
+    "org.kde.kwallet",
+    "org.kde.platform",
+    "org.gnome.platform",
+    "org.gtk.gtk3theme",
+)
+_REVERSE_DNS_RE = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2,}$")
+_GENERIC_APP_SEGMENTS = {
+    "client", "desktop", "app", "browser", "player", "studio", "gui",
+    "htpc", "launcher", "flatpak", "linux", "main", "ui",
+}
+_FLATPAK_DESKTOP_NAME_CACHE = {}
+
+
+def _flatpak_desktop_name(app_id):
+    aid = str(app_id or "").strip()
+    if not aid:
+        return None
+    if aid in _FLATPAK_DESKTOP_NAME_CACHE:
+        return _FLATPAK_DESKTOP_NAME_CACHE[aid]
+    found = None
+    search_dirs = (
+        os.path.expanduser("~/.local/share/flatpak/exports/share/applications"),
+        "/var/lib/flatpak/exports/share/applications",
+        "/usr/share/applications",
+    )
+    for d in search_dirs:
+        p = os.path.join(d, aid + ".desktop")
+        if not os.path.isfile(p):
+            continue
+        try:
+            in_entry = False
+            with open(p, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    s = line.strip()
+                    if s.startswith("["):
+                        in_entry = (s == "[Desktop Entry]")
+                        continue
+                    if in_entry and s.startswith("Name="):
+                        val = s.split("=", 1)[1].strip()
+                        if val and not _REVERSE_DNS_RE.match(val):
+                            found = val
+                            break
+            if found:
+                break
+        except OSError:
+            continue
+    _FLATPAK_DESKTOP_NAME_CACHE[aid] = found
+    return found
+
+
+def _friendly_app_name(raw_name):
+    s = str(raw_name or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if low in _KNOWN_FLATPAK_NAMES:
+        return _KNOWN_FLATPAK_NAMES[low]
+    if not _REVERSE_DNS_RE.match(s):
+        return s
+    desk_name = _flatpak_desktop_name(s)
+    if desk_name:
+        return desk_name
+    parts = [p for p in s.split(".") if p]
+    if not parts:
+        return s
+    cand = parts[-1]
+    if cand.lower() in _GENERIC_APP_SEGMENTS and len(parts) >= 2:
+        prev = parts[-2]
+        if prev.lower() not in {"github", "gitlab", "freedesktop", "kde", "gnome", "org", "com", "net", "io", "tv", "dev"}:
+            cand = prev
+    # Strip trailing generic suffixes from camelCase/PascalCase names (e.g. PlexHTPC -> Plex)
+    for suf in ("HTPC", "Desktop", "Client", "Flatpak", "Linux"):
+        if len(cand) > len(suf) + 2 and cand.endswith(suf):
+            cand = cand[:-len(suf)]
+            break
+    # Convert separators & camelCase boundaries into readable spaces
+    cand = re.sub(r"[_-]+", " ", cand)
+    cand = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", cand).strip()
+    if cand.islower():
+        cand = cand.title()
+    return cand or s
+
+
+def _task_dedupe_key(text):
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+
+def _item_matches_flatpak_id(item, fapp_low):
+    if not isinstance(item, dict) or not fapp_low:
+        return False
+    chunks = []
+    for k in ("path", "_uri", "flatpakId", "appId", "exec", "cmd", "_launch"):
+        v = item.get(k)
+        if v:
+            chunks.append(str(v))
+    for x in (item.get("_argv") or []):
+        if x:
+            chunks.append(str(x))
+    return fapp_low in " ".join(chunks).lower()
+
+
 def _list_running_tasks(lib_items=None):
     tasks = []
     seen_pids = set()
     seen_item_ids = set()
+    seen_flatpak_ids = set()
+    seen_titles = set()
+    seen_webapp = False
     my_pid = os.getpid()
     parent_pid = os.getppid()
     browser_pids = set(_launcher_browser_pids())
@@ -14304,14 +14448,20 @@ def _list_running_tasks(lib_items=None):
             if pid_v and _is_protected_system_pid(pid_v, protected_set):
                 continue
             iid = e.get("item_id") or str(pid_v or "")
+            if iid and iid in seen_item_ids:
+                continue
+            title_v = _friendly_app_name(e.get("title") or ("PID " + str(pid_v)))
+            tkey = _task_dedupe_key(title_v)
             if pid_v:
                 seen_pids.add(int(pid_v))
             if iid:
                 seen_item_ids.add(iid)
+            if tkey:
+                seen_titles.add(tkey)
             tasks.append({
                 "id": iid,
                 "pid": pid_v,
-                "title": e.get("title") or ("PID " + str(pid_v)),
+                "title": title_v,
                 "type": e.get("type") or "game",
                 "source": "Launched",
             })
@@ -14319,33 +14469,58 @@ def _list_running_tasks(lib_items=None):
         if wpid in seen_pids or _is_protected_system_pid(wpid, protected_set):
             continue
         seen_pids.add(wpid)
+        if seen_webapp:
+            continue
+        seen_webapp = True
         tasks.append({"id": str(wpid), "pid": wpid, "title": "Web App Window", "type": "app", "source": "WebApp"})
     live_steam = _detect_running_steam_appids()
     if live_steam and lib_items:
         by_appid = {str(it.get("_appid")): it for it in lib_items if it.get("_appid")}
         for aid in live_steam:
             it = by_appid.get(aid)
-            if it and it.get("id") not in seen_item_ids:
-                pids_for_st, _ = _find_proc_pids_for_query(item=it, tid=it.get("id") or "", t_title=it.get("title") or "")
-                safe_pids = [p for p in pids_for_st if not _is_protected_system_pid(p, protected_set)]
-                first_pid = safe_pids[0] if safe_pids else None
-                if first_pid:
-                    seen_pids.add(first_pid)
-                seen_item_ids.add(it.get("id"))
-                tasks.append({"id": it.get("id"), "pid": first_pid, "appid": aid, "title": it.get("title"), "type": "game", "source": "Steam"})
+            if not it or it.get("id") in seen_item_ids:
+                continue
+            title_v = _friendly_app_name(it.get("title") or aid)
+            tkey = _task_dedupe_key(title_v)
+            if tkey and tkey in seen_titles:
+                continue
+            pids_for_st, _ = _find_proc_pids_for_query(item=it, tid=it.get("id") or "", t_title=it.get("title") or "")
+            safe_pids = [p for p in pids_for_st if not _is_protected_system_pid(p, protected_set)]
+            first_pid = safe_pids[0] if safe_pids else None
+            if first_pid:
+                seen_pids.add(first_pid)
+            seen_item_ids.add(it.get("id"))
+            if tkey:
+                seen_titles.add(tkey)
+            tasks.append({"id": it.get("id"), "pid": first_pid, "appid": aid, "title": title_v, "type": "game", "source": "Steam"})
     for fpid, fapp in _scan_flatpak_ps():
         if fpid in seen_pids or _is_protected_system_pid(fpid, protected_set):
             continue
-        if fapp.lower().startswith(("org.freedesktop.portal", "org.kde.kwallet")):
+        fapp_clean = str(fapp or "").strip()
+        fapp_low = fapp_clean.lower()
+        if not fapp_low or fapp_low.startswith(_FLATPAK_SKIP_PREFIXES):
             continue
         seen_pids.add(fpid)
-        matched_it = next((it for it in (lib_items or []) if fapp.lower() in " ".join(str(x) for x in (it.get("_argv") or []) + [it.get("path") or ""]).lower()), None)
+        if fapp_low in seen_flatpak_ids:
+            continue
+        matched_it = next((it for it in (lib_items or []) if _item_matches_flatpak_id(it, fapp_low)), None)
+        if matched_it and matched_it.get("id") in seen_item_ids:
+            seen_flatpak_ids.add(fapp_low)
+            continue
+        title_v = _friendly_app_name((matched_it.get("title") if matched_it else None) or fapp_clean)
+        tkey = _task_dedupe_key(title_v)
+        if tkey and tkey in seen_titles:
+            seen_flatpak_ids.add(fapp_low)
+            continue
+        seen_flatpak_ids.add(fapp_low)
         if matched_it and matched_it.get("id"):
             seen_item_ids.add(matched_it.get("id"))
+        if tkey:
+            seen_titles.add(tkey)
         tasks.append({
-            "id": (matched_it.get("id") if matched_it else fapp),
+            "id": (matched_it.get("id") if matched_it else fapp_clean),
             "pid": fpid,
-            "title": (matched_it.get("title") if matched_it else fapp),
+            "title": title_v,
             "type": (matched_it.get("type") if matched_it else "app"),
             "source": "Flatpak",
         })
@@ -14365,13 +14540,23 @@ def _list_running_tasks(lib_items=None):
                 if _is_launcher_window_meta(pid=wpid, title=low, res_class=wclass, launcher_pids=protected_set) or low in ("desktop", "plasma", "kwin", "plasmashell", "xfce4-panel", "gnome-shell") or "plasmashell" in wclass:
                     continue
                 seen_pids.add(wpid)
+                if any(fid in wclass or fid in low for fid in seen_flatpak_ids):
+                    continue
                 matched_it = next((it for it in (lib_items or []) if any(tk in low or tk in wclass for tk in _match_tokens_for_item(it))), None)
+                if matched_it and matched_it.get("id") in seen_item_ids:
+                    continue
+                title_v = _friendly_app_name((matched_it.get("title") if matched_it else None) or wtitle[:64])
+                tkey = _task_dedupe_key(title_v)
+                if tkey and tkey in seen_titles:
+                    continue
                 if matched_it and matched_it.get("id"):
                     seen_item_ids.add(matched_it.get("id"))
+                if tkey:
+                    seen_titles.add(tkey)
                 tasks.append({
                     "id": (matched_it.get("id") if matched_it else str(wpid)),
                     "pid": wpid,
-                    "title": (matched_it.get("title") if matched_it else wtitle[:64]),
+                    "title": title_v,
                     "type": (matched_it.get("type") if matched_it else "app"),
                     "source": "Desktop",
                 })

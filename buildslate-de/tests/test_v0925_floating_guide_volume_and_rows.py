@@ -70,9 +70,9 @@ class TestV0925FloatingGuideVolumeAndRows(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "native"))
         import version  # type: ignore
 
-        self.assertEqual(version.VERSION, "0.9.25")
+        self.assertEqual(version.VERSION, "0.9.27")
         pkg = (REPO_ROOT / "package.json").read_text(encoding="utf-8")
-        self.assertIn('"0.9.25"', pkg)
+        self.assertIn('"0.9.27"', pkg)
 
 
 if __name__ == "__main__":

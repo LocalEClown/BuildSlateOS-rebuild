@@ -601,12 +601,12 @@ body.card-grabbing .tile:not(.grabbed) {
   will-change: transform, opacity;
   transform: scale(var(--ripple-sx, 1.18), var(--ripple-sy, 1.12));
   opacity: 0;
-  animation: cardInwardRipple 7.2s linear infinite;
+  animation: cardInwardRipple 10.8s linear infinite;
 }
 .card-inward-ring:nth-child(1) { animation-delay: 0s; }
-.card-inward-ring:nth-child(2) { animation-delay: -1.8s; }
-.card-inward-ring:nth-child(3) { animation-delay: -3.6s; }
-.card-inward-ring:nth-child(4) { animation-delay: -5.4s; }
+.card-inward-ring:nth-child(2) { animation-delay: -2.7s; }
+.card-inward-ring:nth-child(3) { animation-delay: -5.4s; }
+.card-inward-ring:nth-child(4) { animation-delay: -8.1s; }
 
 .tile-frame {
   position: relative; z-index: 1; width: 100%; height: var(--tile-h, 248px);

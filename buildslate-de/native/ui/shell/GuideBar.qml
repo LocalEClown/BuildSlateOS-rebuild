@@ -54,7 +54,7 @@ Item {
     property int updateProgressPct: 0
     property string updateStatusText: ""
     property bool forceNativeOnBoot: false
-    property string versionText: "0.9.25"
+    property string versionText: "0.9.27"
 
     property bool customizeOpen: false
     property bool quickGridExpanded: false

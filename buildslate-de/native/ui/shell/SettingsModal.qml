@@ -12,7 +12,7 @@ Item {
     property int activeCategory: 0
     property bool sidebarFocused: true
     property int cardIndex: 0
-    property string versionText: "0.9.25"
+    property string versionText: "0.9.27"
     property string previousVersion: ""
     property string updateRepo: "LocalEClown/BuildSlateOS-rebuild"
     property string updateButtonLabel: "Check Updates"
@@ -510,7 +510,7 @@ Item {
                     anchors.bottomMargin: Math.round(14 * settingsModal.uiScale)
                     spacing: Math.round(10 * settingsModal.uiScale)
 
-                    // .s2-brand ("Settings" + "v0.9.25")
+                    // .s2-brand ("Settings" + "v0.9.27")
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: Math.round(10 * settingsModal.uiScale)
